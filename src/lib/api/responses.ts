@@ -1,6 +1,6 @@
 import { ApiError, type ChatDelta, type ChatRequest } from "@/lib/types"
 import type { ImageEndpoints } from "./images"
-import { apiError, isAbortError, isCallFailure, isFailure, networkError, readJson, ReportedNetworkError, responseError, type FailureFields } from "./errors"
+import { apiError, emptyResultError, isAbortError, isCallFailure, isFailure, networkError, readJson, ReportedNetworkError, responseError, type FailureFields } from "./errors"
 import { sourceLink } from "./search"
 import { readEvents } from "./sse"
 import { createToolRun, inOutputOrder, maxRounds, mergeArguments, replayCall, type Post } from "./tools"
@@ -48,7 +48,7 @@ async function* events(res: Response, signal: AbortSignal): AsyncGenerator<Event
   if (!res.ok) throw await responseError(res)
   if (res.headers.get("content-type")?.includes("application/json")) {
     const payload = await readJson(res)
-    if (isFailure(payload)) {
+    if (isFailure(payload) || !Array.isArray(payload?.output) && !isCallFailure(payload) && emptyResultError(res.status, payload)) {
       yield { type: "response.failed", response: payload }
       return
     }
@@ -246,7 +246,11 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
         if (type === "response.completed") {
           completed = event
           const final = event.response?.output
-          if (final !== undefined && !Array.isArray(final)) throw new ApiError("server", "对话响应格式有误。", res.status)
+          if (final !== undefined && !Array.isArray(final)) {
+            const error = emptyResultError(res.status, event.response, event)
+            rejected = !!error
+            throw error ?? new ApiError("server", "对话响应格式有误。", res.status)
+          }
           // 只有缺失或明确的空数组才沿用分片。损坏项保留位置，禁止恢复该位置的旧调用。
           output = final?.length ? final.map((item, index) =>
             typeof item?.type === "string" ? mergeItem(items.get(index), item) : { type: "" }
@@ -260,6 +264,18 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
         if (item.type === "web_search_call") searchRound.record(res.status, item, undefined, index)
       }
       for (const item of output) checkCall(item, res.status, completed, true)
+      // 空终态中的上下文或余额错误优先于旧工具分片。正常回放仍允许空数组恢复调用。
+      const detail = emptyResultError(res.status, completed.response, completed)
+      if (detail && !completed.response?.output?.length && (detail.kind === "context" || detail.kind === "quota")) {
+        throw detail
+      }
+      // 只有空消息、空白或失败搜索项时，完成帧和 response 可分别提供错误码与说明。
+      if (detail && !text.trim() && !tools.hasImage && !searchRound.confirmed() && !output.some(item =>
+        item.type === "function_call" || item.type === "message" && messageParts(item).some(part =>
+          [part.text, part.refusal].some(value => typeof value === "string" && value.trim())))) {
+        rejected = true
+        throw detail
+      }
     } catch (cause) {
       if (signal.aborted || isAbortError(cause) || cause instanceof ApiError && cause.kind === "auth" ||
           searchRound.confirmed()) throw cause
@@ -268,7 +284,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
       // 只有回退被明确拒绝，或建立连接前网络失败时才可关闭搜索续答。已有正文及中断的流不重发。
       const recoverable = tools.tryingFallback && error instanceof ApiError && error.status !== 413 &&
         ["network", "server", "model", "rate"].includes(error.kind)
-      if (recoverable && !text && (rejected || !res?.ok && (error.status || error.kind === "network"))) {
+      if (recoverable && !text.trim() && (rejected || !res?.ok && (error.status || error.kind === "network"))) {
         const notice = searchError ? tools.failFallback(searchError, error) : tools.failFallback(error)
         if (!notice) throw error
         yield notice
@@ -277,7 +293,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
       // 错误栏显示整轮中断详情，搜索记录只补尚未显示的失败和状态。
       // 尚未输出正文时，网络连接可能在工具分片阶段中断，保留其 HTTP 状态和断线原因。
       const interrupted = recoverable && res?.ok && !rejected && !searchError && !error.serverMessage
-      const reportNetwork = interrupted && !text && error.kind === "network"
+      const reportNetwork = interrupted && !text.trim() && error.kind === "network"
       const notice = interrupted
         ? tools.failFallback(reportNetwork ? error : new Error("未完整返回，无法确认已联网。"))
         : tools.interruptedSearch(searchError, error)
@@ -286,6 +302,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
       throw error
     }
     const calls = output.filter(item => item.type === "function_call")
+    const missingText = !text.trim()
     let answer = text
     for (const item of output) {
       if (item.type === "reasoning" && !reasoning) {
@@ -294,27 +311,32 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
       if (item.type !== "message") continue
       for (const part of messageParts(item)) {
         const content = part.text || part.refusal
-        if (!text && typeof content === "string" && content) {
-          answer += content
-          yield { text: content }
+        if (missingText && typeof content === "string" && content) {
+          // 开头的空白可能已随分片发出，不能借此跳过只在完成消息中出现的正文。
+          const remaining = text && answer === text && content.startsWith(text) ? content.slice(text.length) : content
+          if (remaining) {
+            answer += remaining
+            yield { text: remaining }
+          }
         }
         yield* searchRound.citations(part.annotations)
       }
     }
+    const hasAnswer = !!answer.trim()
     const searchError = searchRound.finish()
     if (!calls.length || searchError) {
       const notice = tools.failFallback(searchError)
       if (notice) {
         yield notice
-        if (!answer && !calls.length) continue
+        if (!hasAnswer && !calls.length) continue
       } else if (searchError) yield tools.failHosted(searchError)
     }
     // 自带搜索没有本机函数结果。只有本轮专门要求联网且已处理完搜索时，
     // 才给其余必用工具单独一轮，并给最终答复保留一轮。
     const resume = !calls.length && round + 1 < maxRounds && tools.pendingAfterSearch
-    if (!calls.length && !resume || round === maxRounds && answer) {
+    if (!calls.length && !resume || round === maxRounds && hasAnswer) {
       tools.finish(calls)
-      if (!answer && !tools.hasImage) throw new ApiError("server", "模型未返回可显示的内容，请重试。", res.status)
+      if (!hasAnswer && !tools.hasImage) throw new ApiError("server", "模型未返回可显示的内容，请重试。", res.status)
       return
     }
 
@@ -325,7 +347,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
       else if (item.type === "message" && !resume || item.type === "reasoning" ||
                item.type === "web_search_call" && !searchRound.failed(id, index)) base.input.push(item)
     }
-    if (resume && answer) base.input.push(searchRound.replay(answer))
+    if (resume && hasAnswer) base.input.push(searchRound.replay(answer))
     for (const result of results) base.input.push({ type: "function_call_output", ...result })
   }
 }

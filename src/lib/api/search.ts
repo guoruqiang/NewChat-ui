@@ -1,5 +1,5 @@
 import { ApiError, type ChatRequest } from "@/lib/types"
-import { readToolPayload } from "./errors"
+import { emptyResultError, readToolPayload } from "./errors"
 
 // 只实现 Codex 的查询、打开、查找。部分模型保留了 web.run 并校验完整参数，客户端用普通函数名。
 const ref = { type: "string", description: "上次结果的引用编号，或完整的 HTTP/HTTPS 网址" }
@@ -87,7 +87,7 @@ export function sourceLink(value: unknown, title?: unknown) {
 
 export async function readSearch(res: Response) {
   const data = await readToolPayload(res)
-  if (!nonblank(data?.output)) throw new ApiError("server", "搜索未返回可用内容。")
+  if (!nonblank(data?.output)) throw emptyResultError(res.status, data) ?? new ApiError("server", "搜索未返回可用内容。")
   const output: string = data.output
   const sources = []
   // results 的元素在协议里是任意 JSON。只读取可验证的网址和标题。

@@ -27,6 +27,11 @@ export function serverDetail({ status, serverMessage }: ApiError) {
 }
 
 const contextMessage = "Your input exceeds the context window of this model. Please adjust your input and try again.";
+function limitKind(code: string, message?: string) {
+  if (code === "insufficient_user_quota" || code === "pre_consume_token_quota_failed") return "quota";
+  if (code === "context_length_exceeded" || message?.includes(contextMessage)) return "context";
+}
+
 // 保留 <temperature> 等参数占位符。网页标签、闭合标签和包含属性的标签不能作为错误说明。
 const html = /<(?:!|\/|(?:html|head|body|title|script|style|h[1-6]|p|div|table|img|a|iframe|br|span|pre)\b|[a-z][\w-]*\s+[^>]*>)/i;
 
@@ -55,11 +60,12 @@ export function apiError(payload: unknown, status?: number, ...fallback: unknown
     : /^[\w.-]{1,128}$/.test(code) ? redactApiKey(code) : undefined;
 
   if (status === 401) return new ApiError("auth", "登录已失效，请重新登录。", status, serverMessage);
-  if (code === "insufficient_user_quota" || code === "pre_consume_token_quota_failed") {
+  const limit = limitKind(code, serverMessage);
+  if (limit === "quota") {
     return new ApiError("quota", "余额不足，请前往控制台充值。", status, serverMessage);
   }
   // P5 的 response.failed 位于 HTTP 200 流中。413 兼容网关直接拒绝过大请求的情况。
-  if (code === "context_length_exceeded" || serverMessage?.includes(contextMessage) || status === 413) {
+  if (limit === "context" || status === 413) {
     return new ApiError("context", "请求内容过长，超出了模型的上下文或服务的请求大小限制。", status, serverMessage);
   }
   if (status === 403 || code === "model_not_found") {
@@ -106,8 +112,25 @@ export function isCallFailure(value?: Pick<FailureFields, "error" | "status" | "
   return isFailure(value) || value?.status === "incomplete" || value?.status === "cancelled" || value?.status === "canceled";
 }
 
-export async function readToolPayload(response: Response) {
+// code 和 message 也可能出现在成功结果或用量帧中。仅在缺少有效结果时采用这份说明。
+export function emptyResultError(status: number, ...parts: unknown[]) {
+  // 成功标记可能与另一层的拒绝同时出现。逐项排除它们，避免把限额错误覆盖为“成功”。
+  const fields = parts.filter(part => part && typeof part === "object").map(errorFields).map(({ code, message }) => ({
+    code: /^(?:ok|200|success)$/i.test(code) ? "" : code,
+    message: /^(?:ok|success|成功)[。.!！]?$/i.test(message) ? "" : message,
+  })).filter(field => field.code || field.message);
+  if (!fields.length) return;
+  // 已识别的拒绝及其说明优先于其他层的未知代码，避免在额度不足时恢复旧调用。
+  const primary = fields.find(field => limitKind(field.code, field.message)) ?? fields[0];
+  const error = apiError(primary, status, ...fields.filter(field => field !== primary));
+  if (error.serverMessage) return error;
+}
+
+export async function readToolPayload(response: Response, tool: "search" | "image" = "search") {
   const payload = await readJson(response);
-  if (isFailure(payload)) throw apiError(payload, response.status);
+  if (isCallFailure(payload)) {
+    const first = tool === "image" && Array.isArray(payload?.data) ? payload.data[0] : undefined;
+    throw apiError(payload, response.status, typeof first === "object" ? first : undefined);
+  }
   return payload;
 }

@@ -1,6 +1,6 @@
 import { ApiError, type ChatDelta, type ChatRequest } from "@/lib/types"
 import type { ImageEndpoints } from "./images"
-import { apiError, isCallFailure, readJson, responseError, type FailureFields } from "./errors"
+import { apiError, emptyResultError, isCallFailure, readJson, responseError, type FailureFields } from "./errors"
 import { parseDelta, readEvents } from "./sse"
 import { createToolRun, inOutputOrder, maxRounds, mergeArguments, replayCall, type FunctionCall, type Post } from "./tools"
 
@@ -9,7 +9,7 @@ type ToolFragment = FailureFields & {
 }
 type Message = FailureFields & { content?: string; reasoning_content?: string; tool_calls?: ToolFragment[] | null }
 type Choice = Omit<FailureFields, "message"> & { delta?: Message; message?: Message; finish_reason?: string }
-type Chunk = FailureFields & { type?: string; choices?: Choice[] }
+type Chunk = FailureFields & { type?: string; choices?: Choice[]; usage?: unknown }
 
 function isObject(value: unknown) {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -53,7 +53,7 @@ function readChoice(chunk: Chunk, status: number, json = false) {
   const reason = choice?.finish_reason
   const interrupted = reason && reason !== "stop" && reason !== "tool_calls"
     ? apiError(choice, status, chunk, ...messages) : undefined
-  return { choice, interrupted }
+  return { choice, interrupted, chunk }
 }
 
 async function* choices(res: Response, signal: AbortSignal) {
@@ -95,7 +95,9 @@ export async function* streamChatCompletions(options: ChatRequest, post: Post, s
     let reasoning = ""
     let finish: string | undefined
     let interruption: ApiError | undefined
-    for await (const { choice, interrupted } of choices(res, signal)) {
+    let emptyError: ApiError | undefined
+    let usageError: ApiError | undefined
+    for await (const { choice, interrupted, chunk } of choices(res, signal)) {
       const message = choice?.delta ?? choice?.message
       // 纯文字仍沿用原来的结束方式。只要出现调用，先前截断或过滤的结果就不能被 stop 覆盖。
       interruption ??= interrupted
@@ -106,19 +108,34 @@ export async function* streamChatCompletions(options: ChatRequest, post: Post, s
       if (choice?.finish_reason) finish = choice.finish_reason
       if (message?.tool_calls) collect(calls, message.tool_calls, res.status)
       const delta = parseDelta({ choices: [{ delta: message }] })
+      if (!delta?.text?.trim() && !delta?.reasoning?.trim() && !message?.tool_calls?.length) {
+        // 空帧中的上下文或余额错误不能被用量帧覆盖，也不能继续执行已收到的工具。
+        // 其他说明可能来自正常的元数据帧，等到整轮无内容时再采用。
+        const detail = emptyResultError(res.status, choice, chunk, message)
+        if (detail?.kind === "context" || detail?.kind === "quota") throw detail
+        if (detail && !text.trim() && !reasoning.trim() && !calls.size) {
+          // 只有用量帧含说明时保留它，否则优先显示对话本身的原因，与到达顺序无关。
+          if (chunk.usage != null) usageError ??= detail
+          else emptyError ??= detail
+          continue
+        }
+      }
       if (!delta) continue
       text += delta.text ?? ""
       reasoning += delta.reasoning ?? ""
       yield delta
     }
     if (signal.aborted) return
+    const empty = !text.trim() && !reasoning.trim() && !(tools.hasImage && finish === "stop")
+    const detail = emptyError ?? usageError
+    if (empty && !calls.size && detail) throw detail
     if (calls.size ? finish !== "tool_calls" && finish !== "stop" : finish === "tool_calls") {
       throw new ApiError("server", "工具调用未完整返回，请重试。", res.status)
     }
     const batch = inOutputOrder(calls)
     if (!calls.size || round === maxRounds && text) {
       tools.finish(batch)
-      if (!text && !reasoning && !(tools.hasImage && finish === "stop")) throw new ApiError("server", "模型未返回可显示的内容，请重试。", res.status)
+      if (empty) throw new ApiError("server", "模型未返回可显示的内容，请重试。", res.status)
       return
     }
     const results = yield* tools.execute(batch, round)

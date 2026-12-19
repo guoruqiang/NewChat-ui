@@ -1,6 +1,6 @@
 import { site } from "@/config/site"
 import { ApiError, type ChatRequest } from "@/lib/types"
-import { isAbortError, readToolPayload } from "./errors"
+import { apiError, emptyResultError, isAbortError, isCallFailure, readToolPayload } from "./errors"
 import type { FunctionCall, Post } from "./tools"
 
 export type ImageEndpoints = { generate: Post; edit: Post }
@@ -103,13 +103,21 @@ export async function requestImage(task: ImageTask, options: ChatRequest, endpoi
   const response = image
     ? await endpoints.edit(editBody(model, task.prompt, image))
     : await endpoints.generate({ model, ...params, n: 1 })
-  const payload = await readToolPayload(response)
-  const item = payload?.data?.[0]
-  if (!item) throw new Error("图像接口没有返回图片。")
-  if (typeof item.b64_json === "string" && item.b64_json) return { image: localImage(item.b64_json) }
-  const url = new URL(item.url)
-  const local = url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
-  if (url.username || url.password || (url.protocol !== "https:" && !local)) throw new Error("图片地址无效。")
+  const payload = await readToolPayload(response, "image")
+  const item = Array.isArray(payload?.data) ? payload.data[0] : undefined
+  // 先判断这一项是否被拒绝，不能把同时出现的旧图片或地址用作结果。
+  if (isCallFailure(item)) throw apiError(item, response.status, payload)
+  let url: URL
+  try {
+    if (typeof item?.b64_json === "string" && item.b64_json) return { image: localImage(item.b64_json) }
+    if (typeof item?.url !== "string" || !item.url) throw new Error("图像接口没有返回图片。")
+    if (!URL.canParse(item.url)) throw new Error("图片地址无效。")
+    url = new URL(item.url)
+    const local = url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+    if (url.username || url.password || (url.protocol !== "https:" && !local)) throw new Error("图片地址无效。")
+  } catch (error) {
+    throw emptyResultError(response.status, item, payload) ?? error
+  }
   signal.throwIfAborted()
   try {
     return { image: await download(url.href, signal) }

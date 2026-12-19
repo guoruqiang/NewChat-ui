@@ -100,6 +100,20 @@ function failure(error: unknown) {
   return redactApiKey(status + message + (detail ?? "")).replace(/\s*\(request id: [^)]*\)/gi, "").slice(0, 300)
 }
 
+const searchFields = new Set(["external_web_access", ...Object.entries(webRun.parameters.properties)
+  .flatMap(([name, field]) => "items" in field ? [name, ...Object.keys(field.items.properties)] : [name])])
+
+// 某个搜索参数不受支持不代表此渠道缺少搜索接口。账号额度与上下文错误也不能改变长期偏好。
+function searchUnsupported(error: unknown) {
+  if (!(error instanceof ApiError) || error.kind === "context" || error.kind === "quota") return false
+  if (error.status === 404 || error.status === 405) return true
+  const message = (error.serverMessage ?? error.message).replace(/\s*\(request id: [^)]*\)/gi, "").trim()
+  if (/does not support\s+\/v1\/alpha\/search\b|\/v1\/alpha\/search\s+(?:is\s+)?not supported\b/i.test(message)) return true
+  if (/\b(?:parameters?|params?|filters?|arguments?|options?)\b/i.test(message) ||
+      message.toLowerCase().match(/\w+/g)?.some(word => searchFields.has(word))) return false
+  return /does not support|not supported/i.test(message)
+}
+
 // 状态只在当前提问内共享。满足一次指定的要求后，后续轮次恢复自动选择。
 export function createToolRun(options: ChatRequest, postSearch?: Post, images?: ImageEndpoints) {
   const enabled = new Set(options.enabledTools ?? ["web_search", "calculate", "count_text", "image_generation"])
@@ -350,8 +364,7 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
     } catch (error) {
       if (isAbortError(error) || options.signal.aborted || error instanceof ApiError && error.kind === "auth") throw error
       const detail = failure(error)
-      const status = error instanceof ApiError ? error.status : undefined
-      if (!chat && (status === 404 || status === 405 || /does not support|not supported/i.test(detail))) {
+      if (!chat && searchUnsupported(error)) {
         builtin = true
         fallback = detail
         options.onSearchMode?.("builtin")

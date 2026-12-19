@@ -1193,6 +1193,429 @@ test("独立搜索保留 HTTP 200 错误的脱敏说明，无说明的空结果�
   }
 })
 
+const emptySearchError = { code: "not_supported", message: "channel does not support /v1/alpha/search sk-dummy" }
+
+test.each(protocols)("%s 独立搜索空结果优先显示平铺说明，原提示和有内容的成功响应保持不变", async protocol => {
+  const stream = protocol === "chat" ? streamChatCompletions : streamResponses
+  for (const details of [{ message: "检索繁忙 sk-hidden" }, { code: "search_busy", message: "检索繁忙 sk-hidden", output: " " }]) {
+    const post = vi.fn().mockResolvedValueOnce(turn(protocol, searchCall)).mockResolvedValueOnce(turn(protocol))
+    const search = vi.fn(async () => Response.json(details))
+    const chunks = await collect(stream(options({ protocol }), post, search))
+    expect(chunks).toContainEqual({ searching: "", activity: "联网搜索不可用：HTTP 200 检索繁忙 [已隐藏]" })
+    expect(chunks.at(-1)).toEqual({ text: "回答" })
+    const body = JSON.stringify(post.mock.calls[1][0])
+    expect(body).toContain("HTTP 200 检索繁忙 [已隐藏]")
+    expect(body).not.toContain("sk-hidden")
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(search).toHaveBeenCalledOnce()
+  }
+  for (const code of ["ok", 200, "200"]) {
+    const data = { code, message: "成功", output: "检索结果" }
+    expect(await readSearch(Response.json(data))).toEqual({ output: "检索结果", sources: [] })
+  }
+})
+
+test.each(["incomplete", "cancelled", "canceled"])("独立搜索状态 %s 不能将旧结果和来源带回对话", async status => {
+  for (const protocol of protocols) {
+    const stream = protocol === "chat" ? streamChatCompletions : streamResponses
+    const post = vi.fn().mockResolvedValueOnce(turn(protocol, searchCall)).mockResolvedValueOnce(turn(protocol))
+    const search = vi.fn(async () => Response.json({
+      status, message: "操作未完成 sk-dummy", output: "过期结果", results: [annotation],
+    }))
+    const chunks = await collect(stream(options({ protocol }), post, search))
+    expect(search).toHaveBeenCalledOnce()
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(chunks).toContainEqual({ searching: "", activity: "联网搜索不可用：HTTP 200 操作未完成 [已隐藏]" })
+    expect(chunks.filter(chunk => chunk.source)).toEqual([])
+    const input = JSON.stringify(post.mock.calls[1][0])
+    expect(input).toContain("HTTP 200 操作未完成 [已隐藏]")
+    expect(input + JSON.stringify(chunks)).not.toMatch(/sk-dummy|过期结果/)
+  }
+})
+
+test.each([true, false])("独立搜索 HTTP 200 无内容且说明不支持时，仍按本次要求切换自带搜索（必用 %s）", async forced => {
+  const onSearchMode = vi.fn()
+  const post = vi.fn().mockResolvedValueOnce(responses(web)).mockResolvedValueOnce(responses(cited))
+  const search = vi.fn(async () => Response.json(emptySearchError))
+  const request = options({ requiredTools: forced ? ["web_search"] : [], onSearchMode })
+  const chunks = await collect(streamResponses(request, post, search))
+  expect(onSearchMode).toHaveBeenCalledExactlyOnceWith("builtin")
+  expect(search).toHaveBeenCalledOnce()
+  expect(post).toHaveBeenCalledTimes(2)
+  const next = post.mock.calls[1][0]
+  expect(next.tools).toContainEqual({ type: "web_search" })
+  expect(next.tool_choice).toEqual(forced ? { type: "web_search" } : undefined)
+  expect(JSON.stringify(next) + JSON.stringify(chunks)).not.toContain("sk-dummy")
+  expect(chunks.filter(c => c.activity)).toHaveLength(0)
+  expect(chunks).toContainEqual({ source: { title: annotation.title, url: annotation.url } })
+})
+
+test.each([
+  ["filter not supported", "", false],
+  ["parameter not supported", "", false],
+  ["response_length not supported", "", false],
+  ["open not supported", "", false],
+  ["channel does not support find", "", false],
+  ["search_query not supported", "", false],
+  ["channel does not support the domains filter", "", false],
+  ["/v1/alpha/search parameter recency not supported", "", false],
+  ["not supported", "context_length_exceeded", false],
+  ["channel does not support /v1/alpha/search", "insufficient_user_quota", false],
+  ["not supported", "", true],
+  ["channel does not support", "", true],
+  ["channel does not support /v1/alpha/search (check parameters)", "", true],
+  ["/v1/alpha/search not supported (check parameters)", "", true],
+  ["/v1/alpha/search not supported", "", true],
+] as const)("独立搜索平铺说明「%s」和代码「%s」只在渠道不支持时记住切换", async (message, code, fallback) => {
+  const onSearchMode = vi.fn()
+  const post = vi.fn().mockResolvedValueOnce(responses(web)).mockResolvedValueOnce(responses(fallback ? cited : answer))
+  const search = vi.fn(async () => Response.json({ code, message }))
+  const chunks = await collect(streamResponses(options({ onSearchMode }), post, search))
+  expect(onSearchMode).toHaveBeenCalledTimes(fallback ? 1 : 0)
+  if (fallback) expect(post.mock.calls[1][0].tools).toContainEqual({ type: "web_search" })
+  else {
+    expect(chunks.map(c => c.activity).join("")).toContain(message)
+    expect(post.mock.calls[1][0].tools).not.toContainEqual({ type: "web_search" })
+  }
+  expect(post).toHaveBeenCalledTimes(2)
+  expect(search).toHaveBeenCalledOnce()
+})
+
+test.each([
+  ["ref_id", { open: [{ ref_id: "https://example.test/" }] }],
+  ["lineno", { open: [{ ref_id: "https://example.test/", lineno: 7 }] }],
+  ["pattern", { find: [{ ref_id: "https://example.test/", pattern: "雨" }] }],
+  ["q", commands], ["external_web_access", commands],
+] as const)("独立搜索实际请求参数 %s 不受支持时不记忆渠道切换", async (field, args) => {
+  const post = vi.fn().mockResolvedValueOnce(responses({ ...web, arguments: JSON.stringify(args) }))
+    .mockResolvedValueOnce(responses(answer))
+  const onSearchMode = vi.fn()
+  const search = vi.fn(async () => Response.json({ message: field + " not supported" }))
+  const chunks = await collect(streamResponses(options({ onSearchMode }), post, search))
+  expect(search).toHaveBeenCalledOnce()
+  expect(onSearchMode).not.toHaveBeenCalled()
+  expect(chunks.map(c => c.activity).join("")).toContain("HTTP 200 " + field + " not supported")
+  expect(post.mock.calls[1][0].tools).not.toContainEqual({ type: "web_search" })
+})
+
+const noAnswer = [
+  { code: "not_supported", kind: "server" },
+  { code: "context_length_exceeded", kind: "context" },
+  { code: "insufficient_user_quota", kind: "quota" },
+]
+function emptyResponses(code: string, message: string) {
+  const type = "response.completed"
+  const response = { status: "completed", output: [] }
+  return [
+    Response.json({ code, message }),
+    Response.json({ code, message, output: [] }),
+    new Response(sse([{ type, response: { ...response, code, message } }])),
+    new Response(sse([{ type, code, message, response }])),
+    new Response(sse([{ type, code, response: { ...response, message } }])),
+    new Response(sse([{ type, message, response: { ...response, code } }])),
+  ]
+}
+
+test.each(noAnswer)("回退自带搜索 HTTP 200 空结果区分 $kind，保留两次原因，只在允许时续答", async ({ kind, code }) => {
+  for (const forced of [true, false]) for (const response of emptyResponses(code, "web_search not supported sk-dummy")) {
+    const post = vi.fn().mockResolvedValueOnce(responses(web)).mockResolvedValueOnce(response)
+      .mockResolvedValueOnce(responses(answer))
+    const chunks: ChatDelta[] = []
+    const run = async () => {
+      const request = options({ requiredTools: forced ? ["web_search"] : [] })
+      for await (const chunk of streamResponses(request, post, async () => unsupported())) chunks.push(chunk)
+    }
+    if (kind === "server") {
+      await run()
+      expect(chunks.map(c => c.activity).join("")).toContain("自带搜索：HTTP 200 web_search not supported [已隐藏]")
+      expect(chunks.at(-1)).toEqual({ text: "回答" })
+      const last = post.mock.calls[2][0]
+      expect(last).not.toHaveProperty("tool_choice")
+      expect(last.tools).not.toContainEqual({ type: "web_search" })
+      expect(last.input.at(-1).output).toContain("未能联网")
+    } else {
+      await expect(run()).rejects.toMatchObject({ kind, status: 200, serverMessage: "web_search not supported [已隐藏]" })
+      expect(chunks.map(c => c.activity).join("")).not.toContain("web_search not supported")
+    }
+    expect(post).toHaveBeenCalledTimes(kind === "server" ? 3 : 2)
+    expect(chunks.map(c => c.activity).join("")).toContain("HTTP 500 channel does not support /v1/alpha/search")
+    expect(JSON.stringify(chunks) + JSON.stringify(post.mock.calls)).not.toMatch(/sk-dummy|request id/)
+  }
+})
+
+test.each(noAnswer)("Responses HTTP 200 无有效结果时保留 $kind 分类、状态和脱敏说明", async ({ kind, code }) => {
+  const message = "请求被拒绝 sk-note"
+  const reason = { kind, serverMessage: "请求被拒绝 [已隐藏]" }
+  for (const response of emptyResponses(code, message)) await expectRejectedTurn("responses", response, reason)
+})
+
+const emptyItems = [
+  { type: "message", content: [] },
+  { type: "message", content: [{ type: "output_text", text: "" }] },
+  { type: "message", content: [{ type: "output_text", text: "   " }] },
+  { type: "reasoning", summary: [] },
+  null,
+]
+test.each(noAnswer)("Responses 空项目和纯空白不掩盖 $kind 原因，自动和指定回退仍遵守续答条件", async ({ kind, code }) => {
+  const message = "回退被拒绝 sk-dummy"
+  const reason = { kind, status: 200, serverMessage: "回退被拒绝 [已隐藏]" }
+  for (const item of emptyItems) for (const mode of ["普通", "自动", "指定"]) {
+    const data = { code, message, output: [item] }
+    for (const res of [Response.json(data), new Response(sse([{ type: "response.completed", response: data }]))]) {
+      if (mode === "普通") {
+        await expectRejectedTurn("responses", res, reason)
+        continue
+      }
+      const post = vi.fn().mockResolvedValueOnce(responses(web)).mockResolvedValueOnce(res).mockResolvedValueOnce(responses(answer))
+      const chunks: ChatDelta[] = []
+      const run = async () => {
+        const request = options({ requiredTools: mode === "指定" ? ["web_search"] : [] })
+        for await (const chunk of streamResponses(request, post, async () => unsupported())) chunks.push(chunk)
+      }
+      if (kind === "server") {
+        await run()
+        expect(chunks.map(c => c.activity).join("")).toContain("自带搜索：HTTP 200 回退被拒绝 [已隐藏]")
+        expect(chunks.filter(c => c.text)).toEqual([{ text: "回答" }])
+      } else await expect(run()).rejects.toMatchObject(reason)
+      expect(post).toHaveBeenCalledTimes(kind === "server" ? 3 : 2)
+      expect(chunks.map(c => c.activity).join("")).toContain("HTTP 500 channel does not support /v1/alpha/search")
+    }
+  }
+})
+
+test.each(["context_length_exceeded", "insufficient_user_quota"])("空终态的 %s 阻止两协议恢复待执行的生图分片", async code => {
+  const kind = code === "context_length_exceeded" ? "context" : "quota"
+  const message = "拒绝工具 sk-hidden"
+  const expected = { kind, serverMessage: "拒绝工具 [已隐藏]" }
+  const start = { type: "response.output_item.added", item: drawCall, output_index: 0 }
+  const chatCall = await turn("chat", drawCall).json()
+  for (const output of [undefined, []]) {
+    await expectRejectedTurn("responses", new Response(sse([
+      start, { type: "response.completed", code, response: { output, message } },
+    ])), expected)
+  }
+  for (const call of [chatCall, await turn("chat", searchCall).json()]) {
+    const error = { choices: [], code, message }
+    for (const events of [[call, error], [error, call]]) await expectRejectedTurn("chat", new Response(sse(events)), expected)
+  }
+})
+
+test.each(noAnswer)("仅有失败搜索项时，保留完成帧的 $kind 说明和独立接口失败原因", async ({ code, kind }) => {
+  const item = { ...hostedCall, status: "failed", error: { message: "检索失败 sk-secret" } }
+  const data = { output: [item], code, message: "被拒绝 sk-hidden" }
+  for (const res of [Response.json(data), new Response(sse([{ type: "response.completed", response: data }]))]) {
+    const post = vi.fn().mockResolvedValueOnce(responses(web)).mockResolvedValueOnce(res).mockResolvedValueOnce(responses(answer))
+    const chunks: ChatDelta[] = []
+    const run = async () => {
+      for await (const chunk of streamResponses(options(), post, async () => unsupported())) chunks.push(chunk)
+    }
+    if (kind === "server") {
+      await run()
+      expect(chunks.map(c => c.activity).join("")).toContain("HTTP 200 被拒绝 [已隐藏]")
+      expect(chunks.at(-1)).toEqual({ text: "回答" })
+    } else await expect(run()).rejects.toMatchObject({ status: 200, kind, serverMessage: "被拒绝 [已隐藏]" })
+    const notice = chunks.map(c => c.activity).join("")
+    expect(notice).toMatch(/HTTP 500 channel does not support.*HTTP 200 检索失败 \[已隐藏\]/)
+    expect(notice).not.toMatch(/sk-hidden|sk-secret/)
+    expect(post).toHaveBeenCalledTimes(kind === "server" ? 3 : 2)
+  }
+})
+
+test.each(["context_length_exceeded", "insufficient_user_quota"])("兼容空帧的 %s 不被后续用量帧的成功说明覆盖", async code => {
+  const kind = code === "context_length_exceeded" ? "context" : "quota"
+  const events = [
+    { choices: [], code, message: "拒绝调用 sk-hidden" },
+    { choices: [], usage: { total_tokens: 0 }, code: "ok", message: "OK" },
+  ]
+  await expectRejectedTurn("chat", new Response(sse(events)), { kind, serverMessage: "拒绝调用 [已隐藏]" })
+})
+
+test.each(["context_length_exceeded", "insufficient_user_quota"])(
+  "空终态不同层级同时声明成功与 %s 时，保留拒绝说明并阻止生图", async code => {
+    const expected = { kind: code === "context_length_exceeded" ? "context" : "quota", serverMessage: "Denied [已隐藏]" }
+    const denial = { code, message: "Denied sk-dummy" }
+    const start = { type: "response.output_item.added", item: drawCall, output_index: 0 }
+    const chatCall = await turn("chat", drawCall).json()
+    for (const meta of [
+      { code: "ok", message: "成功" }, { code: 200, message: "OK" }, { code: "ok" },
+      { code: "0", message: "内层说明" }, { code: "other", message: "无关说明" },
+    ]) {
+      for (const [outer, inner] of [[denial, meta], [meta, denial]]) {
+        await expectRejectedTurn("responses", new Response(sse([
+          start, { type: "response.completed", ...outer, response: { ...inner, output: [] } },
+        ])), expected)
+        await expectRejectedTurn("chat", new Response(sse([
+          chatCall, { ...outer, choices: [{ ...inner, finish_reason: "stop" }] },
+        ])), expected)
+      }
+    }
+  },
+)
+
+test.each([
+  { code: "ok", message: "成功" },
+  { code: "0", message: "success" },
+  { code: "other", message: "计费用量" },
+])("兼容空帧中只有用量的说明 $code 不遮挡前后真实的拒绝信息", async meta => {
+  const usage = { choices: [], usage: {}, ...meta }
+  const denial = { choices: [], message: "gateway denied sk-private" }
+  for (const events of [[usage, denial], [denial, usage]]) {
+    await expectRejectedTurn("chat", new Response(sse(events)), { kind: "server", serverMessage: "gateway denied [已隐藏]" })
+  }
+})
+
+test("兼容空结果仅有用量帧提供数字字符串代码时保留该代码", async () => {
+  const usage = { choices: [], usage: {}, code: "0" }
+  await expectRejectedTurn("chat", new Response(sse([usage])), { kind: "server", serverMessage: "0" })
+})
+
+test.each(protocols)("%s 只有空白分片时仍显示后续拒绝说明，有有效正文时保留开头和段落的空白", async protocol => {
+  const stream = protocol === "chat" ? streamChatCompletions : streamResponses
+  const delta = (text: string) => protocol === "chat" ? { choices: [{ delta: { content: text } }] }
+    : { type: "response.output_text.delta", delta: text }
+  const fail = { message: "gateway denied sk-private" }
+  const terminal = protocol === "chat" ? { choices: [], ...fail } : { ...complete(), ...fail }
+  for (const blank of [" ", "\n", "\r\n\t"]) {
+    const post = vi.fn(async () => new Response(sse([delta(blank), terminal])))
+    await expect(collect(stream(options({ protocol }), post, vi.fn())))
+      .rejects.toMatchObject({ kind: "server", status: 200, serverMessage: "gateway denied [已隐藏]" })
+    expect(post).toHaveBeenCalledOnce()
+    const success = vi.fn(async () => new Response(sse([
+      delta(blank), delta("第一段"), delta(blank), delta("第二段"), delta(blank),
+      protocol === "chat" ? { choices: [{ finish_reason: "stop" }] } : complete(),
+    ])))
+    const chunks = await collect(stream(options({ protocol }), success, vi.fn()))
+    expect(chunks.map(c => c.text).join("")).toBe([blank, "第一段", blank, "第二段", blank].join(""))
+  }
+})
+
+test("自带搜索回退只有换行后被明确拒绝时仍按空结果处理，两次原因可见且只续答一次", async () => {
+  const post = vi.fn().mockResolvedValueOnce(responses(web))
+    .mockResolvedValueOnce(new Response(sse([
+      { type: "response.output_text.delta", delta: "\n" },
+      { ...complete(), message: "搜索暂不可用 sk-note" },
+    ]))).mockResolvedValueOnce(responses(answer))
+  const chunks = await collect(streamResponses(options({ tool: "web_search" }), post, async () => unsupported()))
+  expect(chunks.map(c => c.activity).join("")).toMatch(/HTTP 500 channel does not support.*HTTP 200 搜索暂不可用 \[已隐藏\]/)
+  expect(chunks.at(-1)).toEqual({ text: "回答" })
+  expect(post).toHaveBeenCalledTimes(3)
+})
+
+test("Responses 仅有开头空白分片时，保留最终完成消息中的正文和来源", async () => {
+  const post = vi.fn(async () => new Response(sse([
+    { type: "response.output_text.delta", delta: "\n" }, complete(cited),
+  ])))
+  const chunks = await collect(streamResponses(options({ builtinSearch: true, tool: "web_search" }), post))
+  expect(chunks.map(c => c.text).join("")).toBe("\n今天晴")
+  expect(chunks).toContainEqual({ source: { title: annotation.title, url: annotation.url } })
+  expect(post).toHaveBeenCalledOnce()
+})
+
+function blankResponse(text: string, streamed: boolean, failed = false) {
+  const output: object[] = failed ? [{ ...hostedCall, status: "failed", error: { message: "检索失败 sk-private" } }] : []
+  return streamed ? new Response(sse([{ type: "response.output_text.delta", delta: text }, complete(...output)]))
+    : responses(...output, { type: "message", content: [{ type: "output_text", text }] })
+}
+
+test.each([" ", "\n"])("普通回复只有空白 %j 时保留无内容提示", async blank => {
+  for (const streamed of [true, false]) {
+    const empty = vi.fn(async () => blankResponse(blank, streamed))
+    await expect(collect(streamResponses(options(), empty))).rejects.toThrow(/未返回可显示的内容/)
+    expect(empty).toHaveBeenCalledOnce()
+  }
+})
+
+test.each([" ", "\n"])("只有空白 %j 的回退回复按空结果继续，保留两次失败的原因", async blank => {
+  for (const streamed of [true, false]) {
+    for (const forced of [true, false]) for (const failed of [true, false]) {
+      const post = vi.fn().mockResolvedValueOnce(responses(web)).mockResolvedValueOnce(blankResponse(blank, streamed, failed))
+        .mockResolvedValueOnce(responses(answer))
+      const search = vi.fn(async () => Response.json({ message: "独立搜索未开放" }, { status: 404 }))
+      const request = options({ requiredTools: forced ? ["web_search"] : [] })
+      const chunks = await collect(streamResponses(request, post, search))
+      expect(post).toHaveBeenCalledTimes(3)
+      expect(search).toHaveBeenCalledOnce()
+      const notice = chunks.map(c => c.activity).join("")
+      expect(notice).toContain("HTTP 404 独立搜索未开放")
+      expect(notice).toContain(failed ? "HTTP 200 检索失败 [已隐藏]" : "无法确认已联网")
+      expect(chunks.at(-1)).toEqual({ text: "回答" })
+      expect(post.mock.calls[2][0]).not.toHaveProperty("tool_choice")
+      expect(post.mock.calls[2][0].tools).not.toContainEqual({ type: "web_search" })
+    }
+  }
+})
+
+test("第三轮回退空白时末轮仍关闭全部工具，空白末轮报错而不发送第五次请求", async () => {
+  for (const answered of [true, false]) {
+    const post = vi.fn().mockResolvedValueOnce(responses(count)).mockResolvedValueOnce(responses(web))
+      .mockResolvedValueOnce(blankResponse("\n", true, true))
+      .mockResolvedValueOnce(answered ? responses(answer) : blankResponse(" ", false))
+    const run = collect(streamResponses(options(), post, async () => unsupported()))
+    if (answered) expect((await run).at(-1)).toEqual({ text: "回答" })
+    else await expect(run).rejects.toThrow(/未返回可显示的内容/)
+    expect(post).toHaveBeenCalledTimes(4)
+    expect(post.mock.calls[3][0]).not.toHaveProperty("tools")
+    expect(post.mock.calls[3][0]).not.toHaveProperty("tool_choice")
+  }
+})
+
+test("Responses 的 output 为 null 时保留明确分类与说明，不恢复已收的函数分片", async () => {
+  const start = { type: "response.output_item.added", item: drawCall, output_index: 0 }
+  const response = { output: null, code: "context_length_exceeded", message: "Too long sk-dummy" }
+  const expected = { kind: "context", serverMessage: "Too long [已隐藏]" }
+  for (const events of [[], [start]]) {
+    await expectRejectedTurn("responses", new Response(sse([...events, { type: "response.completed", response }])), expected)
+  }
+})
+
+test("空终态只有成功说明时，两协议仍按已有调用分片正常执行工具", async () => {
+  for (const meta of [{ code: "ok", message: "成功" }, { code: 200 }, { message: "成功" }]) {
+    const stream = [
+      { type: "response.output_item.added", item: count, output_index: 0 },
+      { type: "response.completed", response: { ...meta, output: [] } },
+    ]
+    const post = vi.fn().mockResolvedValueOnce(new Response(sse(stream))).mockResolvedValueOnce(responses(answer))
+    const chat = vi.fn().mockResolvedValueOnce(new Response(sse([
+      await turn("chat", count).json(), { choices: [], ...meta, usage: { total_tokens: 3 } },
+    ]))).mockResolvedValueOnce(turn("chat"))
+    for (const result of [
+      await collect(streamResponses(options(), post)),
+      await collect(streamChatCompletions(options({ protocol: "chat" }), chat, vi.fn())),
+    ]) expect(result).toContainEqual({ activity: "字数统计 · 共 3 个字符，去除空白后 2 个字符" })
+  }
+})
+
+test.each(noAnswer)("兼容接口 HTTP 200 无有效结果时保留 $kind 分类、状态和脱敏说明", async ({ kind, code }) => {
+  const message = "请求被拒绝 sk-note"
+  const reason = { kind, serverMessage: "请求被拒绝 [已隐藏]" }
+  for (const choices of [[], [{ message: { content: "" }, finish_reason: "stop" }], [{ message: { content: "  " } }]]) {
+    const payload = { choices, code, message }
+    await expectRejectedTurn("chat", Response.json(payload), reason)
+    const tail = { choices: [], usage: { total_tokens: 3 } }
+    await expectRejectedTurn("chat", new Response(sse([payload, tail])), reason)
+  }
+})
+
+test("含状态说明的空帧前后仍有正文，保留兼容用量帧、自带搜索来源和已生成的结果", async () => {
+  for (const code of ["ok", 200, "200"]) {
+    const meta = { code, message: "成功" }
+    const usage = { ...meta, choices: [], usage: { total_tokens: 5 } }
+    const chat = vi.fn(async () => new Response(sse([
+      usage, { ...meta, choices: [{ delta: { content: "完整文字" }, finish_reason: "stop" }] }, usage,
+    ])))
+    expect(await collect(streamChatCompletions(options({ protocol: "chat" }), chat, vi.fn()))).toEqual([{ text: "完整文字" }])
+    const post = vi.fn().mockResolvedValueOnce(responses(web)).mockResolvedValueOnce(new Response(sse([
+      citationEvent, { type: "response.output_text.delta", delta: "已有答案" },
+      { type: "response.completed", ...meta, response: { ...meta, output: [] } },
+    ])))
+    const chunks = await collect(streamResponses(options({ tool: "web_search" }), post, async () => unsupported()))
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(chunks).toContainEqual({ source: { title: annotation.title, url: annotation.url } })
+    expect(chunks).toContainEqual({ text: "已有答案" })
+    expect(chunks.filter(c => c.activity)).toHaveLength(0)
+  }
+})
+
 test.each(["responses", "chat"] as const)("%s 搜索、生图和改图的异常响应不泄漏令牌或 JSON 解析片段", async protocol => {
   const stream = protocol === "chat" ? streamChatCompletions : streamResponses
   const image = "data:image/png;base64,YQ=="

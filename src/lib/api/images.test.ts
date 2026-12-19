@@ -245,6 +245,10 @@ test("两种协议正常结束时允许只给图，缺图和未完成的续答�
   const endpoints = { generate: async () => Response.json({ data: [{ b64_json: png }] }), edit: vi.fn() }
   const post = vi.fn().mockResolvedValueOnce(output(draw)).mockResolvedValueOnce(output())
   expect(await collect(streamResponses(options(), post, undefined, endpoints))).toContainEqual({ drawing: false, image })
+  const blank = vi.fn().mockResolvedValueOnce(output(draw))
+    .mockResolvedValueOnce(output({ type: "message", content: [{ type: "output_text", text: "\n " }] }))
+  expect(await collect(streamResponses(options(), blank, undefined, endpoints))).toContainEqual({ drawing: false, image })
+  expect(blank).toHaveBeenCalledTimes(2)
   await expect(collect(streamResponses(options(), async () => output()))).rejects.toThrow(/未返回/)
   for (const finish_reason of ["stop", "length"]) {
     const chat = vi.fn().mockResolvedValueOnce(Response.json({ choices: [{
@@ -377,6 +381,66 @@ test("图像接口返回 HTTP 200 错误时显示脱敏说明，无图片且无�
     expect(chunks).toContainEqual({ drawing: false, activity: "图像生成不可用：" + message })
     expect(post.mock.calls[1][0].input.at(-1).output).toContain(message)
     expect(JSON.stringify(chunks) + JSON.stringify(post.mock.calls)).not.toContain("sk-private")
+  }
+})
+
+const denied = { code: "image_denied", message: "图像已拒绝 sk-dummy (request id: private)" }
+const emptyImages = [
+  { name: "仅说明", payload: { message: denied.message } },
+  { name: "数组缺失", payload: denied },
+  { name: "空数组", payload: { data: [], ...denied } },
+  { name: "项内拒绝", payload: { data: [{ error: denied }] } },
+  { name: "项内说明", payload: { data: [denied] } },
+  { name: "损坏的图片", payload: { data: [{ b64_json: "<html>" }], ...denied } },
+  { name: "损坏的地址", payload: { data: [{ url: "bad", ...denied }] } },
+  ...[{ error: denied }, { status: "failed", ...denied }, { success: false, ...denied }].flatMap((failure, index) => [
+    { name: "拒绝旧图片 " + index, payload: { data: [{ ...failure, b64_json: png }] } },
+    { name: "拒绝旧地址 " + index, payload: { data: [{ ...failure, url: "https://images.example.test/stale" }] } },
+  ]),
+  ...["incomplete", "cancelled", "canceled"].flatMap(status => [
+    { name: status + " 旧图片", payload: { status, ...denied, data: [{ b64_json: png }] } },
+    { name: status + " 旧地址", payload: { status, ...denied, data: [{ url: "https://images.example.test/stale" }] } },
+  ]),
+  { name: "失败项引用外层说明", payload: { data: [{ status: "failed", b64_json: png }], ...denied } },
+  { name: "外层失败引用项内错误", payload: { status: "failed", data: [{ error: denied, b64_json: png }] } },
+  { name: "外层失败引用项内说明", payload: { success: false, data: [{ ...denied, url: "https://images.example.test/stale" }] } },
+]
+
+test.each(emptyImages)("生图与编辑的「$name」均保留 HTTP 和脱敏说明，不能展示或下载已拒绝的图像", async ({ payload }) => {
+  const download = vi.fn()
+  vi.stubGlobal("fetch", download)
+  for (const protocol of ["responses", "chat"] as const) for (const call of [draw, edit]) {
+    const chat = protocol === "chat"
+    const stream = chat ? streamChatCompletions : streamResponses
+    const request = options({ protocol, editableImages: [{ role: "user", image }] })
+    const first = chat ? Response.json({ choices: [{ finish_reason: "tool_calls", message: { tool_calls: [
+      { id: call.call_id, type: "function", function: { name: call.name, arguments: call.arguments } },
+    ] } }] }) : output(call)
+    const final = chat ? Response.json({ choices: [{ message: { content: "继续回答" } }] }) : output(answer)
+    const post = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(final)
+    const endpoint = vi.fn(async () => Response.json(payload))
+    const chunks = await collect(stream(request, post, vi.fn(), { edit: endpoint, generate: endpoint }))
+    expect(endpoint).toHaveBeenCalledOnce()
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(download).not.toHaveBeenCalled()
+    expect(chunks).toEqual([
+      { drawing: true }, { drawing: false, activity: "图像生成不可用：HTTP 200 图像已拒绝 [已隐藏]" }, { text: "继续回答" },
+    ])
+    const body = JSON.stringify(post.mock.calls[1][0])
+    expect(body).toContain("HTTP 200 图像已拒绝 [已隐藏]")
+    expect(body).not.toMatch(/sk-dummy|private|Invalid URL|request id|images\.example/)
+  }
+})
+
+test("图片与续答携带正常状态说明，仍保留仅给图的成功响应", async () => {
+  for (const code of ["ok", "200", 200]) {
+    const meta = { code, message: "成功" }
+    const post = vi.fn().mockResolvedValueOnce(Response.json({ ...meta, output: [draw] }))
+      .mockResolvedValueOnce(Response.json({ ...meta, output: [] }))
+    const generate = vi.fn(async () => Response.json({ ...meta, data: [{ ...meta, b64_json: png }] }))
+    const chunks = await collect(streamResponses(options(), post, undefined, { generate, edit: vi.fn() }))
+    expect(chunks).toEqual([{ drawing: true }, { drawing: false, image }])
+    expect(generate).toHaveBeenCalledOnce()
   }
 })
 
