@@ -1,18 +1,18 @@
 import { ApiError, type ChatDelta, type ChatRequest } from "@/lib/types"
 import type { ImageEndpoints } from "./images"
-import { apiError, readJson, responseError } from "./errors"
+import { apiError, isFailure, readJson, responseError, type FailureFields } from "./errors"
 import { parseDelta, readEvents } from "./sse"
 import { createToolRun, inOutputOrder, maxRounds, mergeArguments, replayCall, type FunctionCall, type Post } from "./tools"
 
-type ToolFragment = { index?: number; id?: string; type?: string; function?: { name?: string; arguments?: unknown } }
+type ToolFragment = FailureFields & { index?: number; id?: string; type?: string; function?: { name?: string; arguments?: unknown } }
 type Message = { content?: string; reasoning_content?: string; tool_calls?: ToolFragment[] }
-type Chunk = { type?: string; error?: unknown; choices?: { delta?: Message; message?: Message; finish_reason?: string }[] }
+type Chunk = FailureFields & { type?: string; choices?: { delta?: Message; message?: Message; finish_reason?: string }[] }
 
 async function* chunks(res: Response, signal: AbortSignal): AsyncGenerator<Chunk> {
   if (!res.ok) throw await responseError(res)
   if (res.headers.get("content-type")?.includes("application/json")) {
     const value = await readJson(res)
-    if (!value?.choices?.[0]?.message || value.error) throw apiError(value, res.status)
+    if (!value?.choices?.[0]?.message) throw apiError(value, res.status)
     yield value
     return
   }
@@ -20,8 +20,9 @@ async function* chunks(res: Response, signal: AbortSignal): AsyncGenerator<Chunk
   yield* readEvents(res.body, signal, res.status)
 }
 
-function collect(calls: Map<number, FunctionCall>, fragments: ToolFragment[]) {
+function collect(calls: Map<number, FunctionCall>, fragments: ToolFragment[], status: number) {
   for (const [position, fragment] of fragments.entries()) {
+    if (isFailure(fragment)) throw apiError(fragment, status)
     const index = fragment.index ?? position
     if (!Number.isSafeInteger(index) || index < 0 || fragment.type && fragment.type !== "function") {
       throw new ApiError("server", "工具调用格式有误。")
@@ -53,11 +54,11 @@ export async function* streamChatCompletions(options: ChatRequest, post: Post, s
     let reasoning = ""
     let finish: string | undefined
     for await (const chunk of chunks(res, signal)) {
-      if (chunk.error || chunk.type === "error") throw apiError(chunk, res.status)
+      if (isFailure(chunk) || chunk.type === "error") throw apiError(chunk, res.status)
       const choice = chunk.choices?.[0]
       const message = choice?.delta ?? choice?.message
       if (choice?.finish_reason) finish = choice.finish_reason
-      if (message?.tool_calls) collect(calls, message.tool_calls)
+      if (message?.tool_calls) collect(calls, message.tool_calls, res.status)
       const delta = parseDelta({ choices: [{ delta: message }] })
       if (!delta) continue
       text += delta.text ?? ""

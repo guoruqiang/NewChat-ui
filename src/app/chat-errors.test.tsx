@@ -5,7 +5,7 @@ import { site } from "@/config/site"
 import { authStore, expireSession } from "@/features/auth/auth-store"
 import { apiClient } from "@/lib/api/client"
 import { ApiError, type ApiErrorKind } from "@/lib/types"
-import { login, mockChat } from "@/test/chat"
+import { login, mockChat, sse } from "@/test/chat"
 import App from "./App"
 
 const cases: [ApiErrorKind, string, string][] = [
@@ -71,6 +71,123 @@ test.each([
   expect(alert.textContent).toContain("渠道说明 [已隐藏]")
   expect(alert.textContent).not.toContain("sk-private")
   await waitFor(() => expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "输入问题" }).value).toBe("长文摘要"))
+})
+
+test.each([0, 360])("指定自带搜索的错误只显示一次状态和脱敏原因，不恢复请求编号（附加 %i 字）", async length => {
+  mockChat()
+  await login("sk-hosted-error-" + length)
+  const original = apiClient.streamChat
+  vi.spyOn(apiClient, "streamChat").mockImplementationOnce(request =>
+    original({ ...request, builtinSearch: true, requiredTools: ["web_search"] }))
+  render(<App />)
+  await screen.findByRole("combobox")
+  const message = "服务过载 sk-fake " + "忙".repeat(length) + "(request id: ID123)"
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ output: [
+    { type: "web_search_call", status: "failed", error: { message } },
+    { type: "message", content: [{ type: "output_text", text: "已有正文" }] },
+  ] }))
+  await userEvent.setup().type(screen.getByRole("textbox", { name: "输入问题" }), "查天气{Enter}")
+  const alert = await screen.findByRole("alert")
+  expect(alert.textContent).toContain("自带搜索失败：HTTP 200 服务过载 [已隐藏]")
+  expect(alert.textContent?.match(/HTTP 200/g)).toHaveLength(1)
+  expect(alert.textContent?.match(/服务过载/g)).toHaveLength(1)
+  expect(alert.textContent).not.toMatch(/sk-fake|request id|ID123/)
+  expect(screen.getByText("已有正文")).toBeDefined()
+})
+
+test.each([
+  ["context_length_exceeded", "button", "只保留最近几轮后重新发送"],
+  ["insufficient_user_quota", "link", "去充值"],
+])("搜索回退被 %s 拒绝后同时保留独立搜索说明和对应操作", async (code, role, action) => {
+  mockChat()
+  await login("sk-search-" + code)
+  render(<App />)
+  await screen.findByRole("combobox")
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(Response.json({ output: [
+      { type: "function_call", name: "web_run", arguments: '{"search_query":[{"q":"天气"}]}', call_id: "s" },
+    ] }))
+    .mockResolvedValueOnce(Response.json({ message: "独立搜索未开放 sk-hidden" }, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({ success: false, code, message: "拒绝续答 sk-private" }))
+  await userEvent.setup().type(screen.getByRole("textbox", { name: "输入问题" }), "查天气{Enter}")
+  const alert = await screen.findByRole("alert")
+  expect(alert.textContent).toContain("HTTP 200 拒绝续答 [已隐藏]")
+  expect(screen.getByRole(role, { name: action })).toBeDefined()
+  const text = document.body.textContent
+  expect(text?.match(/HTTP 404 独立搜索未开放 \[已隐藏\]/g)).toHaveLength(1)
+  expect(text?.match(/拒绝续答/g)).toHaveLength(1)
+  expect(text).not.toMatch(/sk-private|sk-hidden/)
+})
+
+async function fallbackAlert(response: Response, forced: boolean) {
+  const chats = mockChat()
+  await login("sk-hosted-fallback-" + forced)
+  const original = apiClient.streamChat
+  vi.spyOn(apiClient, "streamChat").mockImplementationOnce(request =>
+    original({ ...request, builtinSearch: false, requiredTools: forced ? ["web_search"] : [] }))
+  render(<App />)
+  await screen.findByRole("combobox")
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(Response.json({ output: [
+      { type: "function_call", name: "web_run", arguments: '{"search_query":[{"q":"天气"}]}', call_id: "s" },
+    ] }))
+    .mockResolvedValueOnce(Response.json({ message: "独立搜索未开放 sk-hidden" }, { status: 404 }))
+    .mockResolvedValueOnce(response)
+  await userEvent.setup().type(screen.getByRole("textbox", { name: "输入问题" }), "查天气{Enter}")
+  const alert = await screen.findByRole("alert")
+  const text = document.body.textContent
+  expect(text?.match(/HTTP 404 独立搜索未开放 \[已隐藏\]/g)).toHaveLength(1)
+  expect(text).not.toMatch(/sk-hidden|sk-fake/)
+  expect(chats).toHaveLength(0)
+  return { alert, text }
+}
+
+const partialErrors = [true, false].flatMap(forced => [true, false].map(refused => ({ forced, refused })))
+test.each(partialErrors)("回退已输出正文后错误只显示一次，保留前次失败和正文（必用 $forced，明确拒绝 $refused）", async ({ forced, refused }) => {
+  const { text, alert } = await fallbackAlert(new Response(sse([
+    { type: "response.output_text.delta", delta: "部分正文" },
+    ...refused ? [{ type: "response.failed", response: { error: { message: "整轮被拒绝 sk-fake (request id: sid)" } } }] : [],
+  ])), forced)
+  if (refused) expect(alert.textContent).toContain("HTTP 200 整轮被拒绝 [已隐藏]")
+  else expect(alert.textContent).toContain("对话未完整返回")
+  if (refused) expect(text?.match(/整轮被拒绝/g)).toHaveLength(1)
+  else {
+    expect(text?.match(/对话未完整返回/g)).toHaveLength(1)
+    expect(text).toMatch(/自带搜索.*未完整返回/)
+  }
+  expect(text).toContain("部分正文")
+})
+
+const networkErrors = [true, false].flatMap(forced => [true, false].map(fragment => ({ forced, fragment })))
+test.each(networkErrors)("回退正文前断线只显示一次 HTTP 与原因，保留重试（必用 $forced，工具分片 $fragment）", async ({ forced, fragment }) => {
+  const event = { type: "response.output_item.added", item: { type: "function_call", name: "generate_image", call_id: "draw" } }
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      if (fragment) controller.enqueue(new TextEncoder().encode("data: " + JSON.stringify(event) + "\n\n"))
+    },
+    pull(controller) { controller.error(new TypeError("sk-fake")) },
+  })
+  const { text, alert } = await fallbackAlert(new Response(body), forced)
+  expect(text).toContain("HTTP 200 网络连接中断")
+  expect(text?.match(/HTTP 200/g)).toHaveLength(1)
+  expect(text?.match(/网络连接中断/g)).toHaveLength(1)
+  expect(alert.textContent).toContain("重试")
+  expect(screen.getByRole("button", { name: "重试" })).toBeDefined()
+})
+
+const pairedErrors = [true, false].flatMap(context => [true, false].map(same => ({ context, same })))
+test.each(pairedErrors)("检索和对话被拒绝时按原因去重并保留原操作（上下文超限 $context，同因 $same）", async ({ context, same }) => {
+  const error = { code: context ? "context_length_exceeded" : "disabled", message: "对话被拒绝 sk-fake" }
+  const { text, alert } = await fallbackAlert(new Response(sse([
+    { type: "response.web_search_call.failed", error: same ? error : { message: "检索被禁 sk-hidden" } },
+    ...context ? [] : [{ type: "response.output_text.delta", delta: "部分正文" }],
+    { type: "response.failed", response: { error } },
+  ])), true)
+  expect(alert.textContent).toContain("HTTP 200 对话被拒绝 [已隐藏]")
+  expect(text?.match(/对话被拒绝/g)).toHaveLength(1)
+  if (!same) expect(text?.match(/HTTP 200 检索被禁 \[已隐藏\]/g)).toHaveLength(1)
+  if (!context) expect(text).toContain("部分正文")
+  expect(screen.getByRole("button", { name: context ? "只保留最近几轮后重新发送" : "重试" })).toBeDefined()
 })
 
 test("对话失败时不覆盖生成期间已输入的下一个问题", async () => {

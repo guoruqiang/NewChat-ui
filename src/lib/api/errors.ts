@@ -11,6 +11,13 @@ export function networkError(error: unknown, status?: number): ApiError {
   return new ApiError("network", "网络连接中断，请检查网络后重试。", status);
 }
 
+// 搜索记录已显示完整断线详情，仍保留原分类与状态，供界面提供重试操作。
+export class ReportedNetworkError extends ApiError {
+  constructor(error: ApiError) {
+    super(error.kind, error.message, error.status, error.serverMessage);
+  }
+}
+
 export function redactApiKey(message: string) {
   return message.replace(/sk-[\x21-\x7e]+/gi, "[已隐藏]");
 }
@@ -23,14 +30,25 @@ const contextMessage = "Your input exceeds the context window of this model. Ple
 // 保留 <temperature> 等参数占位符。网页标签、闭合标签和包含属性的标签不能作为错误说明。
 const html = /<(?:!|\/|(?:html|head|body|title|script|style|h[1-6]|p|div|table|img|a|iframe|br|span|pre)\b|[a-z][\w-]*\s+[^>]*>)/i;
 
-// HTTP 错误和流内错误共用 New API 的错误格式。
-export function apiError(payload: unknown, status?: number): ApiError {
+function errorFields(payload: unknown) {
   const outer = typeof payload === "object" && payload !== null ? payload : {};
-  const detail = "error" in outer ? outer.error : payload;
+  const detail = "error" in outer ? outer.error : undefined;
   const inner = typeof detail === "object" && detail !== null ? detail : {};
   const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
-  const code = text("code" in inner && inner.code) || text("code" in outer && outer.code);
-  const message = text("message" in inner ? inner.message : detail) || text("message" in outer && outer.message);
+  return {
+    errorCode: text("code" in inner && inner.code),
+    errorMessage: text("message" in inner ? inner.message : detail),
+    code: text("code" in outer && outer.code),
+    message: text("message" in outer ? outer.message : payload),
+  };
+}
+
+// 逐项优先采用显式 error 中的字段，缺失时再读取平铺字段。同级以 response 优先。
+export function apiError(payload: unknown, status?: number, fallback?: unknown): ApiError {
+  const primary = errorFields(payload);
+  const extra = fallback === undefined ? undefined : errorFields(fallback);
+  const code = primary.errorCode || extra?.errorCode || primary.code || extra?.code || "";
+  const message = primary.errorMessage || extra?.errorMessage || primary.message || extra?.message || "";
   // 保留服务端说明供工具失败提示使用，和分类文案共用同一份脱敏后的内容。
   const serverMessage = message && !html.test(message)
     ? redactApiKey(message)
@@ -77,8 +95,14 @@ export async function readJson(response: Response) {
   });
 }
 
+export type FailureFields = { error?: unknown; success?: boolean; status?: string; code?: string; message?: string };
+
+export function isFailure(value?: FailureFields) {
+  return !!value?.error || value?.success === false || value?.status === "failed";
+}
+
 export async function readToolPayload(response: Response) {
   const payload = await readJson(response);
-  if (payload?.error) throw apiError(payload, response.status);
+  if (isFailure(payload)) throw apiError(payload, response.status);
   return payload;
 }

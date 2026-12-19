@@ -30,6 +30,27 @@ test("P5 原文或错误码能识别上下文超限，普通消息和重复请�
   expect(apiError({ error: { message: "unknown context" } }, 500).kind).toBe("server");
 });
 
+test("事件只补充缺少的错误字段，已有错误码和脱敏说明保持两参数调用的优先级", () => {
+  const inner = { error: { code: "context_length_exceeded", message: "超限 sk-private" } };
+  const outer = { code: "insufficient_user_quota", message: "外层说明" };
+  const expected = { kind: "context", status: 200, serverMessage: "超限 [已隐藏]" };
+  expect(apiError(inner, 200)).toMatchObject(expected);
+  expect(apiError(inner, 200, outer)).toMatchObject(expected);
+  expect(apiError({ error: { code: inner.error.code } }, 200, outer)).toMatchObject({ ...expected, serverMessage: outer.message });
+  expect(apiError({ message: inner.error.message }, 200, outer)).toMatchObject({ ...expected, kind: "quota" });
+});
+
+test("两层中显式 error 的说明与代码优先于平铺字段，两个 error 冲突时以 response.error 为准", () => {
+  const response = { status: "failed", code: "model_not_found", message: "普通说明" };
+  const event = { error: { code: "context_length_exceeded", message: "真实拒绝 sk-dummy" } };
+  const expected = { kind: "context", status: 200, serverMessage: "真实拒绝 [已隐藏]" };
+  expect(apiError(response, 200, event)).toMatchObject(expected);
+  expect(apiError({ ...response, error: { code: event.error.code } }, 200, event)).toMatchObject(expected);
+  expect(apiError({ ...response, error: { message: event.error.message } }, 200, event)).toMatchObject(expected);
+  expect(apiError({ ...response, error: { code: "insufficient_user_quota", message: "余额不足" } }, 200, event))
+    .toMatchObject({ kind: "quota", status: 200, serverMessage: "余额不足" });
+});
+
 test("网关纯文本错误保留服务端说明，HTML 和损坏的 JSON 不回显", async () => {
   const err = await responseError(new Response("渠道拒绝 SK-do-not-show", { status: 502 }));
   expect(err).toMatchObject({ status: 502, message: "渠道拒绝 [已隐藏]", serverMessage: "渠道拒绝 [已隐藏]" });

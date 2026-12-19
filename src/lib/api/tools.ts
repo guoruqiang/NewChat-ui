@@ -148,6 +148,9 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
     // 流中收到搜索记录会改变 pending，只能影响下一轮，不能扩大本轮的执行权限。
     roundFunctions = new Set(functions.map(tool => tool.name))
     requiredHosted = round < maxRounds && hosted && required === "web_search"
+    // 同批一次搜索已成功、另一次不受支持时，下一轮可能只提供其他必用工具。
+    // 这轮的错误不能算作自带搜索失败，也不能触发回退重试。
+    if (!hosted) fallback = undefined
     // 最后一轮只回放已有调用和结果，让模型直接回答。
     if (round >= maxRounds) return {}
     const tools: object[] = hosted ? [{ type: "web_search" }] : []
@@ -174,21 +177,32 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
     fallback = undefined
   }
 
-  function failFallback(error?: unknown): ChatDelta | undefined {
+  function failFallback(error?: unknown, responseError?: ApiError): ChatDelta | undefined {
     if (!fallback) return
     const reason = error ? failure(error) : noEvidence
-    const activity = "联网搜索不可用。独立搜索：" + fallback + "。自带搜索：" + reason
+    const extra = responseError && failure(responseError)
+    const activity = "联网搜索不可用。独立搜索：" + fallback + "。自带搜索：" + reason +
+      (extra && extra !== reason ? "。对话接口：" + extra : "")
     unavailable = true
     fallback = undefined
     pending.delete("web_search")
     return { searching: "", activity }
   }
 
-  function failHosted(error: ApiError): ChatDelta {
+  function failHosted(error: ApiError, interrupted = false): ChatDelta {
     const activity = "自带搜索失败：" + failure(error)
-    if (pending.has("web_search")) throw new ApiError("server", activity, error.status, error.serverMessage)
+    // 状态和脱敏说明均已在 activity 中。再次附加原说明会重复显示并带回请求编号。
+    if (!interrupted && pending.has("web_search")) throw new ApiError("server", activity, error.status)
     unavailable = true
     return { searching: "", activity }
+  }
+
+  // 回复本身出错时保留其分类和操作，只补尚未显示的搜索原因。
+  function interruptedSearch(error: ApiError | undefined, responseError: unknown): ChatDelta | undefined {
+    const repeated = responseError instanceof ApiError && error?.serverMessage &&
+      error.status === responseError.status && error.kind === responseError.kind && error.serverMessage === responseError.serverMessage
+    if (error && !repeated) return failFallback(error) ?? failHosted(error, true)
+    if (fallback) return { searching: "", activity: "独立搜索不可用：" + fallback }
   }
 
   function finish(calls: FunctionCall[] = []) {
@@ -370,7 +384,7 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
   }
 
   return {
-    parameters, execute, finish, source, replay, searched, failFallback, failHosted,
+    parameters, execute, finish, source, replay, searched, failFallback, failHosted, interruptedSearch,
     get hasImage() { return hasImage },
     get tryingFallback() { return !!fallback },
     get pendingAfterSearch() { return requiredHosted && !pending.has("web_search") && pending.size > 0 },

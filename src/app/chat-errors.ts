@@ -1,7 +1,7 @@
 import { isAssistantError } from "@assistant-ui/core"
 import type { ChatModelAdapter, ChatModelRunResult, ThreadMessage } from "@assistant-ui/react"
 import { ApiError, type ApiErrorKind } from "@/lib/types"
-import { redactApiKey, serverDetail } from "@/lib/api/errors"
+import { redactApiKey, ReportedNetworkError, serverDetail } from "@/lib/api/errors"
 import { requiredTools } from "@/lib/chat-options"
 
 export const errorHints = {
@@ -27,7 +27,8 @@ function asMessageError(error: unknown) {
       ? detail !== serverMessage ? detail : ""
       : errorHints[kind]
     const upstream = serverDetail(error)
-    const message = upstream && !hint.includes(upstream) ? hint + upstream : hint
+    const message = error instanceof ReportedNetworkError ? "回复未完成，请重试。" :
+      upstream && !hint.includes(upstream) ? hint + upstream : hint
     return { code: kind, message: message || errorHints[kind], ...(status ? { statusCode: status } : {}) }
   }
   const kind = error instanceof TypeError ? "network" : "server"

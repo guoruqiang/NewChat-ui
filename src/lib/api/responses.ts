@@ -1,13 +1,12 @@
 import { ApiError, type ChatDelta, type ChatRequest } from "@/lib/types"
 import type { ImageEndpoints } from "./images"
-import { apiError, networkError, readJson, responseError } from "./errors"
+import { apiError, isAbortError, isFailure, networkError, readJson, ReportedNetworkError, responseError, type FailureFields } from "./errors"
 import { sourceLink } from "./search"
 import { readEvents } from "./sse"
 import { createToolRun, inOutputOrder, maxRounds, mergeArguments, replayCall, type Post } from "./tools"
 
-type Item = {
+type Item = FailureFields & {
   type: string
-  error?: unknown
   id?: string
   namespace?: string
   name?: string
@@ -15,12 +14,9 @@ type Item = {
   call_id?: string
   content?: { text?: string; refusal?: string; annotations?: unknown[] }[]
   summary?: { text?: string }[]
-  status?: string
 }
-type Event = {
+type Event = FailureFields & {
   type?: string
-  status?: string
-  error?: unknown
   delta?: string
   annotation?: unknown
   part?: { annotations?: unknown[] }
@@ -28,7 +24,7 @@ type Event = {
   output_index?: number
   item_id?: string
   item?: Item
-  response?: { error?: unknown; output?: Item[]; status?: string; code?: string; message?: string }
+  response?: FailureFields & { output?: Item[] }
 }
 
 function baseBody(options: ChatRequest) {
@@ -52,7 +48,7 @@ async function* events(res: Response, signal: AbortSignal): AsyncGenerator<Event
   if (!res.ok) throw await responseError(res)
   if (res.headers.get("content-type")?.includes("application/json")) {
     const payload = await readJson(res)
-    if (payload?.error || payload?.status === "failed" && (payload.code || payload.message)) {
+    if (isFailure(payload)) {
       yield { type: "response.failed", response: payload }
       return
     }
@@ -101,27 +97,42 @@ function messageParts(item: Item) {
   return Array.isArray(item.content) ? item.content.filter(Boolean) : []
 }
 
+function checkCall(item: Item, status: number, final = false) {
+  if (item.type !== "function_call") return
+  if (isFailure(item)) {
+    const error = apiError(item, status)
+    if (error.serverMessage || item.status !== "failed") throw error
+  }
+  if (item.status === "failed" || final && item.status && item.status !== "completed") {
+    throw new ApiError("server", "工具调用未完整返回，请重试。", status)
+  }
+}
+
 // 渠道可能只在中途提供来源。逐条收集，以同一编号的失败状态覆盖先前的搜索进度。
 function trackSearch(tools: ReturnType<typeof createToolRun>) {
-  const calls = new Map<string | number, ApiError | null>()
+  const calls = new Map<string | number, ApiError | "progress" | "completed">()
   const ids = new Map<number, string>()
   const citationsByUrl = new Map<string, unknown>()
+  let hadFailure = false
 
   function record(status: number, item?: Item, event?: Event, index = event?.output_index) {
     const explicit = item?.id ?? event?.item_id
     if (explicit && index !== undefined) {
       ids.set(index, explicit)
       const previous = calls.get(index)
-      if (previous && !calls.get(explicit)) calls.set(explicit, previous)
+      if (previous && (previous instanceof ApiError || !calls.has(explicit))) calls.set(explicit, previous)
       calls.delete(index)
     }
     const id = explicit ?? (index === undefined ? "" : ids.get(index) ?? index)
     const state = item?.status ?? event?.status ?? event?.type?.split(".").at(-1)
-    const error = item?.error ?? event?.error
-    if (error) calls.set(id, apiError(error, status))
-    else if (state && ["failed", "cancelled", "canceled", "incomplete"].includes(state)) {
-      if (!calls.get(id)) calls.set(id, new ApiError("server", "搜索失败，无法确认已联网。", status))
-    } else if (!calls.has(id)) calls.set(id, null)
+    const failed = calls.get(id) instanceof ApiError
+    if (isFailure(item) || isFailure(event) || state && ["failed", "cancelled", "canceled", "incomplete"].includes(state)) {
+      hadFailure = true
+      const error = apiError(item, status, event)
+      if (error.serverMessage) calls.set(id, error)
+      else if (!failed) calls.set(id, new ApiError("server", "搜索失败，无法确认已联网。", status))
+    } else if (state === "completed" && !failed) calls.set(id, "completed")
+    else if (!calls.has(id)) calls.set(id, "progress")
   }
 
   function* citations(entries: unknown) {
@@ -137,11 +148,17 @@ function trackSearch(tools: ReturnType<typeof createToolRun>) {
     }
   }
 
+  // 有明确失败时，尚未完成的进度事件不能证明联网，即使失败事件没有编号。
+  const confirmed = () => citationsByUrl.size > 0 || [...calls.values()].includes("completed")
+
+  function error() {
+    return [...calls.values()].find(value => value instanceof ApiError)
+  }
+
   function finish() {
-    const error = [...calls.values()].find(e => e !== null)
-    // 无编号进度不能抵消明确失败。另一个编号的成功调用和安全的来源均可独立确认。
-    if (citationsByUrl.size || [...calls].some(([id, failure]) => !failure && (id !== "" || !error))) tools.searched()
-    else return error
+    const failure = confirmed() ? undefined : error()
+    if (!failure && (citationsByUrl.size || calls.size)) tools.searched()
+    return failure
   }
 
   function replay(text: string) {
@@ -149,8 +166,11 @@ function trackSearch(tools: ReturnType<typeof createToolRun>) {
       { type: "output_text", text, annotations: [...citationsByUrl.values()] },
     ] }
   }
-  const failed = (id: string | undefined, index: number) => !!calls.get(id ?? ids.get(index) ?? index)
-  return { record, citations, finish, replay, failed }
+  function failed(id: string | undefined, index: number) {
+    const state = calls.get(id ?? ids.get(index) ?? index)
+    return state instanceof ApiError || hadFailure && state === "progress"
+  }
+  return { record, citations, confirmed, error, finish, replay, failed }
 }
 
 export async function* streamResponses(options: ChatRequest, post: Post, search?: Post, images?: ImageEndpoints): AsyncGenerator<ChatDelta> {
@@ -178,13 +198,17 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
       res = await post(body)
       for await (const event of events(res, signal)) {
         const type = event.type
-        const hosted = type?.startsWith("response.web_search_call.") || event.item?.type === "web_search_call"
+        const hosted = type?.startsWith("response.web_search_call.") ||
+          type?.startsWith("response.output_item.") && event.item?.type === "web_search_call"
         const response = event.response
-        if (event.error && !hosted || type === "error" || type === "response.failed" || response?.error ||
-            response?.status === "failed" && (response.code || response.message)) {
+        if (isFailure(event) && !hosted || type === "error" || type === "response.failed" || isFailure(response)) {
           rejected = true
-          const detail = response?.error || !event.error && (response?.code || response?.message) ? response : event
-          throw apiError(detail, res.status)
+          const error = type === "response.failed" || isFailure(response)
+            ? apiError(response, res.status, event) : apiError(event, res.status)
+          if (!error.serverMessage && response?.status === "failed") {
+            throw new ApiError("server", "回复未完成，已保留收到的内容。", res.status)
+          }
+          throw error
         }
         if (type === "response.incomplete" || type === "response.cancelled" ||
             type === "response.completed" && event.response?.status && event.response.status !== "completed") {
@@ -216,6 +240,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
           searching = false
           yield { searching: "" }
         }
+        if (event.item) checkCall(event.item, res.status)
         collect(items, event)
         if (type === "response.completed") {
           completed = true
@@ -230,25 +255,38 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
       }
       if (signal.aborted) return
       if (!completed) throw new ApiError("server", "对话未完整返回，请重试或检查模型的对话接口。", res.status)
+      for (const [index, item] of output.entries()) {
+        if (item.type === "web_search_call") searchRound.record(res.status, item, undefined, index)
+      }
+      for (const item of output) checkCall(item, res.status, true)
     } catch (cause) {
-      if (signal.aborted || !tools.tryingFallback) throw cause
-      const error = !res && cause instanceof TypeError ? networkError(cause) : cause
-      if (!(error instanceof ApiError) || error.status === 413 ||
-          !["network", "server", "model", "rate"].includes(error.kind)) throw error
-      const notice = tools.failFallback(error)
-      if (!notice) throw error
-      yield notice
-      // 只有首次回退被服务端明确拒绝，或请求前网络失败时才继续。中断的流和已有正文不能重放。
-      if (text || res?.ok && !rejected || !error.status && error.kind !== "network") throw error
-      continue
+      if (signal.aborted || isAbortError(cause) || cause instanceof ApiError && cause.kind === "auth" ||
+          searchRound.confirmed()) throw cause
+      const error = tools.tryingFallback && !res && cause instanceof TypeError ? networkError(cause) : cause
+      const searchError = searchRound.error()
+      // 只有回退被明确拒绝，或建立连接前网络失败时才可关闭搜索续答。已有正文及中断的流不重发。
+      const recoverable = tools.tryingFallback && error instanceof ApiError && error.status !== 413 &&
+        ["network", "server", "model", "rate"].includes(error.kind)
+      if (recoverable && !text && (rejected || !res?.ok && (error.status || error.kind === "network"))) {
+        const notice = searchError ? tools.failFallback(searchError, error) : tools.failFallback(error)
+        if (!notice) throw error
+        yield notice
+        continue
+      }
+      // 错误栏显示整轮中断详情，搜索记录只补尚未显示的失败和状态。
+      // 尚未输出正文时，网络连接可能在工具分片阶段中断，保留其 HTTP 状态和断线原因。
+      const interrupted = recoverable && res?.ok && !rejected && !searchError && !error.serverMessage
+      const reportNetwork = interrupted && !text && error.kind === "network"
+      const notice = interrupted
+        ? tools.failFallback(reportNetwork ? error : new Error("未完整返回，无法确认已联网。"))
+        : tools.interruptedSearch(searchError, error)
+      if (notice) yield notice
+      if (reportNetwork && notice) throw new ReportedNetworkError(error)
+      throw error
     }
     const calls = output.filter(item => item.type === "function_call")
-    if (calls.some(call => call.status && call.status !== "completed")) {
-      throw new ApiError("server", "工具调用未完整返回，请重试。", res.status)
-    }
     let answer = text
-    for (const [index, item] of output.entries()) {
-      if (item.type === "web_search_call") searchRound.record(res.status, item, undefined, index)
+    for (const item of output) {
       if (item.type === "reasoning" && !reasoning) {
         for (const part of item.summary ?? []) if (part.text) yield { reasoning: part.text }
       }
