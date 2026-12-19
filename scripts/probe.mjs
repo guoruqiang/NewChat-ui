@@ -61,7 +61,7 @@ function configure() {
 function clean(value) {
   return String(value)
     .replaceAll(key, "sk-***").replaceAll(encodeURIComponent(key), "sk-***")
-    .replace(/\bhttps?:\/\/[^\s<>"']+/gi, "[网址已隐藏]")
+    .replace(/https?(?::(?:\\*\/){2}|%(?:25)*3a(?:%(?:25)*2f){2})[^\s<>"']+/gi, "[网址已隐藏]")
     .replace(/\b(?:bearer|basic)\s+\S+/gi, "sk-***")
     .replace(/(?:api[-_ ]?key|token|authorization|password|signature|secret|credential|cookie)["']?\s*[:=]\s*["']?[^\s"',;}]+/gi, "sk-***")
     .replace(/sk-[\x21-\x7e]+/gi, "sk-***")
@@ -70,12 +70,13 @@ function clean(value) {
 function save(name, data) {
   // 只存验收所需的字段，不落盘密文、图片、签名 URL、请求头或原始日志。
   const json = JSON.stringify(data, (field, value) => {
-    if (/^(encrypted_|b64_json|url$|signature|authorization|api_?key|password|access_token|cookie)/i.test(field)) {
+    if (/^(encrypted_|b64_json|url$|headers?$|signature|authorization|api_?key|password|access_token|cookie)/i.test(field)) {
       return "[已隐藏]"
     }
     if (typeof value !== "string") return value
     if (value.length > 5000) return "[内容省略，" + value.length + " 字符]"
-    return clean(value)
+    // 说明中也可能内嵌整段请求头、图片或密文。只保留它们之前的说明。
+    return clean(value).replace(/\b(?:data:image\/|(?:headers|encrypted_\w+|b64_json)["']?\s*[:=])[\s\S]*/i, "[已隐藏]")
   }, 2)
   if (json.includes(key)) throw new Error()
   writeFileSync(join(dir, name), json + "\n", { flag: "wx", flush: true })
@@ -117,37 +118,137 @@ function reserve(id, endpoint, body) {
 async function describe(endpoint, response, raw) {
   const events = []
   const stream = /^data:/m.test(raw)
+  const summary = { status: response.status, stream }
   let data
   if (stream) {
-    for await (const event of readEvents(new Response(raw).body)) events.push(event)
-    data = events.at(-1)?.response
+    try {
+      for await (const event of readEvents(new Response(raw).body)) events.push(event)
+    } catch {
+      summary.failed = "未收到完整的可解析响应"
+    }
   } else {
     try {
       data = JSON.parse(raw)
     } catch {
-      return { summary: { failed: "非 JSON 响应", detail: clean(raw).slice(0, 500) } }
+      summary.failed = "非 JSON 响应"
+      // 网关可能只返回一行错误说明。损坏的 JSON、HTML 和原始头部不写进记录。
+      const plain = raw.trim()
+      const badJson = /^(?:[{"]|\[(?![\p{L}\p{N}_.-]+\][\s:：]))/u.test(plain)
+      const html = /<(?:!|\/|(?:html|head|body|title|script|style|h[1-6]|p|div|table|img|a|iframe|br|span|pre)\b|[a-z][\w-]*\s+[^>]*>)/i
+      const header = /[\r\n]|^(?:authorization|cookie|[a-z]+-[\w-]+)\s*:/i.test(plain)
+      if (response.status >= 400 && plain && !badJson && !html.test(plain) && !header) {
+        summary.error = { message: clean(plain).slice(0, 500) }
+      }
+      return { summary }
     }
   }
-  const failed = events.find(e => e.error || e.type === "error" || e.response?.error)
-  const error = failed?.error ?? failed?.response?.error ?? failed ?? data?.error
-  const summary = {
-    status: response.status, stream,
-    error: error && { code: error.code, type: error.type, message: error.message ?? String(error) },
+  // 客户端收到首个 completed 后就结束。保留全部事件供核对，尾帧只检查拒绝和停发信号。
+  const end = events.findIndex(event => event.type === "response.completed")
+  const visible = end < 0 ? events : events.slice(0, end + 1)
+  const final = events[end]
+  if (stream) data = final ? final.response : visible.findLast(e => e.response && e.type !== "response.usage")?.response
+  const first = Array.isArray(data?.data) ? data.data[0] : data?.data
+  const image = endpoint.startsWith("images/") && typeof first === "object" ? first : undefined
+  const wrapped = !stream && typeof data?.response === "object" ? data.response : undefined
+  const output = (Array.isArray(data?.output) && data.output.length ? data.output :
+    visible.filter(e => e.type === "response.output_item.done").map(e => e.item)).filter(Boolean)
+  const stopCode = code => /^(?:insufficient_(?:user_)?quota|pre_consume_token_quota_failed|quota_exceeded|duplicate_request_blocked)$/.test(code)
+
+  // 仅摘录错误字段。逐项优先采用显式 error，再用同一失败帧各层的字段补缺。
+  function details(parts, explicit = true) {
+    const nested = parts.flatMap(part => {
+      const errors = []
+      for (let error = part?.error; error && errors.length < 8; error = error.error) errors.unshift(error)
+      return errors
+    })
+    const fields = [...nested, ...parts]
+    const text = value => typeof value === "string" && value.trim()
+    const codes = fields.map(p => p?.code).filter(v => text(v) || Number.isFinite(v))
+    const messages = fields.map(p => typeof p === "string" ? p : p?.message).filter(text)
+    const code = codes.find(stopCode) ?? codes.find(v => !/^(ok|0|200|success)$/i.test(v)) ?? (explicit ? codes[0] : undefined)
+    const message = messages.find(v => !/^(ok|success|成功)[。.!！]?$/i.test(v.trim())) ?? (explicit ? messages[0] : undefined)
+    const type = nested.map(p => p?.type).find(text)
+    if (code !== undefined || message) return {
+      code: typeof code === "string" ? clean(code) : code,
+      message: message && clean(message), type: type && clean(type),
+    }
   }
-  if (endpoint === "models") {
-    summary.models = data?.data?.map(model => ({
+  function rejected(part) {
+    return !!part?.error || part?.success === false || stopCode(part?.code) ||
+      ["failed", "incomplete", "cancelled", "canceled"].includes(part?.status) ||
+      /(?:^|\.)(?:error|failed|incomplete|cancelled|canceled)$/.test(part?.type)
+  }
+  const limit = part => stopCode(part?.code) || part?.code === "context_length_exceeded"
+  const searchItem = item => endpoint === "responses" && item?.type === "web_search_call"
+  const searchEvent = event => endpoint === "responses" && typeof event.type === "string" &&
+    (event.type.startsWith("response.web_search_call.") || event.type.startsWith("response.output_item.") && searchItem(event.item))
+  let rejectedFrame = false
+  for (const [index, event] of events.entries()) {
+    // 单个搜索失败要和整轮拒绝分开检查。即使搜索随后有结果，也不能忽略 response 自身的错误。
+    const parts = index < visible.length && searchEvent(event) ? [event.response] : [event.item, event.response, event]
+    if (parts.some(rejected)) {
+      rejectedFrame = true
+      const error = details(parts)
+      if (!summary.error || stopCode(error?.code)) summary.error = error
+    }
+  }
+  const failedItem = output.find(item => stopCode(item?.code)) ?? output.find(item => !searchItem(item) && rejected(item))
+  const reasons = [failedItem, image, wrapped, data, final]
+  const failed = rejectedFrame || response.status >= 400 || reasons.some(rejected)
+  if (failed) {
+    const error = details(reasons)
+    if (!summary.error || stopCode(error?.code)) summary.error = error ?? {}
+  }
+
+  let usable = false
+  if (endpoint === "models" && Array.isArray(data?.data)) {
+    usable = true
+    summary.models = data.data.filter(Boolean).map(model => ({
       id: model.id, supported_endpoint_types: model.supported_endpoint_types ?? null,
     }))
   }
-  const output = data?.output?.length && Array.isArray(data.output) ? data.output :
-    events.filter(e => e.type === "response.output_item.done").map(e => e.item)
   if (endpoint === "responses") {
-    const parts = output.flatMap(item => item.content ?? [])
-    const annotations = parts.flatMap(part => part.annotations ?? [])
-    const links = [...annotations, ...events.map(e => e.annotation)].filter(a => a?.type === "url_citation")
+    const partsOf = item => item?.type === "message" && Array.isArray(item.content) ? item.content.filter(Boolean) : []
+    const refsOf = part => Array.isArray(part?.annotations) ? part.annotations.filter(Boolean) : []
+    const parts = output.flatMap(partsOf)
+    const annotations = parts.flatMap(refsOf)
+    const partial = visible.flatMap(e => [e.annotation, ...refsOf(e.part), ...partsOf(e.item).flatMap(refsOf)])
+    const links = [...annotations, ...partial].filter(a => a?.type === "url_citation")
       .map(a => sourceLink(a.url)?.url).filter(Boolean)
-    const text = parts.map(part => part.text ?? "").join("") ||
-      events.filter(e => e.type === "response.output_text.delta").map(e => e.delta).join("")
+    const content = parts.filter(part => part.type !== "refusal").map(part => part.text ?? "").join("")
+    const text = content.trim() ? content :
+      visible.filter(e => e.type === "response.output_text.delta").map(e => e.delta).join("")
+    const searches = []
+    const ids = new Map()
+    function record(item, event, index) {
+      const ref = item?.id ?? event?.item_id
+      const id = typeof ref === "string" && ref.trim() || undefined
+      if (id && Number.isSafeInteger(index) && index >= 0) {
+        ids.set(index, ids.has(index) && ids.get(index) !== id ? null : id)
+      }
+      const state = item?.status ?? event?.status ?? event?.type?.split(".").at(-1)
+      const error = rejected(item) || rejected(event) ? details([item, event]) ?? {} : undefined
+      searches.push({ id, index, completed: state === "completed", error })
+    }
+    for (const e of visible) if (searchEvent(e)) record(e.item, e, e.output_index)
+    if (Array.isArray(data?.output)) {
+      data.output.forEach((item, i) => { if (searchItem(item)) record(item, undefined, i) })
+    }
+    for (const call of searches) call.id ??= ids.get(call.index)
+    const failures = searches.filter(call => call.error)
+    const failedIds = new Set(failures.map(call => call.id))
+    const linked = failures.every(call => !!call.id)
+    // 没有失败时沿用 B3。出现失败时，单靠进度或同一编号后来的完成事件不能推翻失败。
+    const webSearch = !failures.length ? searches.length > 0 :
+      linked && searches.some(call => call.completed && call.id && !failedIds.has(call.id))
+    if (failures.length) {
+      summary.searchFailures = failures.map(call => call.error)
+      const blocked = summary.searchFailures.find(error => stopCode(error.code))
+      if (blocked) summary.error = blocked
+      if (!linked || !webSearch && !links.length) summary.error ??= failures[0].error
+    }
+    usable = !!text.trim() || parts.some(part => part.refusal) ||
+      output.some(item => ["function_call", "web_search_call"].includes(item.type))
     Object.assign(summary, {
       result: data?.status, incomplete: data?.incomplete_details?.reason,
       events: events.map(e => e.type),
@@ -162,14 +263,14 @@ async function describe(endpoint, response, raw) {
       annotationEvents: events.filter(e => e.annotation).map(e => e.annotation.type),
       annotations: annotations.map(a => a.type),
       validCitationUrls: new Set(links).size,
-      webSearch: events.some(e => e.type?.startsWith("response.web_search_call.") || e.item?.type === "web_search_call") ||
-        output.some(item => item.type === "web_search_call"),
+      webSearch,
       finalOutputPresent: Array.isArray(data?.output),
-      text: clean(text).slice(0, 200), textLength: text.length,
+      text: clean(text).slice(0, 200), textLength: text.length, hasText: !!text.trim(),
     })
   }
   if (endpoint === "chat/completions") {
-    const choices = (stream ? events : [data]).flatMap(e => e?.choices ?? [])
+    const choices = (stream ? events : [data]).flatMap(e => Array.isArray(e?.choices) ? e.choices : []).filter(Boolean)
+    usable = choices.length > 0
     const messages = choices.map(c => c.delta ?? c.message)
     summary.finish = choices.findLast(c => c.finish_reason)?.finish_reason
     summary.tools = messages.flatMap(m => m?.tool_calls ?? []).map(call => ({
@@ -178,15 +279,24 @@ async function describe(endpoint, response, raw) {
     summary.textLength = messages.map(m => m?.content).join("").length
   }
   if (endpoint === "alpha/search") {
+    usable = typeof data?.output === "string" && !!data.output.trim()
     summary.outputLength = data?.output?.length
     summary.results = data?.results?.length
     summary.firstFields = data?.results?.[0] && Object.keys(data.results[0])
     summary.encrypted = !!data?.encrypted_output
   }
   if (endpoint.startsWith("images/")) {
+    usable = !!(image?.b64_json || image?.url)
     summary.count = data?.data?.length
     summary.base64 = data?.data?.[0]?.b64_json?.length
     summary.remote = !!data?.data?.[0]?.url
+  }
+  // 缺少可用结果时，渠道可能仅给出平铺 code/message。忽略正常响应的元数据与用量帧。
+  if (!summary.error && !usable) {
+    const denied = events.find(e => limit(e) || limit(e.response))
+    const usageOnly = (data?.usage || final?.usage) && data?.output === undefined && data?.data === undefined
+    if (denied) summary.error = details([denied.response, denied])
+    else if (limit(data) || (!stream || final) && !usageOnly) summary.error = details(reasons, false)
   }
   return { summary, output, data, events }
 }
@@ -335,8 +445,12 @@ function previous(label) {
   if (!reserved) return
   const prefix = String(reserved.number).padStart(2, "0")
   const report = prefix + "-client.json"
-  const passed = existsSync(join(dir, report)) && read(report).passed
-  return { text: passed ? read(prefix + "-response.json").text : undefined }
+  const client = existsSync(join(dir, report)) && read(report)
+  const expected = label === "ordinary" ? 37 : label === "follow1" ? 42 : undefined
+  if (!client?.passed || expected === undefined) return {}
+  // 只恢复经客户端实际确认的数字。旧基线记录没有该字段，只接受与期望相同的短答。
+  const legacy = phase === "P." && client.answerNumber === undefined && read(prefix + "-response.json").text?.trim()
+  return client.answerNumber === expected || legacy === String(expected) ? { text: String(expected) } : {}
 }
 
 async function checkChat(label, opts, expect) {
@@ -371,6 +485,7 @@ async function checkChat(label, opts, expect) {
   report.outputMatched = expect(text.trim(), summary, report)
   report.passed = report.requestMatched && !report.clientError && !summary.error &&
     summary.result === "completed" && report.outputMatched
+  if (report.passed && (label === "ordinary" || label === "follow1")) report.answerNumber = Number(text.trim())
   save(result.prefix + "-client.json", report)
   console.log(result.prefix, report.passed ? "通过" : "未通过")
   if (report.passed) return text
@@ -417,14 +532,25 @@ async function checkImage(editSource) {
     const [r, g, b] = ctx.getImageData(16, 16, 1, 1).data
     report.size = [bitmap.width, bitmap.height]
     report.centerRGB = [r, g, b]
-    report.passed = result.summary.count === 1 && (editSource ? b > r && b > g : r > b && r > g)
+    report.passed = !result.summary.error && !report.activity && result.summary.count === 1 &&
+      (editSource ? b > r && b > g : r > b && r > g)
   } catch (error) {
     if (!result) throw error
     report.clientError = error.message
   }
   save(result.prefix + "-client.json", report)
   console.log(result.prefix, report.passed ? "通过" : "未通过")
-  return image
+  return report.passed ? image : undefined
+}
+
+function matchFollowUpPdf(text, code, report) {
+  // 按白名单分隔三项，整项比较，避免把负数、小数、百分数或更长的文末码判为正确。
+  const fields = text.trim().replace(/。$/u, "").split(/[\s,，、;；|]+/u)
+    .map(value => value.replace(/^(\*{1,2}|_{1,2}|~{2}|\x60{1,3})(.+)\1$/u, "$2"))
+  const codes = fields.filter(value => value.startsWith("LEAF-"))
+  report.historyMatched = fields.length - codes.length === 2 && fields[0] === "37" && fields[1] === "42"
+  report.pdfCodeMatched = codes.length === 1 && fields.at(-1) === code
+  return fields.length === 3 && report.historyMatched && report.pdfCodeMatched
 }
 
 async function acceptance() {
@@ -443,7 +569,7 @@ async function acceptance() {
       const ask = "按顺序给出你上两次回答中的数字和附件最后一页的 Final code，只写这三项。"
       messages.push(assistant(second), user(ask + "\n附件 field.pdf\n" + pdf.text))
       await checkChat("follow2Pdf", options(mainModel, "xhigh", { messages }),
-        text => /37\D+42/.test(text) && text.includes(pdf.code))
+        (text, _summary, report) => matchFollowUpPdf(text, pdf.code, report))
     }
   }
   const web = (model, required = false) => options(model, required ? "low" : "medium", {
@@ -454,7 +580,7 @@ async function acceptance() {
   })
   // 这里只允许自带搜索。该场景的失败说明由 activity 返回，搜索进度走单独的 searching 字段。
   const searched = (text, summary, report) =>
-    !!text && !report.activities?.length && (summary.webSearch || summary.validCitationUrls > 0 && report.sources > 0)
+    !!text && summary.hasText && !report.activities?.length && (summary.webSearch || summary.validCitationUrls > 0 && report.sources > 0)
   await checkChat("auto", web(mainModel), searched)
   await checkChat("required", web(mainModel, true), searched)
   await checkChat("other", ordinary(otherModel), expected)
