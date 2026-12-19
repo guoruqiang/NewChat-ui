@@ -1,9 +1,9 @@
 import { useEffect } from "react"
-import { useAui, useAuiEvent, useAuiState } from "@assistant-ui/react"
+import { useAui, useAuiEvent, useAuiState, type ThreadRuntime } from "@assistant-ui/react"
 import { authStore, isSessionExpired } from "@/features/auth/auth-store"
 import { userText } from "./chat-errors"
 
-export function ChatState({ onExpired }: { onExpired: (draft: string) => void }) {
+export function ChatState({ thread, onExpired }: { thread: ThreadRuntime; onExpired: (draft: string) => void }) {
   const aui = useAui()
   const loading = useAuiState((s) => s.threads.isLoading || s.thread.isLoading)
   const lastTime = useAuiState((s) => s.thread.messages.at(-1)?.createdAt.getTime())
@@ -31,18 +31,28 @@ export function ChatState({ onExpired }: { onExpired: (draft: string) => void })
     if (custom?.lastMessageAt !== lastTime) item.updateCustom({ ...custom, lastMessageAt: lastTime })
   }, [aui, lastTime, loading, threadId])
 
-  useAuiEvent("thread.runEnd", () => {
-    const messages = aui.thread.getState().messages
-    const last = messages.at(-1)
-    if (last?.role !== "assistant" || last.status.type !== "incomplete" || last.status.reason !== "error")
-      return
-    const text = userText(messages)
-    if (text && aui.composer.getState().isEmpty) {
-      aui.composer.setText(text)
-      const { custom } = aui.composer.getState().runConfig
-      aui.composer.setRunConfig({ custom: { ...custom, restoredMessage: last.id } })
-    }
-  })
+  // runEnd 要等历史写完，错误提示却已可见。直接订阅主会话，避免快速失败时中间状态被合并。
+  useEffect(() => {
+    let running: { threadId: string; messageId: string } | undefined
+    return thread.subscribe(() => {
+      const { messages, isLoading, threadId } = thread.getState()
+      const last = messages.at(-1)
+      const previous = running
+      running = undefined
+      if (isLoading || last?.role !== "assistant") return
+      if (last.status.type === "running") {
+        running = { threadId, messageId: last.id }
+        return
+      }
+      if (previous?.threadId !== threadId || previous.messageId !== last.id ||
+          last.status.type !== "incomplete" || last.status.reason !== "error") return
+      const text = userText(messages)
+      const draft = thread.composer.getState()
+      if (!text || draft.text || !draft.isEmpty) return
+      thread.composer.setText(text)
+      thread.composer.setRunConfig({ custom: { ...draft.runConfig.custom, restoredMessage: last.id } })
+    })
+  }, [thread])
   // 用户手动重新输入相同的文字时，不能把之前的附件也重发出去。
   useAuiEvent("composer.textChange", ({ messageId, threadId, origin }) => {
     if (messageId || origin === "external" || threadId !== aui.threads.getState().mainThreadId) return

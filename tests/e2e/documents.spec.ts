@@ -117,6 +117,129 @@ for (const width of [1280, 390]) {
   })
 }
 
+const p5Message = "Your input exceeds the context window of this model. Please adjust your input and try again."
+function p5Failure() {
+  const error = { code: "context_length_exceeded", message: p5Message }
+  const failed = { type: "response.failed", response: { status: "failed", error } }
+  return { contentType: "text/event-stream", body: "data: " + JSON.stringify(failed) + "\n\n" }
+}
+
+test("超限错误出现时就恢复提问，等待历史写入期间清空的新草稿不会被旧问题填回", async ({ page, api }) => {
+  await start(page)
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (value, key) {
+      const request = put.call(this, value, key)
+      if (!String(key).includes(":messages:") || !String(value).includes("Your input exceeds")) return request
+      IDBObjectStore.prototype.put = put
+      const tx = this.transaction
+      Object.defineProperty(tx, "oncomplete", {
+        set(listener) {
+          tx.addEventListener("complete", event => {
+            window.addEventListener("resumeWrite", () => listener.call(tx, event), { once: true })
+            document.body.dataset.write = "pending"
+          })
+        },
+      })
+      return request
+    }
+  })
+  await page.route(site.apiBase + "/v1/responses", route => route.fulfill(p5Failure()), { times: 1 })
+  const box = page.getByRole("textbox", { name: "输入问题" })
+  const retry = page.getByRole("button", { name: "只保留最近几轮后重新发送" })
+  await box.fill("等待写入的提问")
+  await box.press("Enter")
+  await expect(retry).toBeVisible()
+  expect.soft(await box.inputValue()).toBe("等待写入的提问")
+  await expect(page.locator("body")).toHaveAttribute("data-write", "pending")
+  await box.fill("清空我正在输入的新稿")
+  await box.clear()
+  await page.evaluate(() => new Promise<void>(resolve => {
+    window.dispatchEvent(new Event("resumeWrite"))
+    requestAnimationFrame(() => resolve())
+  }))
+  await expect(box).toHaveValue("")
+  expect(api.chats).toHaveLength(0)
+  await page.reload()
+  await page.getByRole("navigation", { name: "对话列表" }).getByRole("button", { name: "等待写入的提问" }).click()
+  await expect(retry).toBeVisible()
+  await expect(box).toHaveValue("")
+  await retry.click()
+  await expect(page.getByText(reply)).toBeVisible()
+  expect(JSON.parse(api.chats[0]).input).toEqual([{ role: "user", content: "等待写入的提问" }])
+})
+
+test("另一会话的失败不会填回当前会话已清空的旧问题，再切回也不误恢复", async ({ page }) => {
+  await start(page)
+  const box = page.getByRole("textbox", { name: "输入问题" })
+  const sidebar = page.getByRole("navigation", { name: "对话列表" })
+  let fail!: () => void
+  const gate = new Promise<void>(resolve => { fail = resolve })
+  await page.route(site.apiBase + "/v1/responses", async route => {
+    if (route.request().postData()?.includes("后台问题")) await gate
+    await route.fulfill(p5Failure())
+  })
+  await box.fill("前台问题")
+  await box.press("Enter")
+  await expect(box).toHaveValue("前台问题")
+  await expect(page.getByRole("alert")).toContainText(p5Message)
+  await box.clear()
+  await sidebar.getByRole("button", { name: "新对话" }).click()
+  await box.fill("后台问题")
+  await box.press("Enter")
+  await expect(page.getByRole("button", { name: "停止生成" })).toBeVisible()
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (value, key) {
+      const request = put.call(this, value, key)
+      if (String(key).includes(":messages:") && String(value).includes("后台问题") && String(value).includes("Your input exceeds")) {
+        IDBObjectStore.prototype.put = put
+        this.transaction.addEventListener("complete", () => { document.body.dataset.background = "settled" })
+      }
+      return request
+    }
+  })
+  try {
+    await sidebar.getByRole("button", { name: "前台问题" }).click()
+    await expect(page.getByRole("alert")).toContainText(p5Message)
+  } finally { fail() }
+  await expect(page.locator("body")).toHaveAttribute("data-background", "settled")
+  await expect(box).toHaveValue("")
+  await sidebar.getByRole("button", { name: "后台问题" }).click()
+  await expect(page.getByRole("alert")).toContainText(p5Message)
+  await expect(box).toHaveValue("")
+})
+
+for (const width of [1280, 390]) {
+  test(width + " 长文超限后立即改写草稿并缩短重发，保留完整新稿和原附件", async ({ page, api }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 800 })
+    await start(page)
+    for (const question of ["问题一", "问题二", "问题三", "问题四"]) {
+      await send(page, question)
+      await expect(page.getByText(reply)).toHaveCount(api.chats.length)
+      await expect(page.getByRole("button", { name: "停止生成" })).toHaveCount(0)
+    }
+    await page.route(site.apiBase + "/v1/responses", route => route.fulfill(p5Failure()), { times: 1 })
+    await upload(page, paper("长文.pdf", ...Array(61).fill("body"), "final page code"))
+    const box = page.getByRole("textbox", { name: "输入问题" })
+    await box.fill("查最后一页独有代号")
+    await box.press("Enter")
+    const retry = page.getByRole("button", { name: "只保留最近几轮后重新发送" })
+    await expect(retry).toBeVisible()
+    await box.fill("新草稿不能被抹掉")
+    expect(await box.inputValue()).toBe("新草稿不能被抹掉")
+    api.reply = "已读到最后一页"
+    await retry.click()
+    await expect(page.getByText(api.reply)).toBeVisible()
+    await expect(box).toHaveValue("新草稿不能被抹掉")
+    expect(api.chats).toHaveLength(5)
+    expect(JSON.parse(api.chats[4]).input).toHaveLength(5)
+    expect(api.chats[4]).toContain("查最后一页独有代号")
+    expect(api.chats[4]).toContain("final page code")
+    expect(api.chats[4]).not.toContain("新草稿")
+  })
+}
+
 test("P5 流内超限只重发最近五条，保留原附件和必用搜索，不覆盖新草稿或改变下次条数", async ({ page, api }, info) => {
   await start(page)
   for (const question of ["旧问题", "问题二", "问题三"]) {
@@ -125,12 +248,9 @@ test("P5 流内超限只重发最近五条，保留原附件和必用搜索，�
     await expect(page.getByRole("button", { name: "停止生成" })).toHaveCount(0)
   }
   const requests: string[] = []
-  const message = "Your input exceeds the context window of this model. Please adjust your input and try again."
   await page.route(site.apiBase + "/v1/responses", route => {
     requests.push(route.request().postData()!)
-    const error = { code: "context_length_exceeded", message }
-    if (requests.length === 1) return route.fulfill({ contentType: "text/event-stream", body:
-      "data: " + JSON.stringify({ type: "response.failed", response: { status: "failed", error } }) + "\n\n" })
+    if (requests.length === 1) return route.fulfill(p5Failure())
     return route.fulfill({ json: { output: [
       { type: "web_search_call", status: "completed" },
       { type: "message", content: [{ text: requests.length === 2 ? "已缩短重发" : "已恢复原设置" }] },
@@ -144,7 +264,7 @@ test("P5 流内超限只重发最近五条，保留原附件和必用搜索，�
   const alert = page.getByRole("alert")
   await expect(alert).toContainText("上下文")
   await expect(alert).toContainText("HTTP 200")
-  await expect(alert).toContainText(message)
+  await expect(alert).toContainText(p5Message)
   await expect(box).toHaveValue("文中资料")
   await page.screenshot({ path: info.outputPath("context-error.png"), animations: "disabled" })
   await page.setViewportSize({ width: 390, height: 844 })

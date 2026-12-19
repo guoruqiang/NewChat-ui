@@ -72,7 +72,7 @@ function Chat({ session, onExpired }: { session: Session; onExpired: (draft: str
         <SettingsContext.Provider value={{ balance, open: openSettings }}>
           <AssistantRuntimeProvider runtime={runtime}>
             <RestoreDraft />
-            <ChatState onExpired={onExpired} />
+            <ChatState thread={runtime.thread} onExpired={onExpired} />
             <Options.Provider value={{ effort, setEffort }}>
               {!temporary && <ThreadSwitchContext.Provider value={beginSwitch}>
                 <CloneThreadShell signedIn onTemporary={() => setTemporary(true)}>
