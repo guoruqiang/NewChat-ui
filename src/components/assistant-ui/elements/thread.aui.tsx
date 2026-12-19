@@ -29,7 +29,8 @@ import {
   Volume2,
 } from "lucide-react"
 import { lazy, Suspense, useRef, useState, type FC } from "react"
-import { userText } from "@/app/chat-errors"
+import { ContextConfirm } from "@/components/layout/context-confirm"
+import { useContextCheck } from "@/components/layout/use-context-check"
 import { ChatError, LoginExpired } from "@/components/layout/chat-error"
 import { useLogin } from "@/components/layout/login-context"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
@@ -53,7 +54,11 @@ type ThreadProps = { signedIn: boolean; expired?: boolean; temporary?: boolean }
 
 const GeneratedImage = lazy(() => import("./generated-image"))
 
-export function Thread({ signedIn, expired, temporary }: ThreadProps) {
+export function Thread(props: ThreadProps) {
+  return <ContextConfirm><ThreadContent {...props} /></ContextConfirm>
+}
+
+function ThreadContent({ signedIn, expired, temporary }: ThreadProps) {
   const empty = useAuiState((s) => !s.thread.messages.length && (!s.thread.isLoading || s.threads.isLoading))
   const mobile = useMediaQuery("(max-width: 767px), (hover: none), (any-pointer: coarse)", {})
   return (
@@ -115,6 +120,7 @@ function EmptyState({ signedIn, expired, temporary }: ThreadProps) {
 
 function Composer({ signedIn }: { signedIn: boolean }) {
   const aui = useAui()
+  const check = useContextCheck("send")
   const login = useLogin()
   const input = useRef<HTMLTextAreaElement>(null)
   const { inputProps, deferSubmit } = useSwitchInput(input)
@@ -124,23 +130,12 @@ function Composer({ signedIn }: { signedIn: boolean }) {
   // 回车走表单，发送按钮直接调用 composer。原样重发失败的提问时，复用原消息与附件。
   function beforeSend(event: React.SyntheticEvent) {
     if (deferSubmit(event)) return
-    const { text, attachments } = aui.composer.getState()
     if (!signedIn || !modelReady) {
       event.preventDefault()
-      if (!signedIn && text.trim()) login()
+      if (!signedIn && aui.composer.getState().text.trim()) login()
       return
     }
-    const { messages, isRunning, isDisabled, capabilities } = aui.thread.getState()
-    const last = messages.at(-1)
-    if (
-      !isRunning && !isDisabled && capabilities.reload &&
-      last?.role === "assistant" && last.status.type === "incomplete" && last.status.reason === "error" &&
-      text && !attachments.length && text === userText(messages)
-    ) {
-      event.preventDefault()
-      aui.composer.setText("")
-      aui.thread.message({ id: last.id }).reload()
-    }
+    check(event)
   }
   return (
     <ComposerPrimitive.AttachmentDropzone asChild>
@@ -322,11 +317,14 @@ function UserMessage({ mobile }: { mobile: boolean }) {
 
 const EditComposer: FC = () => {
   const blocked = useAttachmentBlocked()
+  const check = useContextCheck("edit")
+  function beforeEdit(event: React.SyntheticEvent) {
+    if (blocked) event.preventDefault()
+    else check(event)
+  }
   return (
     <ComposerPrimitive.Root
-      onSubmit={(event) => {
-        if (blocked) event.preventDefault()
-      }}
+      onSubmit={beforeEdit}
       className="mx-auto flex w-full max-w-3xl flex-col justify-end gap-1 rounded-3xl bg-[#e9e9e9]/50 dark:bg-[#323232]"
     >
       <ComposerAttachments className="mx-3 mt-3" />
@@ -341,6 +339,7 @@ const EditComposer: FC = () => {
           取消
         </ComposerPrimitive.Cancel>
         <ComposerPrimitive.Send
+          onClick={beforeEdit}
           disabled={blocked}
           className="bg-primary text-primary-foreground hover:bg-primary/90 rounded-full px-3 py-2 text-sm font-semibold dark:bg-white dark:text-black dark:hover:bg-white/90"
         >
@@ -413,17 +412,24 @@ const AssistantMessage: FC = () => (
         <AuiIf condition={(s) => s.thread.capabilities.speech}>
           <ReadAloud />
         </AuiIf>
-        <ActionBarPrimitive.Reload asChild>
-          <TooltipIconButton tooltip="重新生成" side="top" className={assistantActionClassName}>
-            <RefreshCwIcon className="size-5" />
-          </TooltipIconButton>
-        </ActionBarPrimitive.Reload>
+        <Regenerate />
         <AssistantMore />
       </ActionBarPrimitive.Root>
       <BranchPicker className="ml-1" />
     </div>
   </MessagePrimitive.Root>
 )
+
+function Regenerate() {
+  const check = useContextCheck("reload")
+  return (
+    <ActionBarPrimitive.Reload asChild onClick={check}>
+      <TooltipIconButton tooltip="重新生成" side="top" className={assistantActionClassName}>
+        <RefreshCwIcon className="size-5" />
+      </TooltipIconButton>
+    </ActionBarPrimitive.Reload>
+  )
+}
 
 function ReadAloud() {
   const speaking = useAuiState(s => s.message.speech != null)

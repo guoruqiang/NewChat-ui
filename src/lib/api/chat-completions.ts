@@ -1,22 +1,23 @@
 import { ApiError, type ChatDelta, type ChatRequest } from "@/lib/types"
 import type { ImageEndpoints } from "./images"
-import { apiError } from "./errors"
+import { apiError, readJson, responseError } from "./errors"
 import { parseDelta, readEvents } from "./sse"
 import { createToolRun, inOutputOrder, maxRounds, mergeArguments, replayCall, type FunctionCall, type Post } from "./tools"
 
 type ToolFragment = { index?: number; id?: string; type?: string; function?: { name?: string; arguments?: unknown } }
 type Message = { content?: string; reasoning_content?: string; tool_calls?: ToolFragment[] }
-type Chunk = { error?: unknown; choices?: { delta?: Message; message?: Message; finish_reason?: string }[] }
+type Chunk = { type?: string; error?: unknown; choices?: { delta?: Message; message?: Message; finish_reason?: string }[] }
 
 async function* chunks(res: Response, signal: AbortSignal): AsyncGenerator<Chunk> {
+  if (!res.ok) throw await responseError(res)
   if (res.headers.get("content-type")?.includes("application/json")) {
-    const value = await res.json().catch(() => null)
-    if (!value?.choices?.[0]?.message || value?.error) throw apiError(value)
+    const value = await readJson(res)
+    if (!value?.choices?.[0]?.message || value.error) throw apiError(value, res.status)
     yield value
     return
   }
-  if (!res.body) throw new ApiError("server", "没有收到响应内容。")
-  yield* readEvents(res.body, signal)
+  if (!res.body) throw new ApiError("server", "没有收到响应内容。", res.status)
+  yield* readEvents(res.body, signal, res.status)
 }
 
 function collect(calls: Map<number, FunctionCall>, fragments: ToolFragment[]) {
@@ -52,7 +53,7 @@ export async function* streamChatCompletions(options: ChatRequest, post: Post, s
     let reasoning = ""
     let finish: string | undefined
     for await (const chunk of chunks(res, signal)) {
-      if (chunk.error) throw apiError(chunk)
+      if (chunk.error || chunk.type === "error") throw apiError(chunk, res.status)
       const choice = chunk.choices?.[0]
       const message = choice?.delta ?? choice?.message
       if (choice?.finish_reason) finish = choice.finish_reason
@@ -65,12 +66,12 @@ export async function* streamChatCompletions(options: ChatRequest, post: Post, s
     }
     if (signal.aborted) return
     if (calls.size ? finish !== "tool_calls" && finish !== "stop" : finish === "tool_calls") {
-      throw new ApiError("server", "工具调用未完整返回，请重试。")
+      throw new ApiError("server", "工具调用未完整返回，请重试。", res.status)
     }
     const batch = inOutputOrder(calls)
     if (!calls.size || round === maxRounds && text) {
       tools.finish(batch)
-      if (!text && !reasoning && !(tools.hasImage && finish === "stop")) throw new ApiError("server", "模型未返回可显示的内容，请重试。")
+      if (!text && !reasoning && !(tools.hasImage && finish === "stop")) throw new ApiError("server", "模型未返回可显示的内容，请重试。", res.status)
       return
     }
     const results = yield* tools.execute(batch, round)

@@ -2,13 +2,15 @@ import { AssistantRuntimeProvider, useLocalRuntime, type ChatModelAdapter } from
 import { act, render, renderHook, waitFor } from "@testing-library/react"
 import { expect, test, vi } from "vitest"
 import { site } from "@/config/site"
+import { getModelInfo } from "@/config/models"
+import { modelCatalog } from "@/lib/model-catalog"
 import * as settings from "@/features/assistants/settings"
 import { ApiError } from "@/lib/types"
 import { apiClient } from "@/lib/api/client"
 import { login, mockChat, sse } from "@/test/chat"
 import { modelAdapter } from "./model-adapter"
 
-function renderThread(modelName: string) {
+function renderThread(modelName: string, reasoningEffort?: string) {
   // 模拟界面线的异常边界，断言能捕获原始 ApiError。
   const boundary: ChatModelAdapter = {
     async *run(options) {
@@ -31,7 +33,7 @@ function renderThread(modelName: string) {
   render(<AssistantRuntimeProvider runtime={result.current}><div /></AssistantRuntimeProvider>)
   act(() => {
     result.current.registerModelContextProvider({
-      getModelContext: () => ({ config: { modelName } }),
+      getModelContext: () => ({ config: { modelName, reasoningEffort } }),
     })
   })
   return result.current.thread
@@ -43,6 +45,56 @@ const photo = {
   type: "image",
   content: [{ type: "image" as const, image }],
 }
+
+test.each(["responses", "chat"] as const)("%s 仅按模型允许的温度和思考强度发送，保留零温度", async protocol => {
+  const session = await login()
+  vi.spyOn(settings, "getChatSettings").mockReturnValue({ temperature: 0 })
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => protocol === "responses"
+    ? Response.json({ output: [{ type: "message", content: [{ text: "回复" }] }] })
+    : Response.json({ choices: [{ message: { content: "回复" }, finish_reason: "stop" }] }))
+  vi.stubGlobal("fetch", fetch)
+  for (const [reasoning, reasoningEfforts, effort, sendTemperature, effective] of [
+    [true, ["high"], "high", true, "high"], [true, ["medium"], "high", false, undefined],
+    [true, [], "medium", false, undefined], [false, ["high"], "high", true, undefined],
+    [true, ["high"], "auto", true, undefined],
+  ] as const) {
+    modelCatalog(session).save([{
+      ...getModelInfo(site.defaultModel), enabled: true, protocol, reasoning, reasoningEfforts: [...reasoningEfforts], sendTemperature,
+    }])
+    const thread = renderThread(site.defaultModel, effort)
+    act(() => { thread.append("测试") })
+    await waitFor(() => expect(thread.getState().messages.at(-1)?.status?.type).toBe("complete"))
+    const [url, init] = fetch.mock.calls.at(-1)!
+    expect(url).toBe(site.apiBase + (protocol === "responses" ? "/v1/responses" : "/v1/chat/completions"))
+    const body = JSON.parse(String(init?.body))
+    if (sendTemperature) expect(body.temperature).toBe(0)
+    else expect(body).not.toHaveProperty("temperature")
+    expect(body.reasoning).toEqual(protocol === "responses" && effective ? { effort: effective, summary: "auto" } : undefined)
+    expect(body.reasoning_effort).toBe(protocol === "chat" ? effective : undefined)
+  }
+})
+
+test.each([1, 3, 20, undefined])("只保留最近几轮不扩大原设置 %s，搜索与对话共用本次条数", async contextCount => {
+  await login()
+  vi.spyOn(settings, "getChatSettings").mockReturnValue({ contextCount, systemPrompt: "指令" })
+  const stream = vi.spyOn(apiClient, "streamChat").mockImplementation(async function* () { yield { text: "结果" } })
+  const thread = renderThread(site.defaultModel)
+  act(() => {
+    for (const text of ["旧1", "旧2", "旧3", "旧4", "旧5", "旧6"]) {
+      thread.append({ role: "user", content: [{ type: "text", text }], startRun: false })
+    }
+    thread.composer.setRunConfig({ custom: { recentOnly: true, requiredTools: ["web_search"] } })
+    thread.composer.setText("现在的问题")
+    thread.composer.send()
+  })
+  await waitFor(() => expect(stream).toHaveBeenCalledOnce())
+  const request = stream.mock.calls[0][0]
+  expect(request.messages.map(msg => msg.content)).toEqual([
+    "指令", ...["旧3", "旧4", "旧5", "旧6", "现在的问题"].slice(-(contextCount ?? 5)),
+  ])
+  expect(request.searchInput?.map(item => item.text)).toEqual(contextCount === 1 ? ["现在的问题"] : ["旧6", "现在的问题"])
+  expect(request.requiredTools).toEqual(["web_search"])
+})
 
 test("真实运行时将正文和附件传给适配器，按本轮设置组装请求", async () => {
   await login()

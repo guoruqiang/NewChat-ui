@@ -1,6 +1,6 @@
 import { getModelInfo } from "@/config/models";
 import { ApiError, type ModelInfo, type Session } from "@/lib/types";
-import { apiError, networkError, responseError } from "./errors";
+import { apiError, networkError, readJson, responseError } from "./errors";
 
 export async function requestWithKey({ apiKey, apiBase }: Session, path: string, init: RequestInit = {}) {
   const headers = new Headers(init.headers);
@@ -16,17 +16,13 @@ export async function requestWithKey({ apiKey, apiBase }: Session, path: string,
   } catch (error) {
     throw networkError(error);
   }
-  if (res.status === 401) throw apiError(null, 401);
   if (!res.ok) throw await responseError(res);
   return res;
 }
 
 export async function readData<T>(res: Response): Promise<T | undefined> {
-  const payload = await res.json().catch((error: unknown) => {
-    if (error instanceof SyntaxError) throw new ApiError("server", "无法解析服务返回的数据。");
-    throw networkError(error);
-  });
-  if (payload?.error || payload?.success === false) throw apiError(payload);
+  const payload = await readJson(res);
+  if (payload?.error || payload?.success === false) throw apiError(payload, res.status);
   return payload?.data;
 }
 

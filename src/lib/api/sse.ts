@@ -27,7 +27,7 @@ export async function* parseSSE(
   }
 }
 
-export async function* readEvents(stream: ReadableStream<Uint8Array>, signal?: AbortSignal) {
+export async function* readEvents(stream: ReadableStream<Uint8Array>, signal?: AbortSignal, status?: number) {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -53,16 +53,16 @@ export async function* readEvents(stream: ReadableStream<Uint8Array>, signal?: A
         try {
           chunk = JSON.parse(data);
         } catch {
-          throw new ApiError("server", "无法解析对话内容，请重试。");
+          throw new ApiError("server", "无法解析对话内容，请重试。", status);
         }
-        if (!chunk || typeof chunk !== "object") throw new ApiError("server", "对话响应格式有误。");
+        if (!chunk || typeof chunk !== "object") throw new ApiError("server", "对话响应格式有误。", status);
         yield chunk as Record<string, unknown>;
       }
       if (done) return;
     }
   } catch (error) {
     if (signal?.aborted || isAbortError(error)) return;
-    throw networkError(error);
+    throw networkError(error, status);
   } finally {
     signal?.removeEventListener("abort", cancel);
     cancel();

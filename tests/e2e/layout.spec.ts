@@ -1099,7 +1099,7 @@ test("从模型菜单手动登录，在账户设置中换密钥，刷新后保�
 test("新密钥验证失败可以取消并继续使用原账号", async ({ page }) => {
   await page.goto(home)
   await expect(page.getByRole("combobox")).toBeVisible()
-  await page.route(site.apiBase + "/v1/models", (route) => route.fulfill({ status: 401 }))
+  await page.route(site.apiBase + "/v1/models", (route) => route.fulfill({ status: 401, body: "密钥无权限 sk-rejected" }))
   await page.getByRole("button", { name: "账户菜单" }).click()
   await page.getByRole("menuitem", { name: "设置", exact: true }).click()
   const dialog = page.getByRole("dialog")
@@ -1107,6 +1107,8 @@ test("新密钥验证失败可以取消并继续使用原账号", async ({ page 
   await dialog.getByLabel("新 API 密钥").fill("sk-rejected")
   await dialog.getByRole("button", { name: "验证并更换" }).click()
   await expect(dialog.getByRole("alert")).toContainText(/API 密钥无效.*分组/)
+  await expect(dialog.getByRole("alert")).toContainText("HTTP 401 密钥无权限 [已隐藏]")
+  await expect(dialog.getByRole("alert")).not.toContainText("sk-rejected")
   await dialog.getByRole("button", { name: "关闭" }).click()
   const sent = page.waitForRequest(site.apiBase + "/v1/responses")
   const input = page.getByRole("textbox", { name: "输入问题" })

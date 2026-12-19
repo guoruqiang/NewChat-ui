@@ -1,6 +1,6 @@
 import { ApiError, type ChatDelta, type ChatRequest } from "@/lib/types"
 import type { ImageEndpoints } from "./images"
-import { apiError, networkError, responseError } from "./errors"
+import { apiError, networkError, readJson, responseError } from "./errors"
 import { sourceLink } from "./search"
 import { readEvents } from "./sse"
 import { createToolRun, inOutputOrder, maxRounds, mergeArguments, replayCall, type Post } from "./tools"
@@ -28,7 +28,7 @@ type Event = {
   output_index?: number
   item_id?: string
   item?: Item
-  response?: { error?: unknown; output?: Item[]; status?: string }
+  response?: { error?: unknown; output?: Item[]; status?: string; code?: string; message?: string }
 }
 
 function baseBody(options: ChatRequest) {
@@ -51,14 +51,17 @@ export function responseBody(options: ChatRequest) {
 async function* events(res: Response, signal: AbortSignal): AsyncGenerator<Event> {
   if (!res.ok) throw await responseError(res)
   if (res.headers.get("content-type")?.includes("application/json")) {
-    const payload = await res.json().catch(() => null)
-    if (payload?.error) throw apiError(payload, res.status)
-    if (!Array.isArray(payload?.output)) throw apiError(payload)
+    const payload = await readJson(res)
+    if (payload?.error || payload?.status === "failed" && (payload.code || payload.message)) {
+      yield { type: "response.failed", response: payload }
+      return
+    }
+    if (!Array.isArray(payload?.output)) throw apiError(payload, res.status)
     yield { type: "response.completed", response: payload }
     return
   }
-  if (!res.body) throw new ApiError("server", "没有收到响应内容。")
-  yield* readEvents(res.body, signal)
+  if (!res.body) throw new ApiError("server", "没有收到响应内容。", res.status)
+  yield* readEvents(res.body, signal, res.status)
 }
 
 // 有的渠道只在 added 中给出函数名和调用编号，done 或 completed 仅给出其余字段。
@@ -166,6 +169,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
     let text = ""
     let reasoning = false
     let completed = false
+    let rejected = false
     let searching = false
     let res: Response | undefined
     const searchRound = trackSearch(tools)
@@ -175,11 +179,16 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
       for await (const event of events(res, signal)) {
         const type = event.type
         const hosted = type?.startsWith("response.web_search_call.") || event.item?.type === "web_search_call"
-        if (event.error && !hosted || type === "error") throw apiError(event, res.status)
-        if (type === "response.failed" || event.response?.error) throw apiError(event.response, res.status)
+        const response = event.response
+        if (event.error && !hosted || type === "error" || type === "response.failed" || response?.error ||
+            response?.status === "failed" && (response.code || response.message)) {
+          rejected = true
+          const detail = response?.error || !event.error && (response?.code || response?.message) ? response : event
+          throw apiError(detail, res.status)
+        }
         if (type === "response.incomplete" || type === "response.cancelled" ||
             type === "response.completed" && event.response?.status && event.response.status !== "completed") {
-          throw new ApiError("server", "回复未完成，已保留收到的内容。")
+          throw new ApiError("server", "回复未完成，已保留收到的内容。", res.status)
         }
         if (typeof event.delta === "string" && event.delta) {
           if (type === "response.output_text.delta" || type === "response.refusal.delta") {
@@ -211,7 +220,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
         if (type === "response.completed") {
           completed = true
           const final = event.response?.output
-          if (final !== undefined && !Array.isArray(final)) throw new ApiError("server", "对话响应格式有误。")
+          if (final !== undefined && !Array.isArray(final)) throw new ApiError("server", "对话响应格式有误。", res.status)
           // 只有缺失或明确的空数组才沿用分片。损坏项保留位置，禁止恢复该位置的旧调用。
           output = final?.length ? final.map((item, index) =>
             typeof item?.type === "string" ? mergeItem(items.get(index), item) : { type: "" }
@@ -220,7 +229,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
         }
       }
       if (signal.aborted) return
-      if (!completed) throw new ApiError("server", "对话未完整返回，请重试或检查模型的对话接口。")
+      if (!completed) throw new ApiError("server", "对话未完整返回，请重试或检查模型的对话接口。", res.status)
     } catch (cause) {
       if (signal.aborted || !tools.tryingFallback) throw cause
       const error = !res && cause instanceof TypeError ? networkError(cause) : cause
@@ -230,12 +239,12 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
       if (!notice) throw error
       yield notice
       // 只有首次回退被服务端明确拒绝，或请求前网络失败时才继续。中断的流和已有正文不能重放。
-      if (text || !error.status && (res || error.kind !== "network")) throw error
+      if (text || res?.ok && !rejected || !error.status && error.kind !== "network") throw error
       continue
     }
     const calls = output.filter(item => item.type === "function_call")
     if (calls.some(call => call.status && call.status !== "completed")) {
-      throw new ApiError("server", "工具调用未完整返回，请重试。")
+      throw new ApiError("server", "工具调用未完整返回，请重试。", res.status)
     }
     let answer = text
     for (const [index, item] of output.entries()) {
@@ -266,7 +275,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
     const resume = !calls.length && round + 1 < maxRounds && tools.pendingAfterSearch
     if (!calls.length && !resume || round === maxRounds && answer) {
       tools.finish(calls)
-      if (!answer && !tools.hasImage) throw new ApiError("server", "模型未返回可显示的内容，请重试。")
+      if (!answer && !tools.hasImage) throw new ApiError("server", "模型未返回可显示的内容，请重试。", res.status)
       return
     }
 

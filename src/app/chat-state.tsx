@@ -37,7 +37,17 @@ export function ChatState({ onExpired }: { onExpired: (draft: string) => void })
     if (last?.role !== "assistant" || last.status.type !== "incomplete" || last.status.reason !== "error")
       return
     const text = userText(messages)
-    if (text && aui.composer.getState().isEmpty) aui.composer.setText(text)
+    if (text && aui.composer.getState().isEmpty) {
+      aui.composer.setText(text)
+      const { custom } = aui.composer.getState().runConfig
+      aui.composer.setRunConfig({ custom: { ...custom, restoredMessage: last.id } })
+    }
+  })
+  // 用户手动重新输入相同的文字时，不能把之前的附件也重发出去。
+  useAuiEvent("composer.textChange", ({ messageId, threadId, origin }) => {
+    if (messageId || origin === "external" || threadId !== aui.threads.getState().mainThreadId) return
+    const { restoredMessage, ...custom } = aui.composer.getState().runConfig.custom ?? {}
+    if (restoredMessage) aui.composer.setRunConfig({ custom })
   })
   return null
 }

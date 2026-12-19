@@ -151,7 +151,8 @@ export const pdfFallbackNotice = "该模型不支持直接读取 PDF，已改用
 export const pdfTooLargeNotice = "请求体积过大，已改用提取的文字"
 
 export function pdfFallback(error: unknown, sentFiles: boolean, streaming = false) {
-  if (sentFiles && !streaming && error instanceof ApiError && error.kind === "server") {
+  if (sentFiles && !streaming && error instanceof ApiError &&
+      (error.kind === "server" || error.kind === "context" && error.status === 413)) {
     if (error.status === 413) return { retry: true, disable: false, notice: pdfTooLargeNotice }
     if (error.status === 400 || error.status === 415) return { retry: true, disable: true, notice: pdfFallbackNotice }
   }

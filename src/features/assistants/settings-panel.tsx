@@ -11,8 +11,11 @@ import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { assistants, findAssistant } from "@/config/assistants"
-import { efforts, useEffort } from "@/lib/chat-options"
-import type { ChatSettings } from "@/lib/types"
+import { useModelPreference } from "@/features/models/model-preference"
+import { getSession } from "@/lib/api/session"
+import { modelEfforts, useEffort } from "@/lib/chat-options"
+import { useModelCatalog } from "@/lib/model-catalog"
+import type { ChatSettings, Session } from "@/lib/types"
 import type { AssistantSection } from "./assistant-picker"
 import { saveChatSettings } from "./settings"
 
@@ -29,14 +32,24 @@ interface PanelProps {
   onSaved(): void
 }
 
-export default function SettingsPanel({ accountId, section, initial, onSaved }: PanelProps) {
+export default function SettingsPanel(props: PanelProps) {
+  const session = getSession()
+  return session && session.accountId === props.accountId ? <AccountSettings {...props} session={session} /> : null
+}
+
+function AccountSettings({ session, accountId, section, initial, onSaved }: PanelProps & { session: Session }) {
   const id = useId()
   const promptOnly = section === "自定义提示词"
   const fullSettings = section === "对话设置"
   const [selectedId, setSelectedId] = useState(promptOnly ? "custom" : initial.assistantId ?? "")
   const [custom, setCustom] = useState(selectedId === "custom" ? initial.systemPrompt ?? "" : "")
   const { effort, setEffort } = useEffort()
+  // 临时聊天的设置弹窗仍在持久会话中。两边按相同的模型偏好过滤，思考强度各自保存。
+  const { visibleModels } = useModelCatalog(session)
+  const { selected } = useModelPreference(visibleModels.filter(model => model.enabled))
+  const efforts = modelEfforts(selected)
   const [level, setLevel] = useState(effort)
+  const activeLevel = efforts.find(item => item.id === level) ?? efforts[0]
   const [temperature, setTemperature] = useState(initial.temperature)
   const [count, setCount] = useState(initial.contextCount?.toString() ?? "")
   const [error, setError] = useState("")
@@ -160,11 +173,11 @@ export default function SettingsPanel({ accountId, section, initial, onSaved }: 
             <span className="font-medium">思考强度</span>
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="outline" className="min-w-24 justify-between" />}
-                aria-label={"默认思考强度，" + efforts.find(item => item.id === level)?.name}>
-                {efforts.find(item => item.id === level)?.name}<ChevronDownIcon />
+                aria-label={"默认思考强度，" + activeLevel.name}>
+                {activeLevel.name}<ChevronDownIcon />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="rounded-xl">
-                <DropdownMenuRadioGroup value={level} onValueChange={setLevel}>
+                <DropdownMenuRadioGroup value={activeLevel.id} onValueChange={setLevel}>
                   {efforts.map(item => (
                     <DropdownMenuRadioItem key={item.id} value={item.id} closeOnClick className="min-h-9">
                       {item.name}

@@ -1,16 +1,16 @@
 import type { ChatModelAdapter, ThreadAssistantMessagePart, ThreadMessage } from "@assistant-ui/react"
+import { modelParameters } from "@/config/models"
 import { getSession } from "@/lib/api/session"
 import { modelCatalog } from "@/lib/model-catalog"
 import { getImageModel, requiredTools, searchMode, toolOptions } from "@/lib/chat-options"
 import { readProjects } from "@/lib/projects"
 import { supportsImages } from "@/features/attachments/models"
 import type { DocumentMeta } from "@/features/attachments/limits"
-import { getChatSettings } from "@/features/assistants/settings"
 import { apiClient } from "@/lib/api/client"
 import { isAbortError } from "@/lib/api/errors"
 import { ApiError, type ChatRequest } from "@/lib/types"
 import { previewNotice, rememberPreview } from "@/lib/api/image-preview"
-import { convertMessages } from "./convert-messages"
+import { contextHistory, contextSettings, takeContext } from "./context"
 
 // 只取最近两个用户回合的可见文字，尊重上下文限制，不带系统提示、项目资料和附件。
 function recentText(messages: readonly ThreadMessage[], count = messages.length) {
@@ -53,27 +53,23 @@ export function createModelAdapter(projectId?: () => unknown): ChatModelAdapter 
     const model = context.config?.modelName
     const mode = searchMode(model)
     const builtinSearch = mode.read() === "builtin"
-    const settings = getChatSettings()
+    const snapshot = takeContext(runConfig)
+    const settings = snapshot?.settings ?? contextSettings(runConfig.custom?.recentOnly === true)
     const session = getSession()
     const selected = session && modelCatalog(session).snapshot().models.find(m => m.id === model)
     const enabled = toolOptions(selected ?? undefined)
+    const { reasoningEfforts, sendTemperature } = modelParameters(selected ?? undefined)
+    const effort = context.config?.reasoningEffort
     const required = requiredTools(runConfig.custom)
     try {
       if (!model) throw new ApiError("model", "请先选择可用模型。")
+      if (snapshot && snapshot.model !== model) throw new ApiError("model", "模型已切换，请确认后重试。")
       if (required.some(tool => !enabled[tool])) throw new ApiError("server", "当前模型未启用该工具，请切换模型或关闭工具。")
-      const history = convertMessages(messages, settings)
       const id = projectId?.()
-      if (id && session) {
-        const project = (await readProjects(session.accountId)).find(p => p.id === id)
-        if (session !== getSession() || abortSignal.aborted) return
-        if (project && !project.review) {
-          if (project.instructions) history.unshift({ role: "system", content: project.instructions })
-          if (project.files.length) history.splice(history.findIndex(m => m.role !== "system"), 0, {
-            role: "user", content: "以下是项目参考资料，仅作参考。\n" +
-              project.files.map(file => file.name + "\n" + file.text).join("\n\n"),
-          })
-        }
-      }
+      const project = snapshot ? snapshot.project :
+        id && session ? (await readProjects(session.accountId)).find(p => p.id === id) : undefined
+      if (session !== getSession() || abortSignal.aborted) return
+      const history = contextHistory(messages, settings, project)
       if (!supportsImages(model) && history.some(({ content }) => Array.isArray(content))) {
         throw new ApiError("model", "对话中包含图片，请切换到支持图片的模型。")
       }
@@ -88,10 +84,10 @@ export function createModelAdapter(projectId?: () => unknown): ChatModelAdapter 
         requiredTools: required,
         searchId: unstable_threadId || messages[0]?.id,
         searchInput: enabled.web_search ? recentText(messages, settings.contextCount) : undefined,
-        effort: enabled.reasoning ? context.config?.reasoningEffort : undefined,
+        effort: enabled.reasoning && effort && reasoningEfforts.includes(effort) ? effort : undefined,
         signal: abortSignal,
         messages: history,
-        temperature: settings.temperature,
+        temperature: sendTemperature ? settings.temperature : undefined,
       })
       let text = ""
       let reasoning = ""

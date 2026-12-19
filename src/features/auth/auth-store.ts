@@ -1,5 +1,6 @@
 import { manualApiBase, site } from "@/config/site"
 import { verifyApiKey } from "@/lib/api/http"
+import { serverDetail } from "@/lib/api/errors"
 import { clearChatStorage } from "@/lib/storage"
 import { ApiError, type AuthStore, type Session } from "@/lib/types"
 import { isApiKey, parseHash } from "./parse-hash"
@@ -21,19 +22,21 @@ const notices = {
 const listeners = new Set<() => void>()
 let session: Session | null = null
 let notice: keyof typeof notices | null = null
+let noticeDetail = ""
 let loginVersion = 0
 
-function update(next: Session | null, reason: keyof typeof notices | null = null) {
+function update(next: Session | null, reason: keyof typeof notices | null = null, detail = "") {
   if (session && session !== next) setBalanceAccess(session, undefined)
   saveOAuthProfile(next)
   session = next
   notice = reason
+  noticeDetail = detail
   listeners.forEach((listener) => listener())
   return session
 }
 
 export function getAuthNotice() {
-  return notice && notices[notice]
+  return notice && notices[notice] + noticeDetail
 }
 
 export function isSessionExpired() {
@@ -69,10 +72,10 @@ function removeKey(current: Session) {
   if (localStorage.getItem(keyName()) === credentials(current.apiBase, current.apiKey)) localStorage.removeItem(keyName())
 }
 
-export function expireSession(current: Session, source?: "models") {
+export function expireSession(current: Session, source?: "models", error?: ApiError) {
   if (current !== session) return
   removeKey(current)
-  update(null, source === "models" ? "expiredModels" : "expired")
+  update(null, source === "models" ? "expiredModels" : "expired", error && serverDetail(error))
 }
 
 async function createSession(apiKey: string, apiBase: string): Promise<Session> {
@@ -133,7 +136,8 @@ export async function completeOAuth(params: URLSearchParams) {
     await verifyAndSave(result.keys[0], signal, version, draft, currentSite.apiBase, result)
   } catch (error) {
     if (version === loginVersion && site === currentSite) {
-      update(null, verifying && error instanceof ApiError ? "modelsOAuth" : "failedOAuth")
+      if (verifying && error instanceof ApiError) update(null, "modelsOAuth", serverDetail(error))
+      else update(null, "failedOAuth")
     }
   }
 }

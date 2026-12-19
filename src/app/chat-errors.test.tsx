@@ -14,6 +14,7 @@ const cases: [ApiErrorKind, string, string][] = [
   ["model", "当前模型不可用，请切换模型后再试。", "切换模型"],
   ["rate", "请求太频繁，请稍后再试。", "重试"],
   ["network", "网络连接中断，请检查网络后重试。", "重试"],
+  ["context", "上下文", "只保留最近几轮后重新发送"],
   ["server", "上游服务暂时不可用", "重试"],
 ]
 
@@ -50,6 +51,26 @@ test.each(cases)("%s 错误说明原因、显示操作并保留问题", async (k
     expect(chats).toHaveLength(1)
     expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "输入问题" }).value).toBe("")
   }
+})
+
+test.each([
+  [401, "", "登录已失效"], [403, "", "切换模型"], [403, "insufficient_user_quota", "余额不足"],
+  [404, "", "设置 → 模型"], [405, "", "设置 → 模型"], [413, "", "上下文"], [429, "", "请求太频繁"],
+  [500, "", "生成回复时出错"],
+] as const)("对话异常 HTTP %i %s 同时显示操作提示和脱敏的服务端说明", async (status, code, hint) => {
+  mockChat()
+  await login("sk-err-" + status + code)
+  render(<App />)
+  await screen.findByRole("combobox")
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ error: { code, message: "渠道说明 sk-private" } }, { status }))
+  const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "输入问题" })
+  await userEvent.setup().type(input, "长文摘要{Enter}")
+  const alert = await screen.findByRole("alert")
+  expect(alert.textContent).toContain(hint)
+  expect(alert.textContent).toContain("HTTP " + status)
+  expect(alert.textContent).toContain("渠道说明 [已隐藏]")
+  expect(alert.textContent).not.toContain("sk-private")
+  await waitFor(() => expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "输入问题" }).value).toBe("长文摘要"))
 })
 
 test("对话失败时不覆盖生成期间已输入的下一个问题", async () => {

@@ -2,11 +2,11 @@ import {
   ActionBarPrimitive,
   ErrorPrimitive,
   MessagePrimitive,
-  useAui,
   useAuiState,
 } from "@assistant-ui/react"
 import { isAssistantError } from "@assistant-ui/core"
-import { errorHints, userText } from "@/app/chat-errors"
+import { errorHints } from "@/app/chat-errors"
+import { useContextCheck } from "./use-context-check"
 import { site } from "@/config/site"
 import { AuthNotice } from "@/features/auth/auth-notice"
 import { getAuthNotice } from "@/features/auth/auth-store"
@@ -26,7 +26,7 @@ export function LoginExpired({ expired }: { expired?: boolean }) {
     )
   }
   return (
-    <div className="mb-4 flex flex-wrap items-center justify-center gap-2 text-sm" role="alert">
+    <div className="mb-4 flex flex-wrap items-center justify-center gap-2 text-sm wrap-anywhere" role="alert">
       {getAuthNotice() ?? errorHints.auth}
       <button
         className={action}
@@ -40,19 +40,16 @@ export function LoginExpired({ expired }: { expired?: boolean }) {
 }
 
 function MessageErrorDetail() {
-  const aui = useAui()
   const login = useLogin()
   const status = useAuiState((s) => s.message.status)
-  if (status?.type !== "incomplete" || status.reason !== "error") return null
-  const error = isAssistantError(status.error) ? status.error : undefined
+  const failed = status?.type === "incomplete" && status.reason === "error"
+  const error = failed && isAssistantError(status.error) ? status.error : undefined
   const code = error?.code
-  const retry = () => {
-    const draft = aui.thread.composer().getState().text
-    if (draft && draft === userText(aui.thread.getState().messages)) aui.thread.composer().setText("")
-  }
+  const retry = useContextCheck(code === "context" ? "recent" : "retry")
+  if (!failed) return null
   return (
     <ErrorPrimitive.Root className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200">
-      <span className="line-clamp-3 min-w-32 flex-1 wrap-anywhere">
+      <span className="min-w-32 flex-1 wrap-anywhere">
         {code === "server" && error?.message !== errorHints.server && "生成回复时出错。"}
         {error?.message ?? errorHints.server}
       </span>
@@ -82,7 +79,7 @@ function MessageErrorDetail() {
         </button>
       ) : (
         <ActionBarPrimitive.Reload onClick={retry} className={action}>
-          重试
+          {code === "context" ? "只保留最近几轮后重新发送" : "重试"}
         </ActionBarPrimitive.Reload>
       )}
     </ErrorPrimitive.Root>

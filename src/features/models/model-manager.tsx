@@ -10,10 +10,11 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
-import { compareVersions, defaultModelFilters, gptVersion, modelVendor, type ModelFilters } from "@/config/models"
+import { compareVersions, defaultModelFilters, gptVersion, modelParameters, modelVendor, type ModelFilters } from "@/config/models"
 import { useModelCatalog, type CatalogModel } from "@/lib/model-catalog"
 import type { ModelInfo, Session } from "@/lib/types"
-import { useImageModel, useSearchMode, useToolPreferences } from "@/lib/chat-options"
+import { efforts, useImageModel, useSearchMode, useToolPreferences } from "@/lib/chat-options"
+import { nativeFilesWired } from "@/runtime/convert-messages"
 import { cn } from "@/lib/utils"
 import { site } from "@/config/site"
 
@@ -107,6 +108,9 @@ function ModelForm({ model, models, onSave, onBack }: {
   const [modelId, setModelId] = useState(model.id)
   const [pdf, setPdf] = useState(model.pdf)
   const [legacy, setLegacy] = useState(model.protocol === "chat")
+  const defaults = modelParameters(model)
+  const [sendTemperature, setSendTemperature] = useState(defaults.sendTemperature)
+  const [levels, setLevels] = useState(defaults.reasoningEfforts)
   const [options, setOptions] = useState({
     reasoning: model.reasoning !== false, web: model.web !== false,
     images: model.images !== false, tools: model.tools !== false,
@@ -117,11 +121,14 @@ function ModelForm({ model, models, onSave, onBack }: {
     const data = new FormData(event.currentTarget)
     const value = (name: string) => String(data.get(name) ?? "").trim()
     const id = value("id")
+    const contextLimit = Number(value("contextLimit"))
     if (!id) return setError("请填写模型 ID。")
+    if (!Number.isSafeInteger(contextLimit) || contextLimit < 1) return setError("上下文上限必须是正整数。")
     if (models.some(item => item.id === id && item.id !== model.id)) return setError("该模型 ID 已存在。")
     const next: CatalogModel = {
       ...model, id, label: value("label") || id, vendor: modelVendor(value("vendor")), vision, edited: true,
       protocol: legacy ? "chat" : "responses", ...options,
+      ...modelParameters({ sendTemperature, contextLimit, reasoningEfforts: levels }),
       pdf: pdf ?? site.pdfModels.has(id),
     }
     onSave(model.id ? models.map(item => item.id === model.id ? next : item) : [...models, next])
@@ -157,10 +164,32 @@ function ModelForm({ model, models, onSave, onBack }: {
           <span className="flex items-center gap-2"><EyeIcon className="size-4" />多模态（支持图片）</span>
           <Switch checked={vision} onCheckedChange={setVision} />
         </label>
-        <label className="flex items-center justify-between gap-3">
+        {nativeFilesWired && <label className="flex items-center justify-between gap-3">
           直接读取 PDF
           <Switch checked={pdf ?? site.pdfModels.has(modelId)} onCheckedChange={setPdf} />
+        </label>}
+        <label className="flex items-center justify-between gap-3">
+          上下文上限（字符）
+          <Input className="h-8 w-28" type="number" inputMode="numeric" min={1} step={1}
+            required name="contextLimit" defaultValue={defaults.contextLimit} />
         </label>
+        <p className="text-muted-foreground text-xs">超过此值时会在发送前提醒。实际限制由模型和服务决定。</p>
+        <label className="flex items-center justify-between gap-3">
+          发送温度参数
+          <Switch checked={sendTemperature} onCheckedChange={setSendTemperature} />
+        </label>
+        <fieldset className="min-w-0" disabled={!options.reasoning}>
+          <legend>支持的思考强度</legend>
+          <div className="mt-1 flex flex-wrap justify-between gap-2 disabled:opacity-50">
+            {efforts.slice(1).map(({ id, name }) => (
+              <label key={id} className="flex min-h-8 items-center gap-1.5">
+                <input type="checkbox" checked={levels.includes(id)} onChange={event =>
+                  setLevels(event.target.checked ? [...levels, id] : levels.filter(level => level !== id))} />
+                {name}
+              </label>
+            ))}
+          </div>
+        </fieldset>
         {(["reasoning", "web", "images", "tools"] as const).map(key => (
           <label key={key} className="flex items-center justify-between gap-3">
             {{ reasoning: "推理与思考强度", web: "联网搜索", images: "图像生成", tools: "本机工具调用" }[key]}

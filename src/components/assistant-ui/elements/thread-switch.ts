@@ -1,5 +1,6 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type RefObject, type SyntheticEvent } from "react"
 import { useAui, useAuiEvent, useAuiState } from "@assistant-ui/react"
+import { sameDraft } from "@/runtime/context"
 
 export type BeginThreadSwitch = (target: string | null, project?: string | null) => void
 export const ThreadSwitchContext = createContext<RefObject<BeginThreadSwitch | null> | null>(null)
@@ -25,8 +26,9 @@ export function useSwitchInput(input: RefObject<HTMLTextAreaElement | null>) {
   const beginRef = useContext(ThreadSwitchContext)
   const pending = useRef<PendingSwitch | null>(null)
   const [buffer, setBuffer] = useState<string>()
-  const submit = useRef<string | null>(null)
+  const submit = useRef<{ threadId: string; draft: ReturnType<typeof aui.composer.getState> } | null>(null)
   const id = useAuiState(s => s.threads.mainThreadId)
+  const loading = useAuiState(s => s.thread.isLoading)
   const error = useAuiState(s => s.threads.switchError)
 
   // Trigger / New 仍由 assistant-ui 切换。首次挂载前输入框还绑定在旧会话上，不能写入它的草稿。
@@ -64,16 +66,16 @@ export function useSwitchInput(input: RefObject<HTMLTextAreaElement | null>) {
     }
     if (next.text === undefined) return
     aui.composer.setText(next.text, { origin: "user" })
-    if (next.submit) submit.current = threadId
+    if (next.submit) submit.current = { threadId, draft: aui.composer.getState() }
   })
 
-  // 等目标输入框显示刚才的文字，再走原表单的模型、附件和重试检查。
+  // 等历史和输入都就绪后再预检，避免先按空历史估算，发送时才带上旧消息。
   useLayoutEffect(() => {
-    if (buffer !== undefined || !submit.current) return
+    if (buffer !== undefined || loading || !submit.current) return
     const target = submit.current
     submit.current = null
-    if (target === id) input.current?.form?.requestSubmit()
-  }, [id, input, buffer])
+    if (target.threadId === id && sameDraft(target.draft, aui.composer.getState())) input.current?.form?.requestSubmit()
+  }, [id, input, buffer, loading, aui])
 
   function intercept(event: SyntheticEvent) {
     const next = pending.current
@@ -82,8 +84,10 @@ export function useSwitchInput(input: RefObject<HTMLTextAreaElement | null>) {
     return next
   }
   function captureText(event: SyntheticEvent<HTMLTextAreaElement>) {
+    submit.current = null
     const next = intercept(event)
     if (!next) return
+    next.submit = false
     next.text = event.currentTarget.value
     setBuffer(next.text)
   }
@@ -95,8 +99,11 @@ export function useSwitchInput(input: RefObject<HTMLTextAreaElement | null>) {
     },
     deferSubmit(event: SyntheticEvent) {
       const next = intercept(event)
-      if (!next) return false
-      next.submit = !!next.text?.trim()
+      if (next) next.submit = !!next.text?.trim()
+      else if (aui.thread.getState().isLoading) {
+        event.preventDefault()
+        submit.current = { threadId: aui.threads.getState().mainThreadId, draft: aui.composer.getState() }
+      } else return false
       return true
     },
   }

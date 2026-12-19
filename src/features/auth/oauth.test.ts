@@ -114,15 +114,18 @@ test("授权成功但没有可用的聊天密钥时不保存访问令牌", async
 test("仅在拿到 API 密钥后读取模型失败时提示检查分组", async () => {
   request.mockResolvedValueOnce(Response.json({ access_token: "temporary", token_type: "bearer", scope: "tokens:read" }))
     .mockResolvedValueOnce(Response.json({ data: [{ token: "sk-chat" }] }))
-    .mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockResolvedValueOnce(Response.json({ error: { message: "分组拒绝 sk-chat" } }, { status: 403 }))
   await completeOAuth(await callback())
   expect(getAuthNotice()).toMatch(/获取模型列表失败.*API 密钥.*分组/)
+  expect(getAuthNotice()).toContain("HTTP 403 分组拒绝 [已隐藏]")
+  expect(getAuthNotice()).not.toMatch(/sk-chat|temporary/)
   expect(authStore.getSession()).toBeNull()
   expect(localStorage.length).toBe(0)
   request.mockResolvedValueOnce(Response.json({ access_token: "temporary", token_type: "bearer" }))
-    .mockResolvedValueOnce(Response.json({ success: false }))
+    .mockResolvedValueOnce(Response.json({ success: false, message: "令牌交换说明不可显示" }))
   await completeOAuth(await callback())
   expect(getAuthNotice()).not.toContain("分组")
+  expect(getAuthNotice()).not.toMatch(/令牌交换说明|HTTP|分组拒绝/)
 })
 
 const user = { sub: "108", preferred_username: "林晴", name: "小林", email: "lin@example.test" }

@@ -8,7 +8,7 @@ import {
 import { useApiKeyDialog, useLogin } from "@/components/layout/login-context"
 import { site } from "@/config/site"
 import { useModelPreference } from "./model-preference"
-import { abilities, efforts, useEffort } from "@/lib/chat-options"
+import { modelEfforts, useEffort } from "@/lib/chat-options"
 import { useModelCatalog } from "@/lib/model-catalog"
 import { getSession } from "@/lib/api/session"
 import type { ModelInfo, Session } from "@/lib/types"
@@ -35,7 +35,8 @@ function AvailableModels({ models }: { models: ModelInfo[] }) {
   const groups = new Map<string, ModelOption[]>()
   for (const model of models) {
     const { id, label, vendor } = model
-    const option = { id, name: label, keywords: [vendor], efforts: abilities(model).reasoning ? efforts : undefined }
+    const efforts = modelEfforts(model)
+    const option = { id, name: label, keywords: [vendor], efforts: efforts.length > 1 ? efforts : undefined }
     const group = groups.get(vendor)
     if (group) group.push(option)
     else groups.set(vendor, [option])
@@ -46,7 +47,7 @@ function AvailableModels({ models }: { models: ModelInfo[] }) {
       models={Array.from(groups.values()).flat()}
       value={selected.id}
       onValueChange={remember}
-      effort={effort}
+      effort={modelEfforts(selected).some(item => item.id === effort) ? effort : "auto"}
       onEffortChange={setEffort}
       variant="ghost"
       className={trigger}

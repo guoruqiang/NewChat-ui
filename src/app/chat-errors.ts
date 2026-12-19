@@ -1,6 +1,8 @@
 import { isAssistantError } from "@assistant-ui/core"
 import type { ChatModelAdapter, ChatModelRunResult, ThreadMessage } from "@assistant-ui/react"
 import { ApiError, type ApiErrorKind } from "@/lib/types"
+import { redactApiKey, serverDetail } from "@/lib/api/errors"
+import { requiredTools } from "@/lib/chat-options"
 
 export const errorHints = {
   auth: "登录已失效，请重新登录。",
@@ -9,6 +11,7 @@ export const errorHints = {
   rate: "请求太频繁，请稍后再试。",
   network: "网络连接中断，请检查网络后重试。",
   server: "暂时无法生成回复，请稍后重试。",
+  context: "请求内容过长，超出了模型的上下文或服务的请求大小限制。",
 } satisfies Record<ApiErrorKind, string>
 
 export function userText(messages: readonly ThreadMessage[]) {
@@ -18,10 +21,14 @@ export function userText(messages: readonly ThreadMessage[]) {
 
 function asMessageError(error: unknown) {
   if (error instanceof ApiError) {
-    const { kind } = error
-    const detail = error.message.replace(/sk-[\x21-\x7e]+/gi, "［已隐藏］").trim()
-    if (kind === "model" && detail.includes("图片")) return { code: kind, message: detail }
-    return { code: kind, message: kind === "server" && detail ? detail : errorHints[kind] }
+    const { kind, status, serverMessage } = error
+    const detail = redactApiKey(error.message).trim()
+    const hint = kind === "server" || kind === "model" && !status && detail.includes("图片")
+      ? detail !== serverMessage ? detail : ""
+      : errorHints[kind]
+    const upstream = serverDetail(error)
+    const message = upstream && !hint.includes(upstream) ? hint + upstream : hint
+    return { code: kind, message: message || errorHints[kind], ...(status ? { statusCode: status } : {}) }
   }
   const kind = error instanceof TypeError ? "network" : "server"
   return { code: kind, message: errorHints[kind] }
@@ -40,7 +47,7 @@ export function withChatErrors(
           return result
         const { code, message, statusCode } = status.error
         if (!Object.hasOwn(errorHints, code)) return result
-        const error = asMessageError(new ApiError(code as ApiErrorKind, message, statusCode))
+        const error = asMessageError(new ApiError(code as ApiErrorKind, message, statusCode, statusCode ? message : undefined))
         if (error.code === "auth") onExpired()
         return { ...result, status: { ...status, error: { ...status.error, ...error } } }
       }
@@ -56,7 +63,11 @@ export function withChatErrors(
         }
         const failure = asMessageError(error)
         if (failure.code === "auth") onExpired()
-        yield { status: { type: "incomplete", reason: "error", error: failure } }
+        // 原提问的必用工具已从输入框清空。重试只读取这条消息记录的选择。
+        yield {
+          status: { type: "incomplete", reason: "error", error: failure },
+          metadata: { custom: { requiredTools: requiredTools(options.runConfig.custom) } },
+        }
       }
     },
   }

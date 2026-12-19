@@ -1,0 +1,93 @@
+import { createContext, useContext, type SyntheticEvent } from "react"
+import { useAui, type ThreadMessage } from "@assistant-ui/react"
+import { userText } from "@/app/chat-errors"
+import { defaultContextLimit } from "@/config/models"
+import { getSession } from "@/lib/api/session"
+import { requiredTools } from "@/lib/chat-options"
+import { modelCatalog } from "@/lib/model-catalog"
+import { readProjects, type Project } from "@/lib/projects"
+import { contextCharacters, contextHistory, contextSettings, rememberContext, sameDraft } from "@/runtime/context"
+
+export type ContextNotice = { message: string; send?: () => void }
+export const ConfirmContext = createContext<(notice: ContextNotice) => void>(() => {})
+
+// 在 assistant-ui 清空输入框、追加消息或切换分支之前检查。取消时无需回滚历史或附件。
+export function useContextCheck(action: "send" | "edit" | "reload" | "retry" | "recent") {
+  const aui = useAui()
+  const notify = useContext(ConfirmContext)
+  return async (event: SyntheticEvent) => {
+    event.preventDefault()
+    const session = getSession()
+    const model = aui.modelContext.getState().modelName
+    const { messages, isRunning, isDisabled, capabilities } = aui.thread.getState()
+    if (!session || !model || isRunning || isDisabled) return
+    const threadId = aui.threads.getState().mainThreadId
+    const projectId = aui.threads.item("main").getState().custom?.projectId
+    const composer = action === "edit" ? aui.composer : aui.thread.composer()
+    const draft = composer.getState()
+    const last = messages.at(-1)
+    const restored = last?.role === "assistant" && last.id === draft.runConfig.custom?.restoredMessage &&
+      !!draft.text && !draft.attachments.length && draft.text === userText(messages)
+    const target = action !== "send" ? aui.message.getState() : restored && capabilities.reload ? last : undefined
+    const reload = target?.role === "assistant" ? target : undefined
+    if (!(reload ? capabilities.reload : draft.canSend)) return
+
+    // 读取项目和等待确认期间，用户可能已经切换会话、修改输入或重新选择模型。
+    function current() {
+      if (getSession() !== session || aui.threads.getState().mainThreadId !== threadId ||
+          aui.modelContext.getState().modelName !== model ||
+          aui.threads.item("main").getState().custom?.projectId !== projectId) return false
+      const thread = aui.thread.getState()
+      if (thread.isRunning || thread.isDisabled || thread.messages.at(-1)?.id !== last?.id) return false
+      const next = composer.getState()
+      return (reload || next.canSend) && sameDraft(draft, next)
+    }
+    let project: Project | undefined
+    if (projectId) {
+      try {
+        project = (await readProjects(session.accountId)).find(p => p.id === projectId)
+      } catch {
+        if (current()) notify({ message: "请检查浏览器的本机存储权限后再试。" })
+        return
+      }
+      if (!current()) return
+    }
+    const history: ThreadMessage[] = messages.slice(0, target?.index)
+    if (!reload) history.push({
+      role: "user", id: "", createdAt: new Date(), metadata: { custom: {} },
+      content: [{ type: "text", text: draft.text }],
+      attachments: draft.attachments.map(file => ({ ...file, status: { type: "complete" }, content: file.content ?? [] })),
+    })
+    const recentOnly = action === "recent"
+    const settings = contextSettings(recentOnly)
+    const limit = modelCatalog(session).snapshot().models.find(m => m.id === model)?.contextLimit ?? defaultContextLimit
+    const count = contextCharacters(contextHistory(history, settings, project))
+
+    const send = () => {
+      if (!current()) return
+      // 编辑器会继承主输入框的配置。编辑、重试和重新生成都不能拿走新草稿的必用工具。
+      const source = action === "send" ? draft.runConfig.custom : reload?.metadata.custom
+      const runConfig = reload || action === "edit"
+        ? { custom: { recentOnly, requiredTools: requiredTools(source) } }
+        : { ...draft.runConfig }
+      rememberContext(runConfig, { settings, project, model })
+      if (reload) {
+        if (restored && reload.id === last?.id && action !== "reload") composer.setText("")
+        // 原样发送走 reload，无法触发普通发送时清空必用工具的 composer.send 事件。
+        if (action === "send") {
+          const { requiredTools: _tools, tool: _tool, restoredMessage: _restored, ...custom } = draft.runConfig.custom ?? {}
+          composer.setRunConfig({ custom })
+        }
+        aui.thread.message({ id: reload.id }).reload({ runConfig })
+      } else {
+        composer.setRunConfig(runConfig)
+        composer.send()
+      }
+    }
+    if (count <= limit) send()
+    else notify({
+      message: "本次约有 " + count + " 个字符，超过当前模型设置的 " + limit + " 个字符。发送可能失败，可以减少上下文条数或附件后再试。",
+      send,
+    })
+  }
+}

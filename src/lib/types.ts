@@ -21,7 +21,7 @@ export interface AuthStore {
   subscribe(listener: () => void): () => void
 }
 
-export type ApiErrorKind = "auth" | "quota" | "model" | "rate" | "network" | "server"
+export type ApiErrorKind = "auth" | "quota" | "model" | "rate" | "network" | "server" | "context"
 
 export class ApiError extends Error {
   kind: ApiErrorKind
@@ -43,6 +43,9 @@ export interface ModelInfo {
   vision: boolean
   protocol?: "responses" | "chat"
   reasoning?: boolean
+  reasoningEfforts?: readonly string[]
+  sendTemperature?: boolean
+  contextLimit?: number
   web?: boolean
   tools?: boolean
   images?: boolean

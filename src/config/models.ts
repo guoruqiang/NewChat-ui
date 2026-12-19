@@ -9,6 +9,20 @@ const models: Omit<ModelInfo, "vision">[] = [
   { id: "deepseek-reasoner", label: "DeepSeek Reasoner", vendor: "DeepSeek" },
 ];
 
+// P2 中两个 Astra 代表模型均接受四档强度和自定义温度。其他型号的未测组合沿用原行为。
+const levels = ["low", "medium", "high", "xhigh"];
+// 仅用于本机发送前提醒。P5 未给出任何模型的精确上限。
+export const defaultContextLimit = 120_000;
+
+export function modelParameters(model?: Pick<ModelInfo, "contextLimit" | "sendTemperature" | "reasoningEfforts">) {
+  const { contextLimit, sendTemperature, reasoningEfforts } = model ?? {};
+  return {
+    contextLimit: contextLimit && Number.isSafeInteger(contextLimit) && contextLimit > 0 ? contextLimit : defaultContextLimit,
+    sendTemperature: sendTemperature !== false,
+    reasoningEfforts: levels.filter(id => !Array.isArray(reasoningEfforts) || reasoningEfforts.includes(id)),
+  };
+}
+
 export function modelVendor(value: string) {
   const vendor = value.trim();
   return vendor.toLowerCase() === "openai" ? "OpenAI" : vendor || "其他";
@@ -44,5 +58,6 @@ export function getModelInfo(id: string, ownedBy = "其他"): ModelInfo {
     label: model?.label ?? id,
     vendor: model?.vendor ?? modelVendor(ownedBy),
     vision: gptVision || !site.visionModels.size || site.visionModels.has(id),
+    ...modelParameters(model),
   };
 }

@@ -3,6 +3,8 @@ import { defaultModelFilters, getModelInfo, matchesModelFilters } from "./models
 import { configureSite } from "./site";
 import { testConfig } from "@/test/site";
 
+const defaults = { sendTemperature: true, reasoningEfforts: ["low", "medium", "high", "xhigh"], contextLimit: 120000 };
+
 test.each([
   ["gpt-6.3-astra", "GPT-6.3 Astra", "OpenAI", true],
   ["gpt-6.2-astra", "GPT-6.2 Astra", "OpenAI", true],
@@ -10,13 +12,20 @@ test.each([
   ["deepseek-chat", "DeepSeek Chat", "DeepSeek", false],
   ["deepseek-reasoner", "DeepSeek Reasoner", "DeepSeek", false],
 ] as const)("识别已配置的模型 %s", (id, label, vendor, vision) => {
-  expect(getModelInfo(id, "渠道")).toEqual({ id, label, vendor, vision });
+  expect(getModelInfo(id, "渠道")).toEqual({ id, label, vendor, vision, ...defaults });
 });
 
 test("其他模型保留接口原名和厂商，默认图片能力按站点列表设置", () => {
   expect(getModelInfo("gpt-custom", "新厂商")).toEqual({
-    id: "gpt-custom", label: "gpt-custom", vendor: "新厂商", vision: false,
+    id: "gpt-custom", label: "gpt-custom", vendor: "新厂商", vision: false, ...defaults,
   });
+});
+
+test("P2 只验证了部分组合，重复请求拦截和未覆盖的模型均保留原有四档及可选温度", () => {
+  for (const id of [
+    "gpt-6-astra", "gpt-6-luna", "gpt-6-sol", "gpt-6.1-sol", "gpt-6.1-terra",
+    "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.3-astra-fast", "custom-chat",
+  ]) expect(getModelInfo(id)).toMatchObject(defaults);
 });
 
 test.each(["gpt-5.6", "gpt-6.2-sol", "gpt-6.3-astra-fast", "openai/gpt-4o-mini"])(

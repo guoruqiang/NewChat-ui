@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useSyncExternalStore } from "react"
 import { useAui, useAuiState } from "@assistant-ui/react"
 import { site } from "@/config/site"
+import { modelParameters } from "@/config/models"
 import { getSession } from "./api/session"
 import { modelCatalog } from "./model-catalog"
 import type { ChatRequest, ChatTool, ModelInfo } from "./types"
@@ -9,6 +10,11 @@ export const efforts = [
   { id: "auto", name: "自动" }, { id: "low", name: "低" }, { id: "medium", name: "中" },
   { id: "high", name: "高" }, { id: "xhigh", name: "极高" },
 ]
+
+export function modelEfforts(model?: ModelInfo) {
+  const supported = modelParameters(model).reasoningEfforts
+  return efforts.filter(item => item.id === "auto" || model?.reasoning !== false && supported.includes(item.id))
+}
 
 type ToolId = NonNullable<ChatRequest["enabledTools"]>[number]
 const tools: ToolId[] = ["web_search", "calculate", "count_text", "image_generation"]

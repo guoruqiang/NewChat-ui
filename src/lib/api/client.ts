@@ -11,7 +11,7 @@ async function withSession<T>(run: (session: Session) => Promise<T>, source?: "m
   try {
     return await run(session);
   } catch (error) {
-    if (error instanceof ApiError && error.status === 401) expireSession(session, source);
+    if (error instanceof ApiError && error.status === 401) expireSession(session, source, error);
     throw error;
   }
 }
@@ -61,7 +61,7 @@ export const apiClient: ApiClient = {
       if (signal.aborted || isAbortError(error)) return;
       if (options.protocol !== "chat" && error instanceof ApiError && error.kind === "server" &&
           (error.status === 404 || error.status === 405)) {
-        throw new ApiError("server", "无法访问 /v1/responses。请检查接口地址，或在「设置 → 模型」中将此模型的对话接口改为 /v1/chat/completions。", error.status);
+        throw new ApiError("server", "无法访问 /v1/responses。请检查接口地址，或在「设置 → 模型」中将此模型的对话接口改为 /v1/chat/completions。", error.status, error.serverMessage);
       }
       throw error;
     }

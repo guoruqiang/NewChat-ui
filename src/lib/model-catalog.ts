@@ -1,11 +1,12 @@
 import { useEffect, useSyncExternalStore } from "react"
 import {
-  defaultModelFilters, getModelInfo, matchesModelFilters, modelVendor, type ModelFilters,
+  defaultModelFilters, getModelInfo, matchesModelFilters, modelParameters, modelVendor, type ModelFilters,
 } from "@/config/models"
 import { apiClient } from "./api/client"
+import { serverDetail } from "./api/errors"
 import { takeVerifiedModels } from "./api/http"
 import { getSession } from "./api/session"
-import type { ModelInfo, Session } from "./types"
+import { ApiError, type ModelInfo, type Session } from "./types"
 
 export type CatalogModel = ModelInfo & { enabled: boolean; manual?: boolean; edited?: boolean }
 export const groupHint = "请检查 API 密钥是否有效、分组是否正确。"
@@ -23,6 +24,7 @@ function load(key: string): CatalogModel[] {
       // 旧缓存可能使用小写厂商名或旧的图片默认值。保留用户逐项编辑过的能力。
       return (models as CatalogModel[]).map(model => ({
         ...model,
+        ...modelParameters(model),
         vendor: modelVendor(model.vendor),
         vision: model.edited || model.manual ? model.vision : getModelInfo(model.id).vision,
       }))
@@ -94,8 +96,9 @@ function createCatalog(session: Session) {
       if (getSession() !== session) return
       if (models.length) save(merge(models, state.models))
       else update({ error: "暂无可用的对话模型。" + groupHint })
-    } catch {
-      update({ error: "获取模型列表失败。" + groupHint })
+    } catch (error) {
+      const detail = error instanceof ApiError ? serverDetail(error) : ""
+      update({ error: "获取模型列表失败。" + detail + (detail ? " " : "") + groupHint })
     } finally {
       update({ loading: false })
     }

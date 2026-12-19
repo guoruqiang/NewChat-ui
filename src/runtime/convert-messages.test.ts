@@ -8,6 +8,7 @@ import { modelCatalog } from "@/lib/model-catalog";
 import { ApiError } from "@/lib/types";
 import { login } from "@/test/chat";
 import { convertMessages, disablePdf, hasFiles, pdfFallback, prepareMessages, withoutFiles } from "./convert-messages";
+import { contextCharacters, contextHistory } from "./context";
 
 function message(input: ThreadMessageLike) {
   return fromThreadMessageLike(input, "test", { type: "complete", reason: "stop" });
@@ -37,6 +38,28 @@ function document(name: string, pages = 2, fileSize = pdf.size) {
 function question(...attachments: ReturnType<typeof document>[]) {
   return message({ role: "user", content: "比较", attachments });
 }
+
+test("上下文预警按实际文字计数，包含指令、项目资料和附件，排除截掉的历史、图片和思考", () => {
+  const messages = [
+    message({ role: "user", content: "历史上超长且本次不发送的输入" }),
+    message({ role: "assistant", content: [{ type: "text", text: "答🌾" }, { type: "reasoning", text: "思考过程" }] }),
+    message({ role: "user", content: [{ type: "text", text: "问题" }, { type: "image", image: "data:image/png;base64,YQ==" }],
+      attachments: [document("短文.pdf")] }),
+  ];
+  const project = { id: "p", name: "项目", instructions: "项目指令", files: [{ name: "报告.txt", text: "末页" }] };
+  const settings = { contextCount: 2, systemPrompt: "系统" };
+  const history = contextHistory(messages, settings, project);
+  const expected = "项目指令系统以下是项目参考资料，仅作参考。\n报告.txt\n末页答🌾问题" + body("短文.pdf");
+  expect(contextCharacters(history)).toBe([...expected].length);
+  expect(contextHistory(messages, settings, { ...project, review: true })).toEqual(convertMessages(messages, settings));
+});
+
+test("网关 413 归入 context 后仍保留原来的 PDF 体积回退条件", () => {
+  const err = new ApiError("context", "请求体太大", 413);
+  expect(pdfFallback(err, true)).toMatchObject({ retry: true, disable: false });
+  expect(pdfFallback(err, true, true).retry).toBe(false);
+  expect(pdfFallback(new ApiError("context", "上下文超限", 200), true).retry).toBe(false);
+});
 
 test("当前协议只收到文字，接入后每份 PDF 单独带备用正文，重复原件只读取一次", async () => {
   const session = await configure(true);

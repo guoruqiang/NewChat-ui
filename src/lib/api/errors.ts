@@ -5,32 +5,44 @@ export function isAbortError(error: unknown): boolean {
     "name" in error && error.name === "AbortError";
 }
 
-export function networkError(error: unknown): ApiError {
+export function networkError(error: unknown, status?: number): ApiError {
   if (isAbortError(error)) throw error;
   if (error instanceof ApiError) return error;
-  return new ApiError("network", "网络连接中断，请检查网络后重试。");
+  return new ApiError("network", "网络连接中断，请检查网络后重试。", status);
 }
 
 export function redactApiKey(message: string) {
   return message.replace(/sk-[\x21-\x7e]+/gi, "[已隐藏]");
 }
 
+export function serverDetail({ status, serverMessage }: ApiError) {
+  return [status && "HTTP " + status, serverMessage && redactApiKey(serverMessage)].filter(Boolean).join(" ");
+}
+
+const contextMessage = "Your input exceeds the context window of this model. Please adjust your input and try again.";
+// 保留 <temperature> 等参数占位符。网页标签、闭合标签和包含属性的标签不能作为错误说明。
+const html = /<(?:!|\/|(?:html|head|body|title|script|style|h[1-6]|p|div|table|img|a|iframe|br|span|pre)\b|[a-z][\w-]*\s+[^>]*>)/i;
+
 // HTTP 错误和流内错误共用 New API 的错误格式。
 export function apiError(payload: unknown, status?: number): ApiError {
-  const detail = typeof payload === "object" && payload !== null && "error" in payload
-    ? payload.error
-    : payload;
-  const error = typeof detail === "object" && detail !== null ? detail : {};
-  const code = "code" in error ? error.code : undefined;
-  const message = "message" in error ? error.message : detail;
+  const outer = typeof payload === "object" && payload !== null ? payload : {};
+  const detail = "error" in outer ? outer.error : payload;
+  const inner = typeof detail === "object" && detail !== null ? detail : {};
+  const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
+  const code = text("code" in inner && inner.code) || text("code" in outer && outer.code);
+  const message = text("message" in inner ? inner.message : detail) || text("message" in outer && outer.message);
   // 保留服务端说明供工具失败提示使用，和分类文案共用同一份脱敏后的内容。
-  const serverMessage = typeof message === "string" && message.trim()
+  const serverMessage = message && !html.test(message)
     ? redactApiKey(message)
-    : undefined;
+    : /^[\w.-]{1,128}$/.test(code) ? redactApiKey(code) : undefined;
 
   if (status === 401) return new ApiError("auth", "登录已失效，请重新登录。", status, serverMessage);
   if (code === "insufficient_user_quota" || code === "pre_consume_token_quota_failed") {
     return new ApiError("quota", "余额不足，请前往控制台充值。", status, serverMessage);
+  }
+  // P5 的 response.failed 位于 HTTP 200 流中。413 兼容网关直接拒绝过大请求的情况。
+  if (code === "context_length_exceeded" || serverMessage?.includes(contextMessage) || status === 413) {
+    return new ApiError("context", "请求内容过长，超出了模型的上下文或服务的请求大小限制。", status, serverMessage);
   }
   if (status === 403 || code === "model_not_found") {
     return new ApiError("model", "当前模型不可用，请切换模型后重试。", status, serverMessage);
@@ -41,21 +53,32 @@ export function apiError(payload: unknown, status?: number): ApiError {
 }
 
 export async function responseError(response: Response): Promise<ApiError> {
-  // 网关可能返回 HTML 或空响应，此时仍按状态码处理。
-  const payload: unknown = await response.json().catch((error: unknown) => {
-    if (isAbortError(error)) throw error;
-    return null;
+  const text = await response.text().catch((error: unknown) => {
+    // 401 的响应头已经确认登录失效，即使用户在读取说明前停止，也要清除本次会话。
+    if (isAbortError(error) && response.status !== 401) throw error;
+    return "";
   });
-  return apiError(payload, response.status);
+  try {
+    return apiError(JSON.parse(text), response.status);
+  } catch {
+    // 网关也可能直接返回一行文字。不要把 HTML、损坏的 JSON 或解析器的异常原文交给用户和模型。
+    const plain = !/html|json/i.test(response.headers.get("content-type") ?? "") &&
+      !/^\s*(?:[{"]|\[(?![\p{L}\p{N}_.-]+\][\s:：]))/u.test(text);
+    return apiError(plain ? text : null, response.status);
+  }
+}
+
+export async function readJson(response: Response) {
+  if (!response.ok) throw await responseError(response);
+  return response.json().catch((error: unknown) => {
+    // JSON 解析异常可能包含响应原文，不能直接展示或作为函数结果回传。
+    if (error instanceof SyntaxError) throw new ApiError("server", "无法解析服务返回的数据。", response.status);
+    throw networkError(error, response.status);
+  });
 }
 
 export async function readToolPayload(response: Response) {
-  if (!response.ok) throw await responseError(response);
-  const payload = await response.json().catch((error: unknown) => {
-    // JSON 解析异常可能包含响应原文，不能直接展示或作为函数结果回传。
-    if (error instanceof SyntaxError) throw new ApiError("server", "无法解析服务返回的数据。", response.status);
-    throw networkError(error);
-  });
+  const payload = await readJson(response);
   if (payload?.error) throw apiError(payload, response.status);
   return payload;
 }

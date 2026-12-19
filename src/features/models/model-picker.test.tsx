@@ -73,6 +73,30 @@ test("旧缓存按新规则分组过滤，保留手动关闭的图片能力和�
   expect(list).not.toHaveBeenCalled()
 })
 
+test("旧模型缓存补齐默认参数，手动覆盖、空强度列表和 PDF 设置在刷新后保留", async () => {
+  const session = await login("sk-old-parameters")
+  const key = "new-api-chat:" + session.accountId + ":models"
+  const old = { vendor: "厂商", label: "旧模型", enabled: true, vision: false, edited: true }
+  const manual = { ...old, id: "custom", manual: true, reasoningEfforts: [], sendTemperature: false, pdf: true, contextLimit: 123 }
+  localStorage.setItem(key, JSON.stringify([
+    { ...old, id: site.defaultModel, pdf: false },
+    { ...old, id: "deepseek-chat", reasoning: false, reasoningEfforts: "high", contextLimit: -1, sendTemperature: "false" },
+    manual,
+  ]))
+  const catalog = modelCatalog(session)
+  const defaults = { sendTemperature: true, reasoningEfforts: ["low", "medium", "high", "xhigh"], contextLimit: 120000 }
+  const expected = [
+    { ...old, id: site.defaultModel, pdf: false, ...defaults },
+    { ...old, id: "deepseek-chat", reasoning: false, ...defaults }, manual,
+  ]
+  expect(catalog.snapshot().models).toEqual(expected)
+  vi.spyOn(apiClient, "listModels").mockResolvedValue([getModelInfo(site.defaultModel), getModelInfo("deepseek-chat")])
+  await catalog.refresh()
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual(expected)
+  const next = await login("sk-old-parameters")
+  expect(modelCatalog(next).snapshot().models).toEqual(expected)
+})
+
 test("全部被过滤时不注册模型，可一键恢复，规则按账号独立保存", async () => {
   const list = vi.spyOn(apiClient, "listModels").mockResolvedValue([getModelInfo("gpt-5.5")])
   const user = userEvent.setup()
