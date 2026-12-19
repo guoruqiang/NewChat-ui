@@ -381,6 +381,120 @@ for (const temporary of [false, true]) {
   })
 }
 
+const sameQuestion = "test-new-doc"
+
+async function restoreWithFile(page: Page) {
+  await start(page)
+  await (await openComposerMenu(page)).getByRole("menuitem", { name: "对话设置" }).click()
+  await page.getByRole("spinbutton", { name: "上下文条数" }).fill("1")
+  await page.getByRole("button", { name: "保存", exact: true }).click()
+  let original = ""
+  await page.route(site.apiBase + "/v1/responses", route => {
+    original = route.request().postData()!
+    return route.fulfill(p5Failure())
+  }, { times: 1 })
+  await upload(page, { name: "original.txt", mimeType: "text/plain", buffer: Buffer.from("资料记号ORIGINAL") })
+  await (await openComposerMenu(page)).getByRole("menuitem", { name: "创建图像" }).click()
+  const box = page.getByRole("textbox", { name: "输入问题" })
+  await box.fill(sameQuestion)
+  await box.press("Enter")
+  const retry = page.getByRole("button", { name: "只保留最近几轮后重新发送" })
+  await expect(retry).toBeVisible()
+  await expect(box).toHaveValue(sameQuestion)
+  expect(original).toContain("资料记号ORIGINAL")
+  expect(JSON.parse(original)).toMatchObject({ tools: [{ name: "generate_image" }], tool_choice: "required" })
+  return { box, retry, original }
+}
+
+for (const width of [1280, 390]) {
+  for (const mode of ["直接全选覆盖", "同一事件中删除并重填"]) {
+    test(width + " 恢复提问后" + mode + "同文，回车只发新稿，不带原附件和必用工具", async ({ page, api }) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 800 })
+      const { box } = await restoreWithFile(page)
+      if (mode === "直接全选覆盖") {
+        await box.selectText()
+        await page.keyboard.insertText(sameQuestion)
+        await box.press("Enter")
+      } else {
+        await box.evaluate((area: HTMLTextAreaElement, text) => {
+          area.focus()
+          area.select()
+          document.execCommand("delete")
+          document.execCommand("insertText", false, text)
+          area.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))
+        }, sameQuestion)
+      }
+      await expect(page.getByText(reply)).toBeVisible()
+      expect(api.chats).toHaveLength(1)
+      const body = JSON.parse(api.chats[0])
+      expect(body.input).toEqual([{ role: "user", content: sameQuestion }])
+      expect(body).not.toHaveProperty("tool_choice")
+      await expect(page.locator("[data-role=user]")).toHaveCount(2)
+    })
+  }
+}
+
+test("全选覆盖同文后缩短重发旧问题，保留原附件和工具，不清除同文新稿", async ({ page }) => {
+  const { box, retry, original } = await restoreWithFile(page)
+  const result = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+  await page.route(site.apiBase + "/v1/images/generations", route =>
+    route.fulfill({ json: { data: [{ b64_json: result }] } }))
+  const requests: string[] = []
+  await page.route(site.apiBase + "/v1/responses", route => {
+    requests.push(route.request().postData()!)
+    const draw = { type: "function_call", name: "generate_image", call_id: "draw", arguments: JSON.stringify({ prompt: "画画" }) }
+    const answer = { type: "message", content: [{ text: "原问题已重发" }] }
+    return route.fulfill({ json: { output: [requests.length === 1 ? draw : answer] } })
+  })
+  await box.selectText()
+  await page.keyboard.insertText(sameQuestion)
+  await retry.click()
+  await expect(page.getByText("原问题已重发")).toBeVisible()
+  expect(JSON.parse(requests[0])).toEqual(JSON.parse(original))
+  await expect(page.locator("[data-role=user]")).toHaveCount(1)
+  await expect(box).toHaveValue(sameQuestion)
+})
+
+test("切换会话时立即改稿不影响原会话未触碰的恢复稿，回车保留原附件", async ({ page, api }) => {
+  const { box } = await restoreWithFile(page)
+  const sidebar = page.getByRole("navigation", { name: "对话列表" })
+  await sidebar.getByRole("button", { name: "新对话" }).evaluate((button: HTMLButtonElement) => {
+    button.click()
+    document.execCommand("insertText", false, "另一会话的新稿")
+  })
+  await expect(box).toHaveValue("另一会话的新稿")
+  await sidebar.getByRole("button", { name: sameQuestion }).click()
+  await expect(box).toHaveValue(sameQuestion)
+  await box.press("Enter")
+  await expect(page.getByText(reply)).toBeVisible()
+  expect(api.chats).toHaveLength(1)
+  expect(api.chats[0]).toContain("资料记号ORIGINAL")
+  expect(JSON.parse(api.chats[0])).not.toHaveProperty("tool_choice")
+  await expect(page.locator("[data-role=user]")).toHaveCount(1)
+})
+
+test("切回有恢复稿的会话时立即输入同文并回车，只发送新文字", async ({ page, api }) => {
+  const { box } = await restoreWithFile(page)
+  const sidebar = page.getByRole("navigation", { name: "对话列表" })
+  await sidebar.getByRole("button", { name: "新对话" }).click()
+  await expect(box).toHaveValue("")
+  await box.fill(sameQuestion)
+  await sidebar.getByRole("button", { name: sameQuestion }).evaluate((button: HTMLButtonElement, question) => {
+    button.click()
+    const area = document.querySelector<HTMLTextAreaElement>("[data-chat-input]")!
+    document.execCommand("insertText", false, question)
+    area.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))
+  }, sameQuestion)
+  await expect(page.getByText(reply)).toBeVisible()
+  expect(api.chats).toHaveLength(1)
+  const body = JSON.parse(api.chats[0])
+  expect(body.input).toEqual([{ role: "user", content: sameQuestion }])
+  expect(body).not.toHaveProperty("tool_choice")
+  await expect(page.locator("[data-role=user]")).toHaveCount(2)
+  await sidebar.getByRole("button", { name: "新对话" }).click()
+  await expect(box).toHaveValue(sameQuestion)
+})
+
 test("重试和重新生成不借用新草稿的必用生图设置，新草稿发出时仍保留自己的选择", async ({ page, api }) => {
   await start(page)
   await page.route(site.apiBase + "/v1/responses", route => route.fulfill({

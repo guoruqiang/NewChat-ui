@@ -31,6 +31,13 @@ export function useSwitchInput(input: RefObject<HTMLTextAreaElement | null>) {
   const loading = useAuiState(s => s.thread.isLoading)
   const error = useAuiState(s => s.threads.switchError)
 
+  // 全选后覆盖成同样的文字也会触发 input，但不会触发 composer.textChange。
+  // 立即撤销恢复标记，避免同一事件里回车时附带上次的文档。
+  function markNewDraft() {
+    const { restoredMessage, ...custom } = aui.composer.getState().runConfig.custom ?? {}
+    if (restoredMessage) aui.composer.setRunConfig({ custom })
+  }
+
   // Trigger / New 仍由 assistant-ui 切换。首次挂载前输入框还绑定在旧会话上，不能写入它的草稿。
   useLayoutEffect(() => {
     if (!beginRef) return
@@ -65,6 +72,7 @@ export function useSwitchInput(input: RefObject<HTMLTextAreaElement | null>) {
       aui.composer.setRunConfig({})
     }
     if (next.text === undefined) return
+    markNewDraft()
     aui.composer.setText(next.text, { origin: "user" })
     if (next.submit) submit.current = { threadId, draft: aui.composer.getState() }
   })
@@ -86,7 +94,10 @@ export function useSwitchInput(input: RefObject<HTMLTextAreaElement | null>) {
   function captureText(event: SyntheticEvent<HTMLTextAreaElement>) {
     submit.current = null
     const next = intercept(event)
-    if (!next) return
+    if (!next) {
+      if (event.type === "input") markNewDraft()
+      return
+    }
     next.submit = false
     next.text = event.currentTarget.value
     setBuffer(next.text)
@@ -94,6 +105,7 @@ export function useSwitchInput(input: RefObject<HTMLTextAreaElement | null>) {
   return {
     inputProps: {
       ...(buffer === undefined || error ? {} : { value: buffer }),
+      onInput: captureText,
       onChange: captureText,
       onCompositionEnd: captureText,
     },
