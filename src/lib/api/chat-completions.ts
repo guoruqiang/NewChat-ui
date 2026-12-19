@@ -2,9 +2,9 @@ import { ApiError, type ChatDelta, type ChatRequest } from "@/lib/types"
 import type { ImageEndpoints } from "./images"
 import { apiError } from "./errors"
 import { parseDelta, readEvents } from "./sse"
-import { createToolRun, replayCall, type FunctionCall, type Post } from "./tools"
+import { createToolRun, inOutputOrder, maxRounds, mergeArguments, replayCall, type FunctionCall, type Post } from "./tools"
 
-type ToolFragment = { index?: number; id?: string; type?: string; function?: { name?: string; arguments?: string } }
+type ToolFragment = { index?: number; id?: string; type?: string; function?: { name?: string; arguments?: unknown } }
 type Message = { content?: string; reasoning_content?: string; tool_calls?: ToolFragment[] }
 type Chunk = { error?: unknown; choices?: { delta?: Message; message?: Message; finish_reason?: string }[] }
 
@@ -31,8 +31,9 @@ function collect(calls: Map<number, FunctionCall>, fragments: ToolFragment[]) {
     }
     if (fragment.id) call.call_id = fragment.id
     const name = fragment.function?.name
+    if (name != null && typeof name !== "string") throw new ApiError("server", "工具调用格式有误。")
     if (name && call.name !== name) call.name = (call.name ?? "") + name
-    if (fragment.function?.arguments) call.arguments = (call.arguments ?? "") + fragment.function.arguments
+    call.arguments = mergeArguments(call.arguments, fragment.function?.arguments, true)
     calls.set(index, call)
   }
 }
@@ -41,10 +42,10 @@ export async function* streamChatCompletions(options: ChatRequest, post: Post, s
   const { model, signal, temperature, effort } = options
   const tools = createToolRun(options, search, images)
   const messages: object[] = [...options.messages]
-  for (let round = 1; ; round++) {
+  for (let round = 1; round <= maxRounds; round++) {
     signal.throwIfAborted()
     const res = await post({
-      model, messages: tools.replay(messages), temperature, stream: true, store: false, reasoning_effort: effort, ...tools.parameters(),
+      model, messages: tools.replay(messages), temperature, stream: true, store: false, reasoning_effort: effort, ...tools.parameters(round),
     })
     const calls = new Map<number, FunctionCall>()
     let text = ""
@@ -63,20 +64,22 @@ export async function* streamChatCompletions(options: ChatRequest, post: Post, s
       yield delta
     }
     if (signal.aborted) return
-    if (!calls.size) {
-      if (finish === "tool_calls") throw new ApiError("server", "工具调用未完整返回，请重试。")
-      tools.finish()
+    if (calls.size ? finish !== "tool_calls" && finish !== "stop" : finish === "tool_calls") {
+      throw new ApiError("server", "工具调用未完整返回，请重试。")
+    }
+    const batch = inOutputOrder(calls)
+    if (!calls.size || round === maxRounds && text) {
+      tools.finish(batch)
       if (!text && !reasoning && !(tools.hasImage && finish === "stop")) throw new ApiError("server", "模型未返回可显示的内容，请重试。")
       return
     }
-    if (finish !== "tool_calls" && finish !== "stop") throw new ApiError("server", "工具调用未完整返回，请重试。")
-    const batch = [...calls.values()]
     const results = yield* tools.execute(batch, round)
     messages.push({
       role: "assistant", content: text || null, reasoning_content: reasoning || undefined,
-      tool_calls: batch.map(call => ({
-        id: call.call_id, type: "function", function: { name: replayCall(call).name, arguments: call.arguments },
-      })),
+      tool_calls: batch.map(call => {
+        const { name, arguments: args } = replayCall(call)
+        return { id: call.call_id, type: "function", function: { name, arguments: args } }
+      }),
     })
     for (const result of results) messages.push({ role: "tool", tool_call_id: result.call_id, content: result.output })
   }

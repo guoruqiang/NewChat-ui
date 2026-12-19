@@ -2,14 +2,14 @@ import { ApiError, type ChatDelta, type ChatRequest } from "@/lib/types"
 import type { ImageEndpoints } from "./images"
 import { apiError } from "./errors"
 import { readEvents } from "./sse"
-import { createToolRun, replayCall, type Post } from "./tools"
+import { createToolRun, inOutputOrder, maxRounds, mergeArguments, replayCall, type Post } from "./tools"
 
 type Item = {
   type: string
   id?: string
   namespace?: string
   name?: string
-  arguments?: string
+  arguments?: string | null
   call_id?: string
   content?: { text?: string; refusal?: string; annotations?: unknown[] }[]
   summary?: { text?: string }[]
@@ -20,7 +20,7 @@ type Event = {
   error?: unknown
   delta?: string
   annotation?: unknown
-  arguments?: string
+  arguments?: unknown
   output_index?: number
   item_id?: string
   item?: Item
@@ -63,11 +63,15 @@ function mergeItem(previous: Item | undefined, next: Item): Item {
       throw new ApiError("server", "工具调用信息不一致，已停止。")
     }
   }
-  return { ...previous, ...next, arguments: next.arguments || previous.arguments }
+  return { ...previous, ...next, arguments: mergeArguments(previous.arguments, next.arguments) }
 }
 
 function collect(items: Map<number, Item>, event: Event) {
   const { item, type, output_index, item_id } = event
+  if (output_index !== undefined && (!Number.isSafeInteger(output_index) || output_index < 0) &&
+      (item?.type === "function_call" || type?.startsWith("response.function_call_arguments."))) {
+    throw new ApiError("server", "工具调用格式有误。")
+  }
   const id = item?.id ?? item_id
   const index = output_index ?? (id ? [...items].find(([, value]) => value.id === id)?.[0] : undefined)
   if (item && (type === "response.output_item.added" || type === "response.output_item.done")) {
@@ -79,7 +83,8 @@ function collect(items: Map<number, Item>, event: Event) {
   const call = index !== undefined ? items.get(index) : undefined
   if (call?.type === "function_call") {
     if (id && call.id && id !== call.id) throw new ApiError("server", "工具调用信息不一致，已停止。")
-    call.arguments = event.arguments ?? (call.arguments ?? "") + (event.delta ?? "")
+    call.arguments = event.arguments !== undefined ? mergeArguments(call.arguments, event.arguments) :
+      mergeArguments(call.arguments, event.delta, true)
   }
 }
 
@@ -91,7 +96,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
     const part = value as { type?: string; url?: string; title?: string }
     if (part?.type === "url_citation") return tools.source(part.url, part.title)
   }
-  for (let round = 1; ; round++) {
+  for (let round = 1; round <= maxRounds; round++) {
     signal.throwIfAborted()
     const items = new Map<number, Item>()
     let output: Item[] = []
@@ -99,7 +104,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
     let reasoning = false
     let completed = false
     let hosted = false
-    for await (const event of events(await post({ ...base, input: tools.replay(base.input), ...tools.parameters() }), signal)) {
+    for await (const event of events(await post({ ...base, input: tools.replay(base.input), ...tools.parameters(round) }), signal)) {
       if (event.error || event.type === "error") throw apiError(event)
       if (event.type === "response.failed" || event.response?.error) throw apiError(event.response)
       if (event.type === "response.incomplete" || event.type === "response.cancelled" ||
@@ -137,7 +142,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
     }
     if (signal.aborted) return
     if (!completed) throw new ApiError("server", "对话未完整返回，请重试或检查模型的对话接口。")
-    if (!output.length) output = [...items.values()]
+    if (!output.length) output = inOutputOrder(items)
     if (output.some(item => item.type === "web_search_call")) tools.searched()
     if (hosted) yield { searching: "" }
     const calls = output.filter(item => item.type === "function_call")
@@ -162,8 +167,8 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
         }
       }
     }
-    if (!calls.length) {
-      tools.finish()
+    if (!calls.length || round === maxRounds && answer) {
+      tools.finish(calls)
       if (!answer && !tools.hasImage) throw new ApiError("server", "模型未返回可显示的内容，请重试。")
       return
     }
