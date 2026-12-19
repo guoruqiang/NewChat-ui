@@ -1,0 +1,133 @@
+import { createContext, useCallback, useContext, useEffect, useSyncExternalStore } from "react"
+import { useAui, useAuiState } from "@assistant-ui/react"
+import { site } from "@/config/site"
+import { getSession } from "./api/session"
+import { modelCatalog } from "./model-catalog"
+import type { ChatRequest, ChatTool, ModelInfo } from "./types"
+
+export const efforts = [
+  { id: "auto", name: "自动" }, { id: "low", name: "低" }, { id: "medium", name: "中" },
+  { id: "high", name: "高" }, { id: "xhigh", name: "极高" },
+]
+
+type ToolId = NonNullable<ChatRequest["enabledTools"]>[number]
+const tools: ToolId[] = ["web_search", "calculate", "count_text", "image_generation"]
+
+export function abilities(model?: ModelInfo) {
+  const protocol = model?.protocol === "chat" ? "chat" : "responses"
+  return {
+    protocol, reasoning: model?.reasoning !== false,
+    web_search: model?.web !== false,
+    image_generation: model?.images !== false,
+    local: model?.tools !== false,
+  } as const
+}
+
+export const Options = createContext({ effort: "auto", setEffort: (_value: string) => {} })
+export const useEffort = () => useContext(Options)
+const noop = () => () => {}
+
+// 只存被关闭的工具，默认全部启用。浏览器限制存储时，本页内仍可停用。
+const memory = new Map<string, string>()
+const changes = new Set<() => void>()
+function subscribe(listener: () => void) {
+  changes.add(listener)
+  window.addEventListener("storage", listener)
+  return () => {
+    changes.delete(listener)
+    window.removeEventListener("storage", listener)
+  }
+}
+
+function storageKey(name = "tools") {
+  const account = getSession()?.accountId
+  return account && "new-api-chat:" + account + ":" + name
+}
+
+function preference(name: string) {
+  const key = storageKey(name)
+  if (!key) return ""
+  try { return memory.get(key) ?? localStorage.getItem(key) ?? "" }
+  catch { return memory.get(key) ?? "" }
+}
+
+function savePreference(name: string, value: string) {
+  const key = storageKey(name)
+  if (!key) return
+  try {
+    if (value) localStorage.setItem(key, value)
+    else localStorage.removeItem(key)
+    memory.delete(key)
+  } catch { memory.set(key, value) }
+  changes.forEach(listener => listener())
+}
+
+const disabledTools = () => preference("tools")
+const imageOverride = () => preference("image-model")
+export const getImageModel = () => imageOverride().trim() || site.imageModel
+
+function setToolEnabled(id: ToolId, enabled: boolean) {
+  const disabled = disabledTools().split(",")
+  savePreference("tools", tools.filter(tool => tool === id ? !enabled : disabled.includes(tool)).join(","))
+}
+
+export function useImageModel() {
+  const value = useSyncExternalStore(subscribe, imageOverride)
+  return { value, placeholder: site.imageModel, setValue: (next: string) => savePreference("image-model", next) }
+}
+
+export function useToolPreferences() {
+  const disabled = useSyncExternalStore(subscribe, disabledTools).split(",")
+  const temporary = ["tools", "image-model"].some(name => memory.has(storageKey(name) ?? ""))
+  return { disabled, setToolEnabled, temporary }
+}
+
+export function toolOptions(model?: ModelInfo, disabled = disabledTools().split(",")) {
+  const capabilities = abilities(model)
+  const enabledTools = tools.filter(id =>
+    !disabled.includes(id) && capabilities[id === "calculate" || id === "count_text" ? "local" : id])
+  return {
+    ...capabilities, enabledTools,
+    web_search: enabledTools.includes("web_search"),
+    local: enabledTools.includes("calculate") || enabledTools.includes("count_text"),
+    image_generation: enabledTools.includes("image_generation"),
+  }
+}
+
+export function requiredTools(custom?: Record<string, unknown>): ChatTool[] {
+  const values = Array.isArray(custom?.requiredTools) ? custom.requiredTools : [custom?.tool]
+  return values.filter((item): item is ChatTool => item === "web_search" || item === "image_generation" || item === "local")
+}
+
+export function useTools() {
+  const aui = useAui()
+  const id = useAuiState(s => s.modelContext.modelName)
+  const custom = useAuiState(s => s.composer.runConfig.custom)
+  const session = getSession()
+  const catalog = session && modelCatalog(session)
+  const model = useSyncExternalStore(catalog?.subscribe ?? noop,
+    () => catalog?.snapshot().models.find(m => m.id === id))
+  const { disabled } = useToolPreferences()
+  const enabled = toolOptions(model, disabled)
+  const selected = requiredTools(custom)
+  const required = selected.filter(key => enabled[key])
+
+  const update = useCallback((next: ChatTool[]) => {
+    const { tool: _tool, requiredTools: _required, ...other } = aui.composer.getState().runConfig.custom ?? {}
+    aui.composer.setRunConfig({ custom: next.length ? { ...other, requiredTools: next } : other })
+  }, [aui])
+  useEffect(() => {
+    if (id && required.length !== selected.length) update(required)
+  }, [id, required, selected, update])
+
+  function choose(key: ChatTool, on = true) {
+    const next = required.filter(item => item !== key)
+    if (on && enabled[key]) next.push(key)
+    update(next)
+    document.querySelector<HTMLTextAreaElement>("[data-chat-input]")?.focus()
+  }
+  function reset() {
+    if (requiredTools(aui.composer.getState().runConfig.custom).length) update([])
+  }
+  return { required, choose, enabled, reset } as const
+}

@@ -1,0 +1,262 @@
+import { getMany, promisifyRequest } from "idb-keyval"
+import { chatStore, createChatStorage, prefixFor } from "@/lib/storage"
+import { projectKey, readProjects, refreshProjects, type Project } from "@/lib/projects"
+import { checkSize, FileProblem, identify, listOriginals, readOriginal, storageError, withFiles, type Original } from "@/lib/files"
+import { fileOptions } from "./file-options"
+import type { DocumentInfo } from "@/features/attachments/limits"
+import { loadScans, storeScans } from "@/features/attachments/scans"
+
+const format = "new-api-chat/1"
+
+class BackupFormatError extends Error {}
+
+function check(condition: unknown): asserts condition {
+  if (!condition) throw new BackupFormatError("对话备份格式不正确。")
+}
+function record(value: unknown): asserts value is Record<string, unknown> {
+  check(value && typeof value === "object" && !Array.isArray(value))
+}
+
+function parts(value: unknown, role: string) {
+  check(Array.isArray(value))
+  return value.map((part: unknown) => {
+    record(part)
+    if (part.type === "source" && role === "assistant") {
+      check(typeof part.url === "string" && /^https?:\/\//i.test(part.url) && URL.canParse(part.url))
+      const url = new URL(part.url)
+      check(!url.username && !url.password)
+      return { type: part.type, sourceType: "url", url: url.href, id: url.href,
+        title: typeof part.title === "string" ? part.title : url.host }
+    }
+    if (part.type === "data" && part.name === "activity" && role === "assistant") {
+      check(typeof part.data === "string")
+      return { type: part.type, name: "activity", data: part.data }
+    }
+    if (part.type === "image") {
+      check(typeof part.image === "string" && /^data:image\/(png|jpeg|webp);base64,[a-zA-Z0-9+/]+=*$/.test(part.image))
+      return { type: part.type, image: part.image, filename: typeof part.filename === "string" ? part.filename : undefined }
+    }
+    check((part.type === "text" || part.type === "reasoning" && role === "assistant") && typeof part.text === "string")
+    return { type: part.type, text: part.text }
+  })
+}
+
+function documentInfo(value: unknown): DocumentInfo | undefined {
+  if (value === undefined) return
+  record(value)
+  const { characters, pages, scanned, scanPages, readPages, percent, reason } = value
+  check(typeof characters === "number" && Number.isSafeInteger(characters) && characters >= 0)
+  check(pages === undefined || typeof pages === "number" && Number.isSafeInteger(pages) && pages > 0)
+  check(scanPages === undefined || typeof scanPages === "number" && Number.isSafeInteger(scanPages) &&
+    scanPages > 0 && pages && scanPages <= pages && characters === 0)
+  check(scanned === undefined || typeof scanned === "boolean")
+  check(readPages === undefined || typeof readPages === "number" && Number.isSafeInteger(readPages)
+    && pages && readPages >= 1 && readPages <= pages)
+  check(percent === undefined || typeof percent === "number" && percent >= 0 && percent <= 100)
+  check(reason === undefined || typeof reason === "string" && reason.length < 120)
+  return { characters, pages, scanned, scanPages, readPages, percent, reason }
+}
+
+function attachment(value: unknown) {
+  record(value)
+  const { name, type, contentType, id } = value
+  check(typeof name === "string" && typeof id === "string" && (type === "image" || type === "document"))
+  const content = parts(value.content, "user")
+  const info = documentInfo(value.info)
+  if (info?.scanPages) {
+    check(type === "document" && content.length === info.scanPages && content.every(p => p.type === "image"))
+  } else check(content.length === 1 && content[0].type === (type === "image" ? "image" : "text"))
+  return { name, type, id, info, fileId: reference(value), contentType: typeof contentType === "string" ? contentType : "",
+    content, status: { type: "complete" } }
+}
+
+function reference(value: Record<string, unknown>) {
+  check(value.fileId === undefined || typeof value.fileId === "string" && value.fileId.length > 0)
+  return value.fileId
+}
+
+// 只重建本站支持的消息和附件，保留父子关系与当前分支。外部备份不能指定存储键或写入系统提示词。
+function conversation(value: unknown) {
+  record(value)
+  const { title, status, headId } = value
+  check(typeof title === "string" && (status === "regular" || status === "archived"))
+  check(Array.isArray(value.messages))
+  const ids = new Set<string>()
+  const messages = value.messages.map((item: unknown) => {
+    record(item)
+    const { parentId, message } = item
+    record(message)
+    const { id, role, createdAt, attachments } = message
+    check(parentId === null || typeof parentId === "string" && ids.has(parentId))
+    check(typeof id === "string" && !!id && !ids.has(id))
+    ids.add(id)
+    check(role === "user" || role === "assistant")
+    check(typeof createdAt === "string" && Number.isFinite(Date.parse(createdAt)))
+    check(attachments === undefined || Array.isArray(attachments))
+    return { parentId, message: {
+      id, role, createdAt, content: parts(message.content, role), metadata: { custom: {} },
+      attachments: role === "user" ? attachments?.map(attachment) ?? [] : undefined,
+    } }
+  })
+  check(headId == null || typeof headId === "string" && ids.has(headId))
+  const projectIndex = value.projectIndex
+  check(projectIndex === undefined || typeof projectIndex === "number" && Number.isSafeInteger(projectIndex))
+  return { title, status, headId, messages, projectIndex }
+}
+
+function projectFields(value: unknown) {
+  record(value)
+  const { name, instructions } = value
+  check(typeof name === "string" && name.trim() && typeof instructions === "string" && Array.isArray(value.files))
+  const files = value.files.map((entry: unknown) => {
+    record(entry)
+    check(typeof entry.name === "string" && typeof entry.text === "string")
+    return { name: entry.name, text: entry.text, fileId: reference(entry), info: documentInfo(entry.info) }
+  })
+  return { name, instructions, files }
+}
+
+function encode(blob: Blob) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).split(",")[1])
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(blob)
+  })
+}
+
+export async function exportConversations(accountId: string, include = fileOptions(accountId)?.include ?? false) {
+  fileOptions(accountId)?.report("")
+  const projects = await readProjects(accountId)
+  const { threads } = await createChatStorage(accountId).list()
+  const repositories = await getMany<string>(
+    threads.map(thread => prefixFor(accountId) + "messages:" + thread.remoteId), chatStore,
+  )
+  const conversations = await Promise.all(threads.map(async ({ title, status, custom, remoteId }, index) => {
+    const data = JSON.parse(await loadScans(accountId, remoteId, repositories[index] ?? '{"messages":[]}'))
+    const project = projects.findIndex(p => p.id === custom?.projectId)
+    return conversation({ title: title ?? "", status, headId: data.headId, messages: data.messages,
+      projectIndex: project < 0 ? undefined : project })
+  }))
+  const originals = []
+  const ids = new Set<string>()
+  if (include) {
+    const referenced = new Set([
+      ...projects.flatMap(p => p.files.map(f => f.fileId)),
+      ...conversations.flatMap(c => c.messages.flatMap(m => m.message.attachments?.map(f => f.fileId) ?? [])),
+    ])
+    for (const file of await listOriginals(accountId)) {
+      const generatedIn = file.generatedThreads?.map(id => threads.findIndex(t => t.remoteId === id)).filter(i => i >= 0)
+      if (!referenced.has(file.id) && !generatedIn?.length) continue
+      const { id, name, type, sha256, addedAt } = file
+      const data = await encode(await readOriginal(accountId, id))
+      originals.push({ id, name, type, sha256, addedAt, data, generatedIn, origin: file.origin ?? "upload" })
+      ids.add(id)
+    }
+  }
+  // 已手动删除的原件不留下悬空引用。
+  return JSON.stringify({ format, conversations, projects: projects.map(projectFields),
+    originals: include ? originals : undefined }, (key, value) => key === "fileId" && !ids.has(value) ? undefined : value)
+}
+
+export async function importConversations(accountId: string, text: string) {
+  fileOptions(accountId)?.report("")
+  try {
+    return await restore(accountId, text)
+  } catch (error) {
+    if (error instanceof FileProblem) fileOptions(accountId)?.report(error.message)
+    throw error
+  }
+}
+
+async function decodeOriginals(value: unknown = []) {
+  check(Array.isArray(value))
+  const files = new Map<string, { file: Original; origin?: "upload" | "generated"; generatedIn?: number[] }>()
+  for (const entry of value as unknown[]) {
+    record(entry)
+    const { id, name, type, sha256, addedAt, data } = entry
+    check(typeof id === "string" && !!id && !files.has(id) && typeof name === "string" && typeof type === "string")
+    check(typeof addedAt === "number" && Number.isFinite(new Date(addedAt).getTime()) && typeof data === "string")
+    checkSize(Math.floor(data.length / 4 * 3) - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0))
+    const raw = atob(data)
+    const bytes = new Uint8Array(raw.length)
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
+    const file = await identify(new Blob([bytes], { type }), name, addedAt)
+    check(file.sha256 === sha256)
+    const { generatedIn, origin } = entry
+    check(origin === undefined || origin === "upload" || origin === "generated")
+    check(generatedIn === undefined || Array.isArray(generatedIn) && /^image\/(png|jpeg|webp)$/.test(type)
+      && generatedIn.every(i => Number.isSafeInteger(i) && i >= 0))
+    files.set(id, { file, origin, generatedIn })
+  }
+  return files
+}
+
+async function restore(accountId: string, text: string) {
+  const data: unknown = JSON.parse(text)
+  record(data)
+  check(data.format === format && Array.isArray(data.conversations))
+  check(data.projects === undefined || Array.isArray(data.projects))
+  const projects: Project[] = (data.projects ?? []).map((value: unknown) => ({
+    ...projectFields(value), id: crypto.randomUUID(), review: true,
+  }))
+  check(data.conversations.length || projects.length)
+  const prefix = prefixFor(accountId)
+  const entries = data.conversations.map(conversation).map(({ title, status, messages, headId, projectIndex }) => {
+    const date = messages.at(-1)?.message.createdAt
+    check(projectIndex === undefined || projects[projectIndex])
+    const projectId = projectIndex === undefined ? undefined : projects[projectIndex].id
+    return {
+      thread: { remoteId: crypto.randomUUID(), title, status, custom: { projectId, lastMessageAt: date ? Date.parse(date) : Date.now() } },
+      messages, headId,
+    }
+  })
+  const originals = await decodeOriginals(data.originals)
+  // 编号和归属都由本机重建，不能用外部编号去关联已有文件。
+  await withFiles(accountId, async directory => {
+    const { store } = directory
+    const mapping = new Map<string, string>()
+    for (const [id, { file, generatedIn }] of originals) {
+      for (const index of generatedIn ?? []) {
+        check(entries[index])
+        mapping.set(id, directory.generated(file, entries[index].thread.remoteId))
+      }
+    }
+    function restoreRef(ref: { fileId?: string; fileSize?: number }) {
+      if (!ref.fileId) return
+      const original = originals.get(ref.fileId)
+      check(original)
+      const local = mapping.get(ref.fileId) ?? directory.add(original.file, original.origin)
+      mapping.set(ref.fileId, local)
+      ref.fileId = local
+      ref.fileSize = original.file.size
+    }
+    const key = prefix + "threads"
+    const raw = await promisifyRequest<string | undefined>(store.get(key))
+    const existing: unknown = JSON.parse(raw ?? "[]")
+    check(Array.isArray(existing))
+    if (projects.length) {
+      for (const project of projects) {
+        project.files.forEach(restoreRef)
+        directory.sync("projects", project.id, project.files)
+      }
+      const key = projectKey(accountId)
+      const saved = await promisifyRequest<Project[] | undefined>(store.get(key))
+      store.put([...projects, ...(saved ?? [])], key)
+    }
+    for (const { thread, messages, headId } of entries) {
+      const refs = messages.flatMap(item => item.message.attachments ?? [])
+      refs.forEach(restoreRef)
+      directory.sync("threads", thread.remoteId, refs)
+      store.add(storeScans(store, accountId, thread.remoteId, JSON.stringify({ messages, headId })),
+        prefix + "messages:" + thread.remoteId)
+    }
+    check(mapping.size === originals.size)
+    store.put(JSON.stringify([...entries.map(entry => entry.thread), ...existing]), key)
+  }).catch(error => {
+    if (error instanceof FileProblem || error instanceof BackupFormatError) throw error
+    throw new FileProblem(storageError)
+  })
+  refreshProjects(accountId)
+  return entries.length
+}

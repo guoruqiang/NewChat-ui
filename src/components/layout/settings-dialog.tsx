@@ -1,0 +1,169 @@
+import { lazy, Suspense, useRef, useState } from "react"
+import {
+  BotIcon, BoxesIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CircleUserRoundIcon,
+  DatabaseIcon, InfoIcon, MessageSquareIcon, SettingsIcon, XIcon,
+} from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { ProfileFields } from "@/features/account/account-details"
+import { QuotaSetting } from "@/features/account/balance"
+import HistoryConfirmation from "@/features/account/history-confirmation"
+import type { useBalance } from "@/features/account/use-balance"
+import { AssistantPicker } from "@/features/assistants/assistant-picker"
+import { ApiKeyForm } from "@/features/auth/api-key-dialog"
+import type { Session } from "@/lib/types"
+import { cn } from "@/lib/utils"
+import { useChatHistory } from "@/runtime/use-chat-history"
+import type { SettingsCategory, SettingsRequest } from "./settings-context"
+import { setTheme, useThemePreference } from "./theme"
+
+const ModelManager = lazy(() => import("@/features/models/model-manager"))
+const DataSettings = lazy(() => import("./data-settings"))
+const StorageRow = lazy(() => import("./library").then(m => ({ default: m.StorageRow })))
+const AboutSettings = lazy(() => import("./about-settings"))
+
+const categories = {
+  通用: SettingsIcon, 账户: CircleUserRoundIcon, 模型: BoxesIcon, 对话: MessageSquareIcon,
+  助手: BotIcon, 数据: DatabaseIcon, 关于: InfoIcon,
+}
+const themes = { system: "跟随系统", light: "浅色", dark: "深色" }
+
+function ThemeSetting() {
+  const theme = useThemePreference()
+  return (
+    <div className="flex items-center justify-between gap-2 py-4">
+      <span className="font-medium">主题</span>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          aria-label={`主题，${themes[theme]}`}
+          render={<Button variant="outline" size="lg" className="rounded-full px-4" />}
+        >
+          {themes[theme]} <ChevronDownIcon />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-32 rounded-xl">
+          <DropdownMenuRadioGroup value={theme} onValueChange={setTheme}>
+            {Object.entries(themes).map(([value, label]) => (
+              <DropdownMenuRadioItem closeOnClick key={value} value={value} className="min-h-9 px-3">{label}</DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  )
+}
+
+type SettingsProps = {
+  session: Session
+  request: SettingsRequest
+  balance: ReturnType<typeof useBalance>
+  onClose(): void
+}
+
+function AccountSettings({ session, balance, onClose, busy }: Omit<SettingsProps, "request"> & { busy: boolean }) {
+  return (
+    <div className="min-w-0 divide-y">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-3 py-4 text-right wrap-anywhere [&_dt]:text-muted-foreground [&_dt]:text-left">
+        <dt>登录状态</dt><dd>{session.profile ? "已登录 · OAuth" : "已登录"}</dd>
+        {session.profile && <ProfileFields profile={session.profile} />}
+      </dl>
+      <div className="grid gap-2 py-3">
+        <QuotaSetting account {...balance} />
+        <QuotaSetting {...balance} />
+      </div>
+      <div className="py-4">
+        <ApiKeyForm currentBase={session.apiBase} busy={busy} onClose={onClose} />
+      </div>
+    </div>
+  )
+}
+
+export default function SettingsDialog({ session, request, balance, onClose }: SettingsProps) {
+  const history = useChatHistory(session.accountId)
+  const [category, setCategory] = useState(request.category)
+  const [visited, setVisited] = useState<SettingsCategory[]>([request.category])
+  const content = useRef<HTMLDivElement>(null)
+  const editingChat = category === "对话" || category === "助手"
+  const [showList, setShowList] = useState(false)
+  const [working, setWorking] = useState(false)
+  const [clearing, setClearing] = useState(false)
+
+  function select(next: SettingsCategory) {
+    if (next !== category) content.current?.scrollTo(0, 0)
+    if (!visited.includes(next)) setVisited([...visited, next])
+    setCategory(next)
+    setShowList(false)
+  }
+
+  if (clearing) return <HistoryConfirmation action="clear" accountId={session.accountId} onClose={onClose} />
+
+  return (
+    <Dialog open onOpenChange={open => { if (!open && !working) onClose() }}>
+      <DialogContent
+        initialFocus={false}
+        finalFocus={request.finalFocus}
+        showCloseButton={false}
+        className="settings-dialog grid h-dvh max-w-full grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] gap-0 overflow-hidden rounded-none p-0 sm:max-w-full md:h-[min(37rem,90dvh)] md:max-w-[min(50rem,94vw)] md:grid-cols-[12rem_minmax(0,1fr)] md:rounded-2xl"
+      >
+        <DialogTitle className="sr-only">设置</DialogTitle>
+        <DialogDescription className="sr-only">管理通用外观、账户、模型、对话、助手和本机数据。</DialogDescription>
+        <div className={cn("min-h-0 flex-col gap-1 overflow-y-auto p-3 md:flex md:bg-muted/50", showList ? "flex" : "hidden")}>
+          <div aria-hidden className="flex h-11 shrink-0 items-center px-3 text-lg font-semibold">设置</div>
+          <nav aria-label="设置分类" className="flex flex-col gap-1">
+            {(Object.keys(categories) as SettingsCategory[]).map(name => {
+              const Icon = categories[name]
+              return (
+                <Button key={name} variant="ghost" aria-current={name === category ? "page" : undefined}
+                  disabled={working} onClick={() => select(name)}
+                  className="h-12 justify-start gap-3 rounded-xl px-3 font-normal aria-[current=page]:bg-black/[0.07] md:h-10 dark:aria-[current=page]:bg-white/10">
+                  <Icon className="size-[18px] stroke-[1.75]" />{name}
+                  <ChevronRightIcon className="text-muted-foreground ml-auto md:hidden" />
+                </Button>
+              )
+            })}
+          </nav>
+        </div>
+        <div className={cn("min-h-0 min-w-0 flex-col px-5 md:flex md:px-7", showList ? "hidden" : "flex")}>
+          <div className="relative flex h-16 shrink-0 items-center justify-center border-b md:justify-start">
+            <Button variant="ghost" size="lg" aria-label="返回设置分类" disabled={working}
+              className="absolute -left-3 gap-0.5 rounded-full font-normal md:hidden" onClick={() => setShowList(true)}>
+              <ChevronLeftIcon className="size-5" />分类
+            </Button>
+            <h2 className="text-lg font-semibold">{category}</h2>
+          </div>
+          <div ref={content} role="region" aria-label={category}
+            className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pb-5">
+            <Suspense fallback={<p role="status" className="text-muted-foreground py-4">正在加载设置…</p>}>
+              {category === "通用" && <ThemeSetting />}
+              {category === "账户" && (
+                <AccountSettings session={session} balance={balance} busy={history.busy} onClose={onClose} />
+              )}
+              {/* 表单首次打开才加载，切换分类时保留未保存的编辑。 */}
+              {visited.includes("模型") && (
+                <div hidden={category !== "模型"}><ModelManager session={session} /></div>
+              )}
+              {(visited.includes("对话") || visited.includes("助手")) && (
+                <div hidden={!editingChat}>
+                  <AssistantPicker onClose={onClose}
+                    section={category === "对话" ? "对话设置" : request.customPrompt ? "自定义提示词" : "选择助手"} />
+                </div>
+              )}
+              {category === "数据" && <StorageRow account={session.accountId} busy={working} onNavigate={onClose} />}
+              {category === "数据" && (
+                <DataSettings session={session} history={history} working={working} setWorking={setWorking}
+                  onClear={() => setClearing(true)} />
+              )}
+              {category === "关于" && <AboutSettings />}
+            </Suspense>
+          </div>
+        </div>
+        <Button variant="ghost" size="icon-lg" aria-label="关闭" disabled={working} onClick={onClose}
+          className="absolute top-3.5 right-4 rounded-full">
+          <XIcon className="size-5" />
+        </Button>
+      </DialogContent>
+    </Dialog>
+  )
+}

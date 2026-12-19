@@ -1,0 +1,14 @@
+services:
+  new-chat:
+    image: ${NEW_CHAT_IMAGE:-new-chat:latest}
+    build: .
+    pull_policy: build
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./public/config.json:/app/dist/config.json:ro
+    environment:
+      # 跨域时填写允许连接的 API 源和允许嵌入聊天页的控制台源。
+      API_ORIGIN: ${API_ORIGIN:-}
+      CONSOLE_ORIGIN: ${CONSOLE_ORIGIN:-}

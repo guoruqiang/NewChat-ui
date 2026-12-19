@@ -1,0 +1,108 @@
+export interface OAuthProfile {
+  sub: string
+  preferred_username?: string
+  name?: string
+  email?: string
+}
+
+export interface Session {
+  apiBase: string
+  apiKey: string
+  accountId: string
+  profile?: OAuthProfile
+}
+
+export interface AuthStore {
+  getSession(): Session | null
+  bootstrap(hash?: string): Promise<Session | null>
+  signOut(options?: { clearLocalData?: boolean }): Promise<void>
+  redirectToLogin(draft?: string): void
+  takeDraft(): string | null
+  subscribe(listener: () => void): () => void
+}
+
+export type ApiErrorKind = "auth" | "quota" | "model" | "rate" | "network" | "server"
+
+export class ApiError extends Error {
+  kind: ApiErrorKind
+  status?: number
+
+  constructor(kind: ApiErrorKind, message: string, status?: number) {
+    super(message)
+    this.kind = kind
+    this.status = status
+  }
+}
+
+export interface ModelInfo {
+  id: string
+  label: string
+  vendor: string
+  vision: boolean
+  protocol?: "responses" | "chat"
+  reasoning?: boolean
+  web?: boolean
+  tools?: boolean
+  images?: boolean
+  pdf?: boolean
+}
+
+export type ChatTool = "web_search" | "image_generation" | "local"
+
+export type WireFile = { type: "file"; file: { filename: string; file_data: string }; fallback: string }
+
+// 协议层显式选择支持文件的内容类型，旧调用只会得到文字或图片。
+export type WireContent<WithFiles extends boolean = false> =
+  | string
+  | Array<{ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } }
+    | (WithFiles extends true ? WireFile : never)>
+
+export interface WireMessage {
+  role: "system" | "user" | "assistant"
+  content: WireContent
+}
+
+export interface ChatRequest {
+  model: string
+  messages: WireMessage[]
+  temperature?: number
+  protocol?: ModelInfo["protocol"]
+  effort?: string
+  tool?: ChatTool
+  signal: AbortSignal
+  enabledTools?: readonly ("web_search" | "calculate" | "count_text" | "image_generation")[]
+  requiredTools?: readonly ChatTool[]
+  searchId?: string
+  searchInput?: readonly { role: "user" | "assistant"; text: string }[]
+  imageModel?: string
+  editableImages?: readonly { image: string; role: "user" | "assistant" }[]
+}
+
+export interface ChatDelta {
+  text?: string
+  reasoning?: string
+  image?: string
+  source?: { url: string; title: string }
+  activity?: string
+  searching?: string
+  drawing?: boolean
+  previewUrl?: string
+}
+
+export interface Balance {
+  account?: number
+  token?: number | "unlimited"
+}
+
+export interface ApiClient {
+  listModels(): Promise<ModelInfo[]>
+  streamChat(request: ChatRequest): AsyncGenerator<ChatDelta, void>
+  getBalance(): Promise<Balance | null>
+}
+
+export interface ChatSettings {
+  assistantId?: string
+  systemPrompt?: string
+  temperature?: number
+  contextCount?: number
+}

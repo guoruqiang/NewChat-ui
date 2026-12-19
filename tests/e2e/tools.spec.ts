@@ -1,0 +1,380 @@
+import { expect, type Page } from "@playwright/test"
+import { checkWidth, openComposerMenu, selectCategory } from "./controls"
+import { home, loginLink, reply, site, test } from "./mock-api"
+
+const responses = site.apiBase + "/v1/responses"
+const completions = site.apiBase + "/v1/chat/completions"
+const search = site.apiBase + "/v1/alpha/search"
+const commands = { search_query: [{ q: "杨凌气象预报", recency: 3, domains: ["weather.example.test"] }] }
+const webCall = {
+  type: "function_call", name: "web_run", call_id: "q-1", arguments: JSON.stringify(commands),
+}
+const web = { type: "function", name: "web_run" }
+const automatic = [web, { type: "function", name: "calculate" }, { type: "function", name: "count_text" },
+  { type: "function", name: "generate_image" }]
+const source = { type: "text_result", ref_id: "turn0search0", title: "气象台预报", url: "https://weather.example.test/forecast" }
+
+async function ask(page: Page, question: string) {
+  const box = page.getByRole("textbox", { name: "输入问题" })
+  await box.fill(question)
+  await box.press("Enter")
+}
+
+function answer(text: string) {
+  return { type: "message", role: "assistant", content: [{ type: "output_text", text }] }
+}
+
+function stream(...events: object[]) {
+  return { contentType: "text/event-stream", body: events.map(e => "data: " + JSON.stringify(e) + "\n\n").join("") + "data: [DONE]\n\n" }
+}
+
+async function screenshot(page: Page, name: string) {
+  await checkWidth(page)
+  await page.screenshot({ path: "test-results/S/" + name + ".png", animations: "disabled" })
+}
+
+test("自动提供搜索、生图和两个本机函数，模型直接回答时只发一次对话请求", async ({ page, api }) => {
+  await page.goto(home)
+  await expect(page.getByRole("combobox")).toBeVisible()
+  await ask(page, "请把这句话翻译成英文")
+  await expect(page.getByText(reply)).toBeVisible()
+  expect(api.chats).toHaveLength(1)
+  const body = JSON.parse(api.chats[0])
+  expect(body.tools).toMatchObject(automatic)
+  expect(body).not.toHaveProperty("tool_choice")
+  await expect(page.getByText(/正在搜索|联网搜索不可用/)).toHaveCount(0)
+})
+
+for (const width of [1280, 390]) {
+  test("模型自动联网，按函数编号续答，来源安全去重 " + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 800 })
+    if (width === 390) await page.emulateMedia({ colorScheme: "dark" })
+    const requests: string[] = []
+    const summary = "气象台 8 时发布预报，今天有小雨。"
+    await page.route(responses, route => {
+      requests.push(route.request().postData()!)
+      if (requests.length > 1) return route.fulfill({ json: { output: [answer("今天有小雨，出门记得带伞。")] } })
+      return route.fulfill(stream(
+        { type: "response.output_item.added", output_index: 0, item: { ...webCall, id: "fc", arguments: "" } },
+        { type: "response.function_call_arguments.delta", output_index: 0, delta: webCall.arguments.slice(0, 9) },
+        { type: "response.function_call_arguments.delta", item_id: "fc", delta: webCall.arguments.slice(9) },
+        { type: "response.completed" },
+      ))
+    })
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    await page.route(search, async route => {
+      await gate
+      await route.fulfill({ json: {
+        output: summary, encrypted_output: "不要回传这段密文",
+        results: [source, source, { url: "javascript:alert(1)" }, { url: "data:text/html,测试" },
+          { url: "https://user:pwd@example.test" }, { url: "http://station.example.test/notice", title: "观测站公告" }],
+      } })
+    })
+    await page.goto(home)
+    await expect(page.getByRole("combobox")).toBeVisible()
+    const pending = page.waitForRequest(search)
+    await ask(page, "今天杨凌出门要带伞吗？")
+    try {
+      const request = await pending
+      expect(request.method()).toBe("POST")
+      expect(request.headers().authorization).toBe("Bearer sk-browser-test")
+      expect(request.postDataJSON()).toEqual({
+        id: expect.any(String), model: site.defaultModel, commands, settings: { external_web_access: true },
+        input: [{ role: "user", type: "message", content: [{ type: "input_text", text: "今天杨凌出门要带伞吗？" }] }],
+      })
+      expect(request.postData()).not.toContain("sk-browser-test")
+      await expect(page.getByText("正在搜索：杨凌气象预报")).toBeVisible()
+      await screenshot(page, "searching-" + width)
+    } finally { release() }
+    await expect(page.getByText("今天有小雨，出门记得带伞。")).toBeVisible()
+    await expect(page.getByText(/正在搜索/)).toHaveCount(0)
+    expect(requests).toHaveLength(2)
+    expect(JSON.parse(requests[0]).tools).toMatchObject(automatic)
+    expect(JSON.parse(requests[1])).not.toHaveProperty("tool_choice")
+    expect(JSON.parse(requests[1]).input.slice(-2)).toEqual([webCall, { type: "function_call_output", call_id: "q-1", output: summary }])
+    expect(requests[1]).not.toContain("不要回传这段密文")
+    const links = page.locator('[data-role="assistant"]').getByRole("link")
+    await expect(links).toHaveCount(2)
+    await expect(links.first()).toHaveAttribute("href", source.url)
+    await expect(links.first()).toHaveAttribute("target", "_blank")
+    await expect(links.first()).toHaveAttribute("rel", /noopener/)
+    await expect(links.last()).toHaveAttribute("href", "http://station.example.test/notice")
+    await screenshot(page, "search-" + width)
+    const menu = await openComposerMenu(page)
+    await expect(menu.getByRole("menuitemcheckbox")).toHaveCount(0)
+    await expect(menu.getByRole("switch")).toHaveCount(0)
+    await expect(menu.getByText("本次必用 · 可多选")).toBeVisible()
+    await screenshot(page, "menu-" + width)
+  })
+}
+
+test("指定联网和本机工具可多选，分别满足一次后本问续答和下一问均恢复自动", async ({ page }) => {
+  const requests: string[] = []
+  const calc = { type: "function_call", call_id: "calc", name: "calculate", arguments: '{"operation":"multiply","a":5,"b":3}' }
+  const outputs = [[webCall], [calc], [answer("共十五毫米")], [answer("下一问直接回答")]]
+  await page.route(responses, route => {
+    requests.push(route.request().postData()!)
+    return route.fulfill({ json: { output: outputs.shift() } })
+  })
+  await page.route(search, route => route.fulfill({ json: { output: "日降水量 5 毫米" } }))
+  await page.goto(home)
+  await (await openComposerMenu(page)).getByRole("menuitem", { name: "搜索网页" }).click()
+  await (await openComposerMenu(page)).getByRole("menuitem", { name: "本机工具" }).click()
+  await expect(page.getByRole("button", { name: "关闭搜索网页" })).toBeVisible()
+  await expect(page.getByRole("button", { name: "关闭本机工具" })).toBeVisible()
+  await ask(page, "查今天的降水量并乘以三")
+  await expect(page.getByText("共十五毫米")).toBeVisible()
+  await expect(page.getByText("计算器 · 15")).toBeVisible()
+  await expect(page.getByRole("button", { name: /关闭搜索网页|关闭本机工具/ })).toHaveCount(0)
+  await ask(page, "下一问")
+  await expect(page.getByText("下一问直接回答")).toBeVisible()
+  const bodies = requests.map(item => JSON.parse(item))
+  expect(bodies).toHaveLength(4)
+  expect(bodies[0]).toMatchObject({ tool_choice: "required", tools: [web] })
+  expect(bodies[1]).toMatchObject({ tool_choice: "required", tools: automatic.slice(1, 3) })
+  for (const auto of bodies.slice(2)) {
+    expect(auto).not.toHaveProperty("tool_choice")
+    expect(auto.tools).toMatchObject(automatic)
+  }
+})
+
+async function toolSettings(page: Page) {
+  if (page.viewportSize()!.width < 768) await page.getByRole("button", { name: "打开对话列表" }).click()
+  await page.getByRole("button", { name: "账户菜单" }).click()
+  await page.getByRole("menuitem", { name: "设置", exact: true }).click()
+  const dialog = await selectCategory(page, "模型")
+  const group = dialog.getByRole("group", { name: "工具", exact: true })
+  await expect(group).toBeVisible()
+  return {
+    option: (name: string) => group.getByRole("switch", { name, exact: true }),
+    close: async () => {
+      await dialog.getByRole("button", { name: "关闭", exact: true }).click()
+      await expect(dialog).toHaveCount(0)
+      if (page.viewportSize()!.width < 768) {
+        const drawer = page.getByRole("dialog", { name: site.name, exact: true })
+        await drawer.getByRole("button", { name: "关闭", exact: true }).click()
+        await expect(drawer).toHaveCount(0)
+      }
+    },
+  }
+}
+
+for (const width of [1280, 390]) {
+  test("设置中四项工具默认开启，可以单独停用、刷新保留和全部关闭 " + width, async ({ page, api }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 800 })
+    if (width === 390) await page.emulateMedia({ colorScheme: "dark" })
+    await page.goto(home)
+    await (await openComposerMenu(page)).getByRole("menuitem", { name: "搜索网页" }).click()
+    const { option, close } = await toolSettings(page)
+    for (const label of ["联网搜索", "计算器", "字数统计", "图像生成"]) await expect(option(label)).toBeChecked()
+    await screenshot(page, "settings-" + width)
+    await option("联网搜索").click()
+    await expect(option("联网搜索")).not.toBeChecked()
+    await close()
+    await expect(page.getByRole("button", { name: "关闭搜索网页" })).toHaveCount(0)
+    const menu = await openComposerMenu(page)
+    await expect(menu.getByRole("menuitem", { name: "搜索网页" })).toHaveCount(0)
+    await expect(menu.getByRole("menuitem", { name: "创建图像" })).toBeVisible()
+    await expect(menu.getByRole("menuitem", { name: "本机工具" })).toBeVisible()
+    await page.keyboard.press("Escape")
+    await page.reload()
+    await openComposerMenu(page)
+    await expect(menu.getByRole("menuitem", { name: "创建图像" })).toBeVisible()
+    await expect(menu.getByRole("menuitem", { name: "搜索网页" })).toHaveCount(0)
+    await page.keyboard.press("Escape")
+    await ask(page, "禁用搜索")
+    await expect(page.getByText(reply)).toHaveCount(1)
+    expect(JSON.parse(api.chats[0]).tools).toMatchObject(automatic.slice(1))
+    expect(JSON.parse(api.chats[0])).not.toHaveProperty("tool_choice")
+    await toolSettings(page)
+    await expect(option("联网搜索")).not.toBeChecked()
+    await option("计算器").click()
+    await option("图像生成").click()
+    await close()
+    await ask(page, "只留字数统计")
+    await expect(page.getByText(reply)).toHaveCount(2)
+    expect(JSON.parse(api.chats[1]).tools).toMatchObject([automatic[2]])
+    await toolSettings(page)
+    await option("字数统计").click()
+    await close()
+    await openComposerMenu(page)
+    await expect(menu.getByText(/本次必用|本机工具|创建图像|搜索网页/)).toHaveCount(0)
+    await page.keyboard.press("Escape")
+    await ask(page, "全部关闭")
+    await expect(page.getByText(reply)).toHaveCount(3)
+    expect(JSON.parse(api.chats[2])).not.toHaveProperty("tools")
+    expect(JSON.parse(api.chats[2])).not.toHaveProperty("tool_choice")
+  })
+}
+
+test("工具开关按账号隔离，原账号可重新启用自动搜索", async ({ page, api }) => {
+  await page.goto(home)
+  const { option, close } = await toolSettings(page)
+  await option("联网搜索").click()
+  await close()
+  await page.goto(loginLink("sk-browser-other"))
+  await page.reload()
+  await expect((await openComposerMenu(page)).getByRole("menuitem", { name: "搜索网页" })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await ask(page, "另一个账户")
+  await expect(page.getByText(reply)).toBeVisible()
+  expect(JSON.parse(api.chats[0]).tools).toMatchObject(automatic)
+  await page.goto(home)
+  await page.reload()
+  await toolSettings(page)
+  await expect(option("联网搜索")).not.toBeChecked()
+  await option("联网搜索").click()
+  await expect(option("联网搜索")).toBeChecked()
+  await close()
+  await ask(page, "恢复自动搜索")
+  await expect.poll(() => api.chats.length).toBe(2)
+  expect(JSON.parse(api.chats[1]).tools).toMatchObject(automatic)
+})
+
+for (const status of [403, 503]) {
+  test("搜索失败 " + status + " 提示联网搜索不可用并正常续答", async ({ page }) => {
+    const requests: string[] = []
+    await page.route(responses, route => {
+      requests.push(route.request().postData()!)
+      return route.fulfill({ json: { output: requests.length === 1 ? [webCall] : [answer("暂时无法核实最新信息，建议查看气象台公告。")] } })
+    })
+    await page.route(search, route => route.fulfill({
+      status, json: { error: { message: "不应显示或回传的服务端错误" } },
+    }))
+    await page.goto(home)
+    await (await openComposerMenu(page)).getByRole("menuitem", { name: "搜索网页" }).click()
+    await ask(page, "查一下天气")
+    await expect(page.getByText("联网搜索不可用", { exact: true })).toBeVisible()
+    await expect(page.getByText("暂时无法核实最新信息，建议查看气象台公告。")).toBeVisible()
+    await expect(page.getByText(/正在搜索|不应显示或回传/)).toHaveCount(0)
+    await expect(page.getByRole("alert")).toHaveCount(0)
+    await expect(page.getByRole("button", { name: "账户菜单" })).toBeVisible()
+    expect(requests).toHaveLength(2)
+    const body = JSON.parse(requests[1])
+    expect(body.input.at(-1)).toMatchObject({
+      type: "function_call_output", call_id: "q-1", output: expect.stringContaining("HTTP " + status),
+    })
+    expect(body.tools).toMatchObject(automatic.slice(1))
+    expect(body).not.toHaveProperty("tool_choice")
+    expect(requests[1]).not.toContain("不应显示或回传")
+    if (status === 503) await screenshot(page, "unavailable")
+  })
+}
+
+test("搜索返回 401 按登录失效处理，不继续请求并恢复提问", async ({ page, api }) => {
+  await page.route(responses, route => route.fulfill({ json: { output: [webCall] } }), { times: 1 })
+  await page.route(search, route => route.fulfill({ status: 401, json: { error: "模拟到期" } }))
+  await page.goto(home)
+  await expect(page.getByRole("combobox")).toBeVisible()
+  await ask(page, "查阅天气记录")
+  await expect(page.getByRole("alert")).toContainText("登录已失效")
+  await expect(page.getByRole("textbox", { name: "输入问题" })).toHaveValue("查阅天气记录")
+  await expect(page.getByRole("button", { name: "登录", exact: true })).toBeVisible()
+  expect(api.chats).toHaveLength(0)
+})
+
+test("停止生成会中止正在进行的搜索，不展示过期进度或发起续答", async ({ page, api }) => {
+  await page.route(responses, route => route.fulfill({ json: { output: [webCall] } }), { times: 1 })
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route(search, async route => {
+    await gate
+    await route.fulfill({ json: { output: "已停止的内容" } })
+  })
+  await page.goto(home)
+  await expect(page.getByRole("combobox")).toBeVisible()
+  const request = page.waitForRequest(search)
+  await ask(page, "搜索后停止")
+  await request
+  try {
+    await expect(page.getByText(/正在搜索/)).toBeVisible()
+    await page.getByRole("button", { name: "停止生成" }).click()
+    await expect(page.getByText(/正在搜索|联网搜索不可用/)).toHaveCount(0)
+  } finally { release() }
+  await ask(page, "再次提问")
+  await expect(page.getByText(reply)).toBeVisible()
+  expect(api.chats).toHaveLength(1)
+  expect(api.chats[0]).not.toContain("已停止的内容")
+})
+
+test("兼容接口强制联网，拼接流式调用，后续自动打开页面并查找原文", async ({ page }) => {
+  const requests: string[] = []
+  const searches: string[] = []
+  const followup = { open: [{ ref_id: "turn0search0", lineno: 12 }], find: [{ ref_id: source.url, pattern: "小雨" }] }
+  await page.route(completions, route => {
+    requests.push(route.request().postData()!)
+    const step = requests.length
+    if (step === 3) return route.fulfill(stream({ choices: [{ delta: { content: "预报为小雨。" }, finish_reason: "stop" }] }))
+    const args = JSON.stringify(step === 1 ? commands : followup)
+    return route.fulfill(stream(
+      { choices: [{ delta: { tool_calls: [{ index: 0, type: "function", id: "s" + step, function: { name: "web_run", arguments: args.slice(0, 5) } }] } }] },
+      { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: args.slice(5) } }] }, finish_reason: "tool_calls" }] },
+    ))
+  })
+  await page.route(search, route => {
+    searches.push(route.request().postData()!)
+    return route.fulfill({ json: { output: "结果 " + searches.length, results: [source] } })
+  })
+  await page.goto(home)
+  await page.getByRole("button", { name: "账户菜单" }).click()
+  await page.getByRole("menuitem", { name: "设置", exact: true }).click()
+  const settings = await selectCategory(page, "模型")
+  await settings.getByRole("button", { name: "编辑模型 " + site.defaultModel }).click()
+  await settings.getByLabel("对话接口").selectOption("chat")
+  await settings.getByRole("button", { name: "保存模型" }).click()
+  await settings.getByRole("button", { name: "关闭", exact: true }).click()
+  await (await openComposerMenu(page)).getByRole("menuitem", { name: "搜索网页" }).click()
+  await ask(page, "查一下杨凌气象预报，并核对原文")
+  await expect(page.getByText("预报为小雨。")).toBeVisible()
+  await expect(page.getByRole("link", { name: /气象台预报/ })).toHaveCount(1)
+  expect(requests).toHaveLength(3)
+  expect(searches).toHaveLength(2)
+  const bodies = requests.map(value => JSON.parse(value))
+  expect(bodies[0]).toMatchObject({
+    tools: [{ type: "function", function: { name: "web_run" } }],
+    tool_choice: { type: "function", function: { name: "web_run" } },
+  })
+  expect(bodies[1].tools).toMatchObject(["web_run", "calculate", "count_text", "generate_image"].map(name => ({ type: "function", function: { name } })))
+  expect(bodies[1]).not.toHaveProperty("tool_choice")
+  expect(bodies[2].messages.slice(1)).toEqual([commands, followup].flatMap((args, i) => [
+    { role: "assistant", content: null, tool_calls: [{ id: "s" + (i + 1), type: "function", function: { name: "web_run", arguments: JSON.stringify(args) } }] },
+    { role: "tool", tool_call_id: "s" + (i + 1), content: "结果 " + (i + 1) },
+  ]))
+  const first = JSON.parse(searches[0])
+  expect(first).toMatchObject({ model: site.defaultModel, commands, id: expect.any(String) })
+  expect(JSON.parse(searches[1])).toMatchObject({ model: first.model, id: first.id, commands: followup })
+})
+
+test("连续追问沿用同一个搜索编号，新对话另用编号，搜索上下文只取最近的对话正文", async ({ page }) => {
+  const searches: string[] = []
+  let next = 0
+  await page.route(responses, route => {
+    const input = route.request().postDataJSON().input
+    const continuation = input.at(-1).type === "function_call_output"
+    return route.fulfill({ json: { output: continuation ? [answer("检索答复 " + ++next)] : [webCall] } })
+  })
+  await page.route(search, route => {
+    searches.push(route.request().postData()!)
+    return route.fulfill({ json: { output: "查询详情", results: [source] } })
+  })
+  await page.goto(home)
+  await expect(page.getByRole("combobox")).toBeVisible()
+  for (const question of ["首次查询", "第二次查询", "第三次查询", "另一对话首次查询"]) {
+    if (next === 3) await page.getByRole("button", { name: "新对话", exact: true }).click()
+    const text = "检索答复 " + (next + 1)
+    await ask(page, question)
+    await expect(page.getByText(text, { exact: true })).toBeVisible()
+  }
+  const [first, second, third, other] = searches.map(body => JSON.parse(body))
+  expect(first.id).toBeTruthy()
+  expect(second.id).toBe(first.id)
+  expect(third.id).toBe(first.id)
+  expect(other.id).not.toBe(first.id)
+  expect(third.input).toEqual([
+    { type: "message", role: "user", content: [{ type: "input_text", text: "第二次查询" }] },
+    { type: "message", role: "assistant", content: [{ type: "output_text", text: "检索答复 2" }] },
+    { type: "message", role: "user", content: [{ type: "input_text", text: "第三次查询" }] },
+  ])
+  expect(other.input).toHaveLength(1)
+})

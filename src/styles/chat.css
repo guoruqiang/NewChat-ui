@@ -1,0 +1,170 @@
+:root {
+  --font-sans: "Geist Variable", -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --font-heading: var(--font-sans);
+  --muted-foreground: #5d5d5d;
+  --destructive: #b42318;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.dark {
+  --background: #000;
+  --foreground: #ececec;
+  --card: #303030;
+  --popover: #212121;
+  --popover-foreground: #ececec;
+  --card-foreground: #ececec;
+  --accent-foreground: #ececec;
+  --secondary-foreground: #ececec;
+  --sidebar-foreground: #ececec;
+  --destructive: #ffaca5;
+  --sidebar: #181818;
+  --muted: #303030;
+  --muted-foreground: #afafaf;
+  --accent: #3b3b3b;
+  --border: rgb(255 255 255 / 14%);
+}
+
+.dark .chat-shell > aside {
+  background-color: var(--sidebar);
+}
+
+.settings-dialog [data-slot="switch"]::after {
+  inset-inline-end: 0;
+}
+
+.chat-shell {
+  top: var(--visible-top, 0px);
+  height: var(--visible-height, 100dvh);
+}
+
+.chat-shell > main {
+  container-name: chat;
+  container-type: size;
+}
+
+.chat-viewport > .sticky {
+  padding-bottom: calc(0.5rem + var(--safe-bottom));
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  [data-slot="sheet-content"][data-side="left"] {
+    top: var(--visible-top, 0px);
+    height: var(--visible-height, 100dvh);
+    padding-bottom: var(--safe-bottom);
+  }
+
+  [data-slot="dialog-content"]:not(.settings-dialog) {
+    top: calc(var(--visible-top, 0px) + var(--visible-height, 100dvh) / 2);
+    max-height: calc(var(--visible-height, 100dvh) - 2rem - var(--safe-bottom));
+  }
+
+  [data-slot="model-selector-content"] [data-slot="model-selector-list"] {
+    max-height: min(18rem, var(--visible-height, 100dvh) - 11rem);
+  }
+
+  [data-slot="model-selector-content"] [cmdk-group-heading] {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 767px) {
+  .settings-dialog {
+    translate: -50% 0;
+    top: var(--visible-top, 0px);
+    height: var(--visible-height, 100dvh);
+    padding-bottom: var(--safe-bottom);
+    padding-top: env(safe-area-inset-top);
+  }
+  .settings-dialog > button[aria-label="关闭"] {
+    top: calc(0.875rem + env(safe-area-inset-top));
+  }
+}
+
+button:enabled,
+[role="menuitem"]:not([aria-disabled]),
+[role="menuitemradio"]:not([aria-disabled]) {
+  cursor: pointer;
+}
+
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.chat-viewport {
+  overscroll-behavior-y: contain;
+}
+
+.chat-empty {
+  overflow-y: auto;
+  justify-content: safe center;
+  padding-block: 3.5rem calc(1rem + var(--safe-bottom));
+}
+.chat-empty h1 {
+  overflow-wrap: anywhere;
+}
+.chat-empty .chat-composer {
+  box-shadow: 0 2px 8px rgb(0 0 0 / 3%), 0 8px 42px rgb(0 0 0 / 4%);
+}
+.chat-viewport,
+[data-slot="aui_thread-list-items"] {
+  scrollbar-width: thin;
+}
+.chat-viewport .aui-md {
+  overflow-wrap: anywhere;
+}
+.chat-viewport .aui-md pre {
+  overflow-wrap: normal;
+}
+.chat-viewport .aui-md > :first-child {
+  margin-top: 0;
+}
+.chat-viewport .aui-md > :last-child {
+  margin-bottom: 0;
+}
+
+/* 软键盘或横屏压缩可视高度时，给浮动控件和发送按钮留出空间。 */
+@container chat (max-height: 43rem) {
+  .chat-empty:has(.aui-composer-attachments:not(:empty), [role="alert"]) {
+    overflow-y: auto;
+    justify-content: safe center;
+    padding-block: 3.25rem calc(0.75rem + var(--safe-bottom));
+  }
+  .chat-composer .aui-composer-attachments {
+    flex-wrap: nowrap;
+    max-height: 30cqh;
+  }
+  .chat-composer .aui-attachment-tile img {
+    width: min(8rem, 30cqh - 1rem);
+    height: auto;
+    aspect-ratio: 1;
+  }
+  .chat-composer [data-chat-input] {
+    max-height: 28cqh;
+  }
+  .chat-composer:has(.aui-composer-attachments:not(:empty)) [data-chat-input] {
+    max-height: min(28cqh, 70cqh - 8.5rem - var(--safe-bottom));
+  }
+}
+@container chat (max-height: 32rem) {
+  .chat-empty:has(.aui-composer-attachments:not(:empty), [role="alert"]) {
+    margin-top: 3.25rem;
+    padding-top: 0;
+  }
+}
+
+@media (max-width: 767px), (hover: none), (any-pointer: coarse) {
+  [data-slot="project-more"],
+  [data-slot="aui_thread-list-item-more"] {
+    opacity: 1;
+  }
+  [data-slot="aui_thread-list-item-trigger"] {
+    padding-inline-end: 2.5rem;
+  }
+}

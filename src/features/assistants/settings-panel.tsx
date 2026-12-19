@@ -1,0 +1,195 @@
+import { useId, useState } from "react"
+import { Button } from "@/components/ui/button"
+import { DialogClose } from "@/components/ui/dialog"
+import { ChevronDownIcon } from "lucide-react"
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Slider } from "@/components/ui/slider"
+import { Switch } from "@/components/ui/switch"
+import { Textarea } from "@/components/ui/textarea"
+import { assistants, findAssistant } from "@/config/assistants"
+import { efforts, useEffort } from "@/lib/chat-options"
+import type { ChatSettings } from "@/lib/types"
+import type { AssistantSection } from "./assistant-picker"
+import { saveChatSettings } from "./settings"
+
+const options = [
+  { id: "", name: "默认助手" },
+  ...assistants,
+  { id: "custom", name: "自定义" },
+]
+
+interface PanelProps {
+  accountId: string
+  section: AssistantSection
+  initial: ChatSettings
+  onSaved(): void
+}
+
+export default function SettingsPanel({ accountId, section, initial, onSaved }: PanelProps) {
+  const id = useId()
+  const promptOnly = section === "自定义提示词"
+  const fullSettings = section === "对话设置"
+  const [selectedId, setSelectedId] = useState(promptOnly ? "custom" : initial.assistantId ?? "")
+  const [custom, setCustom] = useState(selectedId === "custom" ? initial.systemPrompt ?? "" : "")
+  const { effort, setEffort } = useEffort()
+  const [level, setLevel] = useState(effort)
+  const [temperature, setTemperature] = useState(initial.temperature)
+  const [count, setCount] = useState(initial.contextCount?.toString() ?? "")
+  const [error, setError] = useState("")
+  const systemPrompt = selectedId === "custom" ? custom : findAssistant(selectedId)?.systemPrompt ?? ""
+  const contextCount = count === "" ? undefined : Number(count)
+  const invalidCount = contextCount !== undefined && (!Number.isSafeInteger(contextCount) || contextCount < 1)
+  const emptyPrompt = selectedId === "custom" && !systemPrompt.trim()
+
+  function reset() {
+    setSelectedId("")
+    setCustom("")
+    if (fullSettings) {
+      setLevel("auto")
+      setTemperature(undefined)
+      setCount("")
+    }
+    setError("")
+  }
+
+  function save() {
+    const next = { assistantId: selectedId, systemPrompt, temperature, contextCount }
+    if (!saveChatSettings(accountId, next)) {
+      setError("设置保存失败，请检查本机存储权限和可用空间。")
+      return
+    }
+    if (level !== effort) setEffort(level)
+    onSaved()
+  }
+
+  return (
+    <div data-slot="settings-panel" className="flex min-w-0 flex-col gap-4 pt-4">
+      {!fullSettings && (
+        <>
+          <h3 className="font-medium">内置助手与自定义提示词</h3>
+          <div role="group" aria-label="选择助手" className="grid grid-cols-3 gap-1 rounded-xl bg-muted p-1">
+            {options.map((option) => (
+              <Button
+                key={option.id}
+                type="button"
+                variant="ghost"
+                aria-pressed={option.id === selectedId}
+                onClick={() => setSelectedId(option.id)}
+                className="h-9 min-w-0 px-1 text-xs text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm sm:text-sm"
+              >
+                {option.name}
+              </Button>
+            ))}
+          </div>
+        </>
+      )}
+
+      <div className="flex flex-col gap-2">
+        <Label htmlFor={id + "-prompt"}>系统提示词</Label>
+        <Textarea
+          id={id + "-prompt"}
+          autoFocus={promptOnly && window.innerWidth >= 768}
+          value={systemPrompt}
+          onChange={(event) => {
+            setCustom(event.target.value)
+            setSelectedId("custom")
+          }}
+          placeholder="例如，请先给出结论，再解释原因。"
+          className={fullSettings ? "max-h-40 min-h-24 leading-relaxed" : "max-h-72 min-h-40 leading-relaxed"}
+        />
+        {emptyPrompt && <p className="text-xs text-muted-foreground">请输入提示词，或恢复默认。</p>}
+      </div>
+
+      {fullSettings && (
+        <>
+          <div className="flex flex-col gap-2 border-t pt-4">
+            <div className="flex items-center gap-2">
+              <Label id={id + "-temperature"} htmlFor={id + "-switch"}>自定义温度</Label>
+              <span className="ml-auto text-xs text-muted-foreground tabular-nums">
+                {temperature?.toFixed(1) ?? "模型默认"}
+              </span>
+              <Switch
+                id={id + "-switch"}
+                checked={temperature !== undefined}
+                onCheckedChange={(checked) => setTemperature(checked ? 1 : undefined)}
+              />
+            </div>
+            {temperature !== undefined && (
+              <>
+                <Slider
+                  aria-labelledby={id + "-temperature"}
+                  thumbAlignment="center"
+                  min={0}
+                  max={2}
+                  step={0.1}
+                  value={[temperature]}
+                  onValueChange={(value) => setTemperature(typeof value === "number" ? value : value[0])}
+                  className="px-1.5 py-2"
+                />
+                <p className="text-xs text-muted-foreground">温度越低，回答越稳定。温度越高，表达越多样。</p>
+              </>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor={id + "-context"}>上下文条数</Label>
+              <Input
+                id={id + "-context"}
+                type="number"
+                inputMode="numeric"
+                min={1}
+                step={1}
+                placeholder="全部"
+                aria-invalid={invalidCount}
+                aria-describedby={id + "-context-help"}
+                className="w-24"
+                value={count}
+                onChange={(event) => setCount(event.target.value)}
+              />
+            </div>
+            <p id={id + "-context-help"} className="text-xs text-muted-foreground">
+              {invalidCount ? "请填写大于或等于 1 的整数。" : "只发送最近几条消息，包含当前提问。留空发送全部。"}
+            </p>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-medium">思考强度</span>
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<Button variant="outline" className="min-w-24 justify-between" />}
+                aria-label={"默认思考强度，" + efforts.find(item => item.id === level)?.name}>
+                {efforts.find(item => item.id === level)?.name}<ChevronDownIcon />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="rounded-xl">
+                <DropdownMenuRadioGroup value={level} onValueChange={setLevel}>
+                  {efforts.map(item => (
+                    <DropdownMenuRadioItem key={item.id} value={item.id} closeOnClick className="min-h-9">
+                      {item.name}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </>
+      )}
+
+      <p className="text-muted-foreground text-xs leading-5">
+        {fullSettings ? "保存后从下一条消息起生效。思考强度仅用于支持推理的模型。" :
+          "保存后，此账号的所有对话从下一条消息起使用所选助手和提示词。"}
+      </p>
+      {!fullSettings && invalidCount && (
+        <p role="alert" className="text-destructive text-sm">请在「对话」中修正上下文条数后再保存。</p>
+      )}
+      {error && <p role="alert" className="text-destructive text-sm">{error}</p>}
+      <div className="flex flex-wrap items-center gap-2 border-t pt-4">
+        <Button type="button" variant="ghost" className="mr-auto" onClick={reset}>恢复默认</Button>
+        <DialogClose render={<Button type="button" variant="outline" />}>取消</DialogClose>
+        <Button type="button" disabled={invalidCount || emptyPrompt} onClick={save}>保存</Button>
+      </div>
+    </div>
+  )
+}

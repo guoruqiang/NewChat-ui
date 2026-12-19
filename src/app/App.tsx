@@ -1,0 +1,150 @@
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import {
+  AssistantRuntimeProvider,
+  InMemoryThreadListAdapter,
+  useAui,
+  useRuntimeAdapters,
+  useLocalRuntime,
+  useRemoteThreadListRuntime,
+} from "@assistant-ui/react"
+import { Thread } from "@/components/assistant-ui/elements/thread.aui"
+import { ThreadSwitchContext, type BeginThreadSwitch } from "@/components/assistant-ui/elements/thread-switch"
+import { CloneThreadShell } from "@/components/layout/clone-thread-shell"
+import { SettingsContext, type SettingsRequest } from "@/components/layout/settings-context"
+import { useBalance } from "@/features/account/use-balance"
+import { ModelPreference, useStoredModel } from "@/features/models/model-preference"
+import { site } from "@/config/site"
+import { createAttachmentAdapter } from "@/features/attachments/adapter"
+import { authStore, expireSession, getOAuthDraft, isSessionExpired } from "@/features/auth/auth-store"
+import { RestoreDraft } from "@/features/auth/restore-draft"
+import { useVisualViewport } from "@/hooks/use-visual-viewport"
+import { ProjectContext, useProjectDirectory } from "@/lib/projects"
+import { createChatStorage } from "@/lib/storage"
+import { efforts, Options } from "@/lib/chat-options"
+import type { Session } from "@/lib/types"
+import { createModelAdapter } from "@/runtime/model-adapter"
+import { withChatErrors } from "./chat-errors"
+import { ChatState } from "./chat-state"
+import { createSpeechAdapters } from "./speech"
+import "@/styles/chat.css"
+
+const SettingsDialog = lazy(() => import("@/components/layout/settings-dialog"))
+
+function Chat({ session, onExpired }: { session: Session; onExpired: (draft: string) => void }) {
+  const [temporary, setTemporary] = useState(false)
+  const directory = useProjectDirectory(session.accountId)
+  const balance = useBalance(session)
+  const preference = useStoredModel(session.accountId)
+  const [settings, openSettings] = useState<SettingsRequest>()
+  const beginSwitch = useRef<BeginThreadSwitch | null>(null)
+  const key = "new-api-chat:" + session.accountId + ":effort"
+  const [effort, change] = useState(() => {
+    try {
+      const saved = localStorage.getItem(key)
+      return efforts.find(e => e.id === saved)?.id ?? "auto"
+    } catch { return "auto" }
+  })
+  function setEffort(value: string) {
+    change(value)
+    try { localStorage.setItem(key, value) } catch { /* 当前页仍可切换 */ }
+  }
+  const speech = useMemo(() => createSpeechAdapters(site.features), [])
+  const adapter = useMemo(() => createChatStorage(session.accountId), [session.accountId])
+  const runtime = useRemoteThreadListRuntime({
+    runtimeHook: function useChatRuntime() {
+      const aui = useAui()
+      const model = useMemo(() => withChatErrors(
+        createModelAdapter(() => aui.threadListItem.getState().custom?.projectId),
+        () => expireSession(session),
+      ), [aui])
+      const context = useRuntimeAdapters()?.modelContext
+      const attachments = useMemo(
+        () => createAttachmentAdapter(() => context?.getModelContext().config?.modelName),
+        [context],
+      )
+      return useLocalRuntime(model, { adapters: { attachments, ...speech } })
+    },
+    adapter,
+  })
+  return (
+    <ProjectContext.Provider value={directory}>
+      <ModelPreference.Provider value={preference}>
+        <SettingsContext.Provider value={{ balance, open: openSettings }}>
+          <AssistantRuntimeProvider runtime={runtime}>
+            <RestoreDraft />
+            <ChatState onExpired={onExpired} />
+            <Options.Provider value={{ effort, setEffort }}>
+              {!temporary && <ThreadSwitchContext.Provider value={beginSwitch}>
+                <CloneThreadShell signedIn onTemporary={() => setTemporary(true)}>
+                  <Thread signedIn />
+                </CloneThreadShell>
+              </ThreadSwitchContext.Provider>}
+              {/* 从临时聊天打开设置时，备份和清空仍只操作本机的持久会话。 */}
+              {settings && (
+                <Suspense fallback={null}>
+                  <SettingsDialog session={session} request={settings} balance={balance} onClose={() => openSettings(undefined)} />
+                </Suspense>
+              )}
+            </Options.Provider>
+          </AssistantRuntimeProvider>
+          {temporary && <TemporaryChat session={session} onClose={() => setTemporary(false)} />}
+        </SettingsContext.Provider>
+      </ModelPreference.Provider>
+    </ProjectContext.Provider>
+  )
+}
+
+function TemporaryChat({ session, onClose }: { session: Session; onClose(): void }) {
+  const adapter = useMemo(() => new InMemoryThreadListAdapter(), [])
+  const model = useMemo(() => withChatErrors(createModelAdapter(), () => expireSession(session)), [session])
+  const [effort, setEffort] = useState("auto")
+  const runtime = useRemoteThreadListRuntime({
+    adapter,
+    runtimeHook: function useTemporaryRuntime() {
+      const context = useRuntimeAdapters()?.modelContext
+      const attachments = useMemo(
+        () => createAttachmentAdapter(() => context?.getModelContext().config?.modelName), [context],
+      )
+      return useLocalRuntime(model, { adapters: { attachments } })
+    },
+  })
+  return (
+    <AssistantRuntimeProvider runtime={runtime}>
+      <Options.Provider value={{ effort, setEffort }}>
+        <CloneThreadShell signedIn temporary onTemporary={onClose}>
+          <Thread signedIn temporary />
+        </CloneThreadShell>
+      </Options.Provider>
+    </AssistantRuntimeProvider>
+  )
+}
+
+function Welcome({ expiredDraft }: { expiredDraft?: string }) {
+  // 访客只借用输入框，不创建账号存储或发起 API 请求。
+  const adapters = useMemo(() => createSpeechAdapters({ ...site.features, readAloud: false }), [])
+  const runtime = useLocalRuntime({ run: async () => ({}) }, { adapters })
+  useEffect(() => {
+    const draft = expiredDraft ?? getOAuthDraft()
+    if (draft) runtime.thread.composer.setText(draft)
+  }, [expiredDraft, runtime])
+  return (
+    <AssistantRuntimeProvider runtime={runtime}>
+      <CloneThreadShell signedIn={false}>
+        <Thread signedIn={false} expired={expiredDraft !== undefined} />
+      </CloneThreadShell>
+    </AssistantRuntimeProvider>
+  )
+}
+
+export default function App() {
+  useVisualViewport()
+  const session = useSyncExternalStore(authStore.subscribe, authStore.getSession)
+  const [expiredDraft, setExpiredDraft] = useState<string>()
+  // 过期草稿只属于这一次提示。新登录结果不能沿用过期状态。
+  useEffect(() => authStore.subscribe(() => {
+    if (!isSessionExpired()) setExpiredDraft(undefined)
+  }), [])
+
+  if (!session) return <Welcome expiredDraft={expiredDraft} />
+  return <Chat key={session.accountId} session={session} onExpired={setExpiredDraft} />
+}

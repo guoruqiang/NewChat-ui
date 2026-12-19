@@ -1,0 +1,266 @@
+import { get, promisifyRequest } from "idb-keyval"
+import { site } from "@/config/site"
+import { getAccountId } from "./api/session"
+import { storeScans } from "@/features/attachments/scans"
+import { chatStore, onHistoryRemoval, prefixFor } from "./storage"
+
+export type Original = {
+  name: string
+  type: string
+  size: number
+  addedAt: number
+  sha256: string
+  blob: Blob
+}
+
+export type FileEntry = Omit<Original, "blob"> & {
+  id: string
+  threads: string[]
+  projects: string[]
+  origin?: "upload" | "generated"
+  generatedThreads?: string[]
+}
+
+const indexKey = (account: string) => prefixFor(account) + "files"
+const blobKey = (account: string, id: string) => prefixFor(account) + "file:" + id
+const MB = 1024 * 1024
+// 只记录本页尚未发出的附件，避免删除一个引用时误删其他输入框还在用的文件。
+const drafts = new Map<string, { account: string; thread: string; fileId: string }>()
+export const storageError = "本机保存失败，请检查磁盘剩余空间、浏览器存储配额和权限后重试。"
+export class FileProblem extends Error {}
+
+export function formatSize(bytes: number) {
+  if (bytes < 1024) return bytes + " B"
+  return bytes < MB ? +(bytes / 1024).toFixed(2) + " KB" : +(bytes / MB).toFixed(2) + " MB"
+}
+
+export function checkSize(size: number, questionBytes?: number) {
+  if (size > site.maxFileMB * MB) {
+    throw new FileProblem(`单个文件上限为 ${formatSize(site.maxFileMB * MB)}，当前文件大小为 ${formatSize(size)}。`)
+  }
+  if (questionBytes !== undefined) checkQuestionSize(size, questionBytes)
+}
+
+export function checkQuestionSize(size: number, questionBytes: number) {
+  if (questionBytes + size > site.maxQuestionMB * MB) {
+    throw new FileProblem(`单次提问的附件合计上限为 ${formatSize(site.maxQuestionMB * MB)}，已添加 ${formatSize(questionBytes)}，本次再加 ${formatSize(size)}。`)
+  }
+}
+
+export function usedBytes(files: FileEntry[]) {
+  return files.reduce((total, file) => total + file.size, 0)
+}
+
+function checkSpace(used: number, size: number) {
+  if (used + size > site.maxStorageMB * MB) {
+    throw new FileProblem(`本账号原件存储上限为 ${formatSize(site.maxStorageMB * MB)}，已用 ${formatSize(used)}，本次需要 ${formatSize(size)}。请先在资料库删除不需要的原件。`)
+  }
+}
+
+export async function listOriginals(account: string) {
+  return await get<FileEntry[]>(indexKey(account), chatStore) ?? []
+}
+
+export async function readOriginal(account: string, id: string) {
+  const blob = await get<Blob>(blobKey(account, id), chatStore)
+  if (!blob) throw new FileProblem("找不到原件，请重新打开资料库。")
+  return blob
+}
+
+export async function identify(blob: Blob, name: string, addedAt = Date.now()): Promise<Original> {
+  checkSize(blob.size)
+  const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer())
+  const sha256 = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, "0")).join("")
+  return { name, type: blob.type, size: blob.size, addedAt, sha256, blob }
+}
+
+// 解析前预检，提交时仍在写事务内重新检查，防止并发选择或多个页面超额。
+export async function prepareOriginal(account: string, file: File, pending: Original[] = []) {
+  const original = await identify(file, file.name)
+  const saved = await listOriginals(account).catch(() => { throw new FileProblem(storageError) })
+  const known = new Set(saved.map(item => item.sha256))
+  let used = usedBytes(saved)
+  for (const item of [...pending, original]) {
+    if (known.has(item.sha256)) continue
+    checkSpace(used, item.size)
+    known.add(item.sha256)
+    used += item.size
+  }
+  return original
+}
+
+let requested = false
+async function requestPersistence() {
+  if (requested) return
+  requested = true
+  try { await navigator.storage?.persist?.() } catch { /* 拒绝持久化时继续使用普通存储。 */ }
+}
+
+class Directory {
+  readonly account: string
+  readonly store: IDBObjectStore
+  readonly files: FileEntry[]
+  changed = false
+
+  constructor(account: string, store: IDBObjectStore, files: FileEntry[]) {
+    this.account = account
+    this.store = store
+    this.files = files
+  }
+
+  add(original: Original, origin: FileEntry["origin"] = "upload") {
+    const existing = this.files.find(item => item.sha256 === original.sha256)
+    if (existing) {
+      if (origin === "generated" && existing.origin !== origin) {
+        existing.origin = origin
+        this.changed = true
+      }
+      return existing.id
+    }
+    checkSpace(usedBytes(this.files), original.size)
+    if (!this.files.length) void requestPersistence()
+    // 删除后重新上传同样的内容时，旧消息不能自动关联到新原件。
+    const id = crypto.randomUUID()
+    const { blob, ...meta } = original
+    this.store.put(blob.slice(0, blob.size, blob.type), blobKey(this.account, id))
+    this.files.push({ ...meta, id, threads: [], projects: [], origin })
+    this.changed = true
+    return id
+  }
+
+  // 生成结果属于回答，不在用户附件列表内。后续保存消息时仍要保留这条引用。
+  generated(original: Original, thread: string) {
+    const id = this.add(original, "generated")
+    const file = this.files.find(item => item.id === id)!
+    const owners = file.generatedThreads ??= []
+    if (!owners.includes(thread)) owners.push(thread)
+    if (!file.threads.includes(thread)) file.threads.push(thread)
+    this.changed = true
+    return id
+  }
+
+  remove(id: string) {
+    const i = this.files.findIndex(file => file.id === id)
+    if (i < 0) return
+    this.files.splice(i, 1)
+    this.store.delete(blobKey(this.account, id))
+    this.changed = true
+  }
+
+  prune(file: FileEntry) {
+    if (file.threads.length || file.projects.length || Array.from(drafts.values()).some(d => d.fileId === file.id)) return
+    this.remove(file.id)
+  }
+
+  sync(kind: "threads" | "projects", owner: string, refs: { fileId?: string }[], deleting = false) {
+    const ids = new Set(refs.map(item => item.fileId))
+    for (const file of [...this.files]) {
+      const owners = file[kind]
+      if (kind === "threads" && file.generatedThreads?.includes(owner)) {
+        if (!deleting) continue
+        file.generatedThreads = file.generatedThreads.filter(id => id !== owner)
+      }
+      const was = owners.includes(owner)
+      if (was === ids.has(file.id)) continue
+      if (was) {
+        owners.splice(owners.indexOf(owner), 1)
+        this.prune(file)
+      } else owners.push(owner)
+      this.changed = true
+    }
+  }
+}
+
+// 回调只等待本事务中的 IDB 请求。文件读取、计算哈希、解析备份都在事务外完成。
+export async function withFiles<T>(account: string, change: (directory: Directory) => T | Promise<T>) {
+  return chatStore("readwrite", async store => {
+    const done = promisifyRequest(store.transaction)
+    try {
+      const key = indexKey(account)
+      const entries = await promisifyRequest<FileEntry[] | undefined>(store.get(key))
+      const directory = new Directory(account, store, entries ?? [])
+      const result = await change(directory)
+      if (directory.changed) {
+        if (directory.files.length) store.put(directory.files, key)
+        else store.delete(key)
+      }
+      await done
+      return result
+    } catch (error) {
+      // 同步抛错（如超过站点上限）也要撤回此前已入队的写入。
+      try { store.transaction.abort() } catch { /* 事务已结束。 */ }
+      await done.catch(() => {})
+      throw error
+    }
+  })
+}
+
+export function deleteOriginal(account: string, id: string) {
+  return withFiles(account, directory => directory.remove(id))
+}
+
+export async function saveGeneratedImage(blob: Blob, name: string, thread: string, account = getAccountId()) {
+  if (!thread || !account) throw new FileProblem("请在已保存的对话中保存生成图片。")
+  if (!/^image\/(png|jpeg|webp)$/.test(blob.type) || !blob.size) throw new FileProblem("生成图片格式无效。")
+  let removed = false
+  const stop = onHistoryRemoval(account, thread, () => { removed = true })
+  try {
+    const original = await identify(blob, name)
+    if (removed) throw new FileProblem("对话已删除，生成图片未保存。")
+    return await withFiles(account, directory => directory.generated(original, thread))
+  } catch (error) {
+    throw error instanceof FileProblem ? error : new FileProblem(storageError)
+  } finally {
+    stop()
+  }
+}
+
+export async function saveDraft(account: string, thread: string, attachmentId: string, original: Original) {
+  try {
+    const id = await withFiles(account, directory => directory.add(original))
+    drafts.set(attachmentId, { account, thread, fileId: id })
+    return id
+  } catch (error) {
+    throw error instanceof FileProblem ? error : new FileProblem(storageError)
+  }
+}
+
+export async function removeDraft(account: string, attachmentId: string) {
+  const draft = drafts.get(attachmentId)
+  if (draft?.account !== account) return
+  drafts.delete(attachmentId)
+  await withFiles(account, directory => {
+    const file = directory.files.find(item => item.id === draft.fileId)
+    if (file) directory.prune(file)
+  })
+}
+
+export function forgetDrafts(account: string, thread?: string) {
+  const released = new Set<string>()
+  for (const [id, draft] of drafts) {
+    if (draft.account !== account || (thread && thread !== draft.thread)) continue
+    drafts.delete(id)
+    released.add(draft.fileId)
+  }
+  return released
+}
+
+export async function writeMessages(account: string, thread: string, value?: string) {
+  const key = prefixFor(account) + "messages:" + thread
+  const repo = value && JSON.parse(value) as { messages: { message: { attachments?: { id: string; fileId?: string }[] } }[] }
+  const refs = repo ? repo.messages.flatMap(item => item.message.attachments ?? []) : []
+  await withFiles(account, directory => {
+    const stored = storeScans(directory.store, account, thread, value)
+    if (value === undefined) {
+      directory.store.delete(key)
+      const released = forgetDrafts(account, thread)
+      for (const file of [...directory.files]) {
+        if (released.has(file.id)) directory.prune(file)
+      }
+    } else directory.store.put(stored, key)
+    directory.sync("threads", thread, refs, value === undefined)
+  })
+  for (const ref of refs) {
+    if (drafts.get(ref.id)?.account === account) drafts.delete(ref.id)
+  }
+}

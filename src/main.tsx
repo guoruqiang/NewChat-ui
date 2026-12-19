@@ -1,0 +1,50 @@
+import { StrictMode } from "react"
+import { createRoot } from "react-dom/client"
+import "./index.css"
+import App from "./app/App"
+import { unregisterLegacyWorker } from "./app/legacy-worker"
+import { configureSite, site } from "./config/site"
+import { authStore, completeOAuth } from "./features/auth/auth-store"
+import { takeOAuthCallback } from "./features/auth/oauth"
+import { parseHash } from "./features/auth/parse-hash"
+
+const root = createRoot(document.getElementById("root")!)
+function start(hash: string) {
+  void authStore.bootstrap(hash).then(
+    () => root.render(<StrictMode><App /></StrictMode>),
+    () => root.render(<p role="alert">无法读取登录信息，请检查浏览器的本机存储权限后刷新。</p>),
+  )
+}
+
+async function init() {
+  // 在请求配置前移除地址栏里的登录片段，等拿到可信的 API 根地址后再校验。
+  const callback = takeOAuthCallback()
+  const hash = location.hash
+  if (parseHash(hash, "").kind !== "none") {
+    history.replaceState(history.state, "", location.pathname + location.search)
+  }
+  try {
+    const response = await fetch("/config.json", {
+      cache: "no-store", credentials: "omit", redirect: "error", mode: "same-origin",
+    })
+    if (!response.ok) throw new Error()
+    configureSite(await response.json(), location.origin)
+    document.title = site.name
+  } catch {
+    root.render(<p role="alert">无法加载站点配置，请检查 config.json 的内容和访问权限。</p>)
+    return
+  }
+  if (callback) {
+    root.render(<p role="status" className="grid min-h-dvh place-items-center">正在完成授权登录…</p>)
+    await completeOAuth(callback)
+    root.render(<StrictMode><App /></StrictMode>)
+  } else {
+    start(location.hash || hash)
+  }
+  if (site.cleanupLegacyWorker) void unregisterLegacyWorker()
+  window.addEventListener("hashchange", () => {
+    if (parseHash(location.hash, site.apiBase).kind !== "none") start(location.hash)
+  })
+}
+
+void init()

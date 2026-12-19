@@ -1,0 +1,95 @@
+import { expect, test } from "vitest"
+import { parseSite } from "./site"
+
+const origin = "https://app.example.test"
+
+test("默认使用本站根地址，普通登录不重复跳转到聊天首页", () => {
+  expect(parseSite({}, origin)).toMatchObject({
+    apiBase: origin, loginUrl: origin, hasLoginRedirect: false, consoleUrl: "", defaultModel: "",
+  })
+  expect(parseSite({ loginUrl: "/" }, origin).hasLoginRedirect).toBe(false)
+  expect(parseSite({ apiBase: "/gateway/" }, origin)).toMatchObject({
+    loginUrl: origin + "/gateway", hasLoginRedirect: true,
+  })
+})
+
+test("站点名称默认为 NwafuChat，可由配置修改", () => {
+  expect(parseSite({}, origin).name).toBe("NwafuChat")
+  expect(parseSite({ siteName: "  " }, origin).name).toBe("NwafuChat")
+  expect(parseSite({ siteName: " 校园助手 " }, origin).name).toBe("校园助手")
+  expect(() => parseSite({ siteName: 1 }, origin)).toThrow("siteName")
+})
+
+test("语音开关可以分别启用，旧配置和未指定的开关默认关闭", () => {
+  expect(parseSite({}, origin).features).toEqual({ dictation: false, voiceMode: false, readAloud: false })
+  expect(parseSite({ features: { readAloud: true } }, origin).features)
+    .toEqual({ dictation: false, voiceMode: false, readAloud: true })
+  expect(parseSite({ features: { dictation: true, voiceMode: true, readAloud: false } }, origin).features)
+    .toEqual({ dictation: true, voiceMode: true, readAloud: false })
+})
+
+test.each([null, [], "true", { dictation: "true" }, { readAloud: null }, { voiceMode: 1 }])(
+  "拒绝格式错误的语音功能配置 %o", features => {
+    expect(() => parseSite({ features }, origin)).toThrow("features")
+  },
+)
+
+test("普通站点默认跳到 New API，设有独立主页时优先跳主页", () => {
+  const apiBase = "https://api.example.test"
+  expect(parseSite({ apiBase }, origin)).toMatchObject({ loginUrl: apiBase, oauth: null })
+  expect(parseSite({ apiBase, loginUrl: "https://home.example.test", oauthClientId: "unused" }, origin))
+    .toMatchObject({ loginUrl: "https://home.example.test/", oauth: null })
+})
+
+test("OAuth 地址独立于聊天接口和主页，保留路径前缀，回调指向聊天页", () => {
+  const options = {
+    apiBase: "/gateway", loginUrl: "https://home.example.test",
+    oauthEnabled: true, oauthClientId: "chat", oauthBase: "https://auth.example.test/new/",
+  }
+  expect(parseSite(options, origin).oauth).toEqual({
+    clientId: "chat", base: "https://auth.example.test/new", redirectUri: origin + "/oauth/callback",
+  })
+  expect(parseSite({ ...options, oauthEnabled: false, oauthBase: "" }, origin).oauth).toBeNull()
+})
+
+test.each([
+  { apiBase: "", oauthBase: "", loginUrl: "", base: origin, login: origin },
+  { apiBase: "/gateway/", oauthBase: " ", loginUrl: "/login", base: origin + "/gateway", login: origin + "/login" },
+  { apiBase: "/gateway", oauthBase: "/", loginUrl: "", base: origin, login: origin + "/gateway" },
+  { apiBase: "/gateway", oauthBase: "/gateway/", loginUrl: "/gateway", base: origin + "/gateway", login: origin + "/gateway" },
+])("登录页和 OAuth 可独立指定，也可以和接口同址 %o", ({ apiBase, loginUrl, oauthBase, base, login }) => {
+  const config = parseSite({ apiBase, loginUrl, oauthBase, oauthEnabled: true, oauthClientId: "chat" }, origin)
+  expect(config).toMatchObject({
+    loginUrl: login, hasLoginRedirect: true, oauth: { base, redirectUri: origin + "/oauth/callback" },
+  })
+})
+
+test.each(["/bad?x=1", "http://auth.example.test", "//other.test", "https://user@auth.example.test"])(
+  "拒绝无效的 OAuth 根地址 %s", (oauthBase) => {
+    expect(() => parseSite({
+      apiBase: "https://api.example.test/gateway", oauthEnabled: true, oauthClientId: "chat", oauthBase,
+    }, origin)).toThrow()
+  },
+)
+
+test("可为接口设置子路径，登录和充值支持单独配置", () => {
+  const config = parseSite({
+    apiBase: "/gateway/", loginUrl: "/auth/login", consoleUrl: "https://billing.example.test/",
+    visionModels: ["custom-vision"], defaultModel: "custom-vision",
+  }, origin)
+  expect(config.apiBase).toBe(origin + "/gateway")
+  expect(config.loginUrl).toBe(origin + "/auth/login")
+  expect(config.consoleUrl).toBe("https://billing.example.test/")
+  expect(config.visionModels.has("custom-vision")).toBe(true)
+})
+
+test.each([
+  { apiBase: "http://api.example.test" }, { apiBase: "//other.test" },
+  { apiBase: "https://user@other.test" }, { apiBase: "/api?test=1" },
+  { apiBase: "/gateway/v1/" }, { loginUrl: "javascript:void(0)" },
+  { oauthEnabled: true }, { oauthEnabled: "false" },
+  { consoleUrl: "data:text/plain,anything" }, { consoleUrl: "/#fragment" },
+  { quotaPerUnit: 0 }, { quotaDisplayType: "?" }, { visionModels: "text" },
+])("拒绝错误配置 %o", (config) => {
+  expect(() => parseSite(config, origin)).toThrow()
+})

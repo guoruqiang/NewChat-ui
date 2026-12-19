@@ -1,0 +1,149 @@
+"use client"
+
+import { useContext, useEffect, useInsertionEffect, useLayoutEffect, useRef, useState, type FC } from "react"
+import { XIcon } from "lucide-react"
+import { useImageSupport, noImages } from "@/features/attachments/models"
+import { emptyPdf, truncationNote, type DocumentMeta } from "@/features/attachments/limits"
+import { useAui, useAuiEvent, useAuiState } from "@assistant-ui/react"
+import { useComposerAddAttachment } from "@assistant-ui/core/react"
+import { openComposerFilePicker } from "@assistant-ui/core/internal"
+import { documentTypes, imageTypes, registerComposer, scanOverflow } from "@/features/attachments/adapter"
+import { FileNotice } from "@/features/attachments/file-notice"
+import { historyErrors, onHistoryRemoval } from "@/lib/storage"
+import { getAccountId } from "@/lib/api/session"
+import { ThreadSwitchContext } from "./thread-switch"
+import { ComposerAttachments as AttachmentList } from "./attachment.shared"
+
+export { UserMessageAttachments } from "./attachment.shared"
+
+function AttachmentNotice({ vision }: { vision: boolean }) {
+  const aui = useAui()
+  const [problem, setProblem] = useState("")
+  const rejected = useAuiState(s => s.composer.attachments.find(a =>
+    a.status.type === "incomplete" && a.status.message?.includes("上限")))
+  // 等待 assistant-ui 发布附件列表后再按编号移除，避免多选时读到上一帧的列表。
+  useEffect(() => {
+    if (rejected?.status.type !== "incomplete") return
+    void aui.composer.attachment({ id: rejected.id }).remove().catch(() => {})
+  }, [aui, rejected])
+  useAuiEvent("composer.send", () => setProblem(""))
+  useEffect(() => {
+    const show = () => setProblem("本机记录保存失败，请检查浏览器存储权限和剩余空间。")
+    historyErrors.addEventListener("error", show)
+    return () => historyErrors.removeEventListener("error", show)
+  }, [])
+  const failed = useAuiState((s) => {
+    const attachment = s.composer.attachments.find((a) => a.status.type === "incomplete")
+    if (attachment?.status.type !== "incomplete") return
+    return `${attachment.name}  ${attachment.status.message ?? "文件处理失败，请移除后重新选择。"}`
+  })
+  const hasImage = useAuiState((s) => s.composer.attachments.some((a) => a.type === "image"))
+  const hasScan = useAuiState(s => s.composer.attachments.some(a =>
+    a.type === "document" && ((a as DocumentMeta).info?.scanned || a.content?.some(p => p.type === "image"))))
+  const truncated = useAuiState((s) =>
+    s.composer.attachments
+      .filter((a) =>
+        a.content?.some(
+          (part) => part.type === "text" && part.text.endsWith(`[${truncationNote}]\n</attachment>`),
+        ),
+      )
+      .map((a) => a.name)
+      .join("、"),
+  )
+
+  useAuiEvent("composer.attachmentAddError", (event) => {
+    if (event.attachmentId) {
+      if (event.message.includes("上限")) setProblem(event.message)
+      return
+    }
+    if (event.contentType?.startsWith("image/") && !vision) {
+      setProblem("当前模型不支持图片，请切换到支持图片的模型。")
+      return
+    }
+    setProblem(
+      "不支持此文件格式。请选择文本、代码、CSV、PDF 或 Word（.docx）文件。" +
+        (vision ? "图片可用 PNG、JPEG、WebP、GIF 或 AVIF。" : ""),
+    )
+  })
+  useAuiEvent("composer.attachmentAdd", () => setProblem(previous => previous.includes("上限") ? previous : ""))
+
+  const overflow = useAuiState(s => scanOverflow(s.composer.attachments))
+  const error = failed || overflow || (!vision && hasScan ? emptyPdf : hasImage && !vision ? noImages : problem)
+  return (
+    <>
+      {error && (
+        <div role="alert" className="text-destructive flex items-start gap-2 px-2 text-sm wrap-anywhere">
+          <FileNotice message={error} />
+          {error === problem && (
+            <button
+              type="button"
+              aria-label="关闭附件提示"
+              onClick={() => setProblem("")}
+              className="ml-auto shrink-0 rounded-full p-1 hover:bg-muted"
+            >
+              <XIcon className="size-4" />
+            </button>
+          )}
+        </div>
+      )}
+      {truncated && (
+        <p role="status" className="text-muted-foreground px-2 text-sm wrap-anywhere">
+          {truncated}　{truncationNote}
+        </p>
+      )}
+    </>
+  )
+}
+
+export const ComposerAttachments: FC<{ className?: string }> = ({ className }) => {
+  const model = useAuiState((s) => s.modelContext.modelName)
+  const thread = useAuiState((s) => s.threads.mainThreadId)
+  const vision = useImageSupport(model)
+  const enabled = useAuiState((s) => s.thread.capabilities.attachments)
+  if (!enabled) return null
+  return (
+    <>
+      <AttachmentList className={className} />
+      <AttachmentNotice key={`${thread}-${model}-${vision}`} vision={vision} />
+    </>
+  )
+}
+
+// ComposerPrimitive.AddAttachment 会缓存模型选好前的 attachmentAccept。
+// 沿用原组件的文件选择行为，打开窗口时按当前模型传入可选类型。
+// 挂在输入框上，菜单在系统文件选择窗口返回前关闭也不会丢失这次选择。
+export function useComposerFilePicker() {
+  const aui = useAui()
+  const persistent = useContext(ThreadSwitchContext) !== null
+  useLayoutEffect(() => registerComposer({
+    thread: () => persistent ? (aui.threads.item("main").getState().remoteId ?? aui.threads.getState().mainThreadId) : undefined,
+    // 并行多选时客户端列表要到下一次渲染才更新，直接从运行时读取已排队的附件。
+    attachments: () => (aui.composer.__internal_getRuntime?.() ?? aui.composer).getState().attachments,
+  }), [aui, persistent])
+  useEffect(() => {
+    const account = getAccountId()
+    if (account && persistent) return onHistoryRemoval(account, undefined, () => {
+      void aui.composer.clearAttachments().catch(() => historyErrors.dispatchEvent(new Event("error")))
+    })
+  }, [aui, persistent])
+  const { disabled, addAttachment } = useComposerAddAttachment()
+  const model = useAuiState((s) => s.modelContext.modelName)
+  const vision = useImageSupport(model)
+  const scope = useRef(0)
+  useInsertionEffect(
+    () => () => {
+      scope.current++
+    },
+    [aui.composer, aui.optional.threadListItem],
+  )
+  return {
+    disabled: disabled || !model,
+    label: !model || vision ? "上传图片和文件" : "上传文件（当前模型不支持图片）",
+    open: () => openComposerFilePicker({
+      accept: vision ? `${imageTypes},${documentTypes}` : documentTypes,
+      multiple: true,
+      getScopeGeneration: () => scope.current,
+      addAttachment,
+    }),
+  }
+}

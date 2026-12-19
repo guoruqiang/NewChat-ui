@@ -1,0 +1,62 @@
+import { RefreshCwIcon } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
+import { site } from "@/config/site"
+import type { useBalance } from "./use-balance"
+
+function currency(value: number) {
+  return new Intl.NumberFormat("zh-CN", {
+    style: "currency", currency: site.quotaDisplayType,
+    minimumFractionDigits: 2, maximumFractionDigits: 4,
+  }).format(value)
+}
+
+type BalanceState = ReturnType<typeof useBalance>
+
+export function BalanceSummary({ amounts, loading }: Pick<BalanceState, "amounts" | "loading">) {
+  if (amounts?.account != null) return `账户余额 ${currency(amounts.account)}`
+  return loading ? "正在查询余额…" : "暂时无法查看余额"
+}
+
+export function BalanceItem({ amounts, loading, refresh }: BalanceState) {
+  return (
+    <DropdownMenuItem
+      closeOnClick={false}
+      disabled={loading}
+      onClick={refresh}
+      className="justify-between px-3 py-2"
+      title="刷新余额"
+    >
+      <span className="flex min-w-0 flex-wrap items-baseline gap-x-3 tabular-nums" aria-live="polite">
+        {amounts?.account != null ? (
+          <>
+            账户余额
+            <span className="text-lg/6 font-semibold wrap-anywhere">{currency(amounts.account)}</span>
+          </>
+        ) : <BalanceSummary amounts={amounts} loading={loading} />}
+      </span>
+      <RefreshCwIcon aria-label="刷新余额" className={loading ? "animate-spin" : "text-muted-foreground"} />
+    </DropdownMenuItem>
+  )
+}
+
+export function QuotaSetting({ amounts, loading, refresh, account = false }: BalanceState & { account?: boolean }) {
+  const value = account ? amounts?.account : amounts?.token
+  const label = account ? "账户余额" : "令牌额度"
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2" role="group" aria-label={label}>
+      <span className="text-muted-foreground text-sm">{label}</span>
+      <div className="flex min-w-0 items-center gap-1.5">
+        <span aria-live="polite" className="min-w-0 wrap-anywhere tabular-nums">
+          {typeof value === "number" ? (
+            <span className="text-lg/6 font-semibold">{currency(value)}</span>
+          ) : value === "unlimited" ? "无额度限制" : loading ? "正在查询…" : "暂时无法查看"}
+        </span>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label={"刷新" + label}
+          disabled={loading} onClick={refresh}>
+          <RefreshCwIcon className={loading ? "animate-spin" : "text-muted-foreground"} />
+        </Button>
+      </div>
+    </div>
+  )
+}

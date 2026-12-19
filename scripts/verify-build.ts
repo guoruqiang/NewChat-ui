@@ -1,0 +1,53 @@
+import { gzipSync } from "node:zlib"
+import type { Plugin, Rolldown } from "vite"
+
+const libraries = ["katex", "shiki", "react-shiki", "beautiful-mermaid", "pdfjs-dist", "mammoth"]
+const limit = 450_000 // 与 Vite 体积报告一致，1 kB = 1000 字节。
+type Script = Pick<Rolldown.OutputChunk, "fileName" | "code" | "isEntry" | "imports">
+
+export function checkInitialScripts(chunks: Script[]) {
+  const byName = new Map(chunks.map((file) => [file.fileName, file]))
+  const initial = new Set<string>()
+  let bytes = 0
+
+  // 浏览器按文件下载。只沿静态依赖递归，共用脚本只计一次，各文件单独压缩。
+  function visit(file: Script) {
+    if (initial.has(file.fileName)) return
+    initial.add(file.fileName)
+    bytes += gzipSync(file.code).byteLength
+    for (const name of file.imports) {
+      const dependency = byName.get(name)
+      if (dependency) visit(dependency)
+    }
+  }
+  for (const entry of chunks) if (entry.isEntry) visit(entry)
+  if (!initial.size) throw new Error("构建结果中未找到入口。")
+  if (bytes > limit) {
+    throw new Error(`首屏 JS 超标，gzip 后为 ${bytes} 字节，上限 ${limit} 字节。涉及 ${[...initial].join("、")}`)
+  }
+  return { initial, bytes }
+}
+
+// 同时检查模块清单，防止按需加载的库被内联进入口或公共依赖。
+export const verifyBuild: Plugin = {
+  name: "verify-content-build",
+  apply: "build",
+  enforce: "post",
+  generateBundle: {
+    order: "post",
+    handler(_options, bundle) {
+      const chunks = Object.values(bundle).filter((file) => file.type === "chunk")
+      const { initial, bytes } = checkInitialScripts(chunks)
+      this.info(`首屏 JS gzip 后 ${(bytes / 1000).toFixed(2)} kB，上限 ${limit / 1000} kB。`)
+      for (const library of libraries) {
+        const files = chunks.filter((chunk) =>
+          chunk.moduleIds.some((id) => id.replaceAll("\\", "/").includes(`node_modules/${library}/`)),
+        )
+        if (!files.length) this.error(`构建结果中未找到 ${library}。`)
+        for (const file of files) {
+          if (initial.has(file.fileName)) this.error(`${library} 被打进首屏文件 ${file.fileName}。`)
+        }
+      }
+    },
+  },
+}

@@ -1,0 +1,108 @@
+import { get, keys, set } from "idb-keyval"
+import { expect, test, vi } from "vitest"
+import { createChatStorage, prefixFor } from "@/lib/storage"
+import { exportConversations, importConversations } from "./backup"
+import { projectKey, readProjects } from "@/lib/projects"
+import * as files from "@/lib/files"
+
+const user = {
+  id: "q", role: "user", createdAt: "2026-01-01T00:00:00.000Z", metadata: { custom: {} },
+  content: [{ type: "text", text: "问题" }],
+  attachments: [
+    { id: "pic", type: "image", name: "样图", contentType: "image/png", content: [{ type: "image", image: "data:image/png;base64,AA==" }] },
+    { id: "doc", type: "document", name: "报告", contentType: "text/plain", content: [{ type: "text", text: "文档正文" }] },
+  ],
+}
+const answer = {
+  role: "assistant", createdAt: user.createdAt, content: [{ type: "text", text: "回答" }],
+  metadata: { custom: { secret: "不导出" } },
+}
+const conversation = {
+  status: "regular", title: "导入测试", headId: "a",
+  messages: [
+    { parentId: null, message: user },
+    { parentId: "q", message: { ...answer, id: "a" } },
+    { parentId: "q", message: { ...answer, id: "b" } },
+  ],
+}
+
+test("备份保留分支、标题、图片和文档，追加导入时重建会话编号，保留原账号数据", async () => {
+  const source = createChatStorage("source")
+  const { remoteId } = await source.initialize("start")
+  await source.rename(remoteId, conversation.title)
+  await set(prefixFor("source") + "messages:" + remoteId, JSON.stringify(conversation))
+  await set(prefixFor("source") + "extra", "不导出")
+  const backup = await exportConversations("source")
+  expect(backup).not.toContain("不导出")
+  expect(backup).not.toContain("remoteId")
+  const target = createChatStorage("target")
+  const old = await target.initialize("old")
+  expect(await importConversations("target", backup)).toBe(1)
+  const { threads } = await target.list()
+  expect(threads).toHaveLength(2)
+  expect(threads[1].remoteId).toBe(old.remoteId)
+  expect(threads[0].remoteId).not.toBe(remoteId)
+  expect(threads[0].title).toBe(conversation.title)
+  const restored = JSON.parse((await get<string>(prefixFor("target") + "messages:" + threads[0].remoteId))!)
+  expect(restored.headId).toBe("a")
+  expect(restored.messages.map((item: {parentId: string}) => item.parentId)).toEqual([null, "q", "q"])
+  expect(restored.messages[0].message.attachments).toMatchObject(user.attachments)
+  expect((await source.list()).threads).toHaveLength(1)
+})
+
+test("项目和空项目随备份重建，来源、图片和工具结果保留，导入的指令需要用户审核", async () => {
+  const data = JSON.stringify({ format: "new-api-chat/1", projects: [
+    { name: "论文", instructions: "列出提纲", files: [{ name: "样本", text: "三个样本" }] },
+    { name: "未开始", instructions: "", files: [] },
+  ], conversations: [{ ...conversation, projectIndex: 0, messages: [
+    conversation.messages[0], { parentId: "q", message: { ...answer, id: "a", content: [
+      { type: "source", url: "https://example.test/", title: "材料" },
+      { type: "data", name: "activity", data: "计算器 · 20" },
+      { type: "image", image: "data:image/png;base64,AA==" },
+    ] } },
+  ] }] })
+  await importConversations("papers", data)
+  const projects = await readProjects("papers")
+  expect(projects).toHaveLength(2)
+  expect(projects[0].review).toBe(true)
+  const { threads } = await createChatStorage("papers").list()
+  expect(threads[0].custom?.projectId).toBe(projects[0].id)
+  const copy = JSON.parse(await exportConversations("papers"))
+  expect(copy.projects).toEqual(JSON.parse(data).projects)
+  expect(copy.conversations[0].projectIndex).toBe(0)
+  expect(copy.conversations[0].messages[1].message.content).toHaveLength(3)
+  copy.conversations[0].messages[1].message.content[0].url = "javascript:alert(1)"
+  await expect(importConversations("reject", JSON.stringify(copy))).rejects.toThrow()
+  expect(await get(projectKey("reject"))).toBeUndefined()
+  expect(await readProjects("other")).toHaveLength(0)
+})
+
+test("含原件的备份保留生成来源，按新会话编号恢复引用", async () => {
+  const source = createChatStorage("pictures")
+  const { remoteId } = await source.initialize("first")
+  await set(prefixFor("pictures") + "messages:" + remoteId, JSON.stringify(conversation))
+  const image = new Blob(["abc"], { type: "image/png" })
+  const id = await files.saveGeneratedImage(image, "画图.png", remoteId, "pictures")
+  // fake-indexeddb 的 structuredClone 不保留 jsdom Blob 的原型。真实 Blob 读写由浏览器套件覆盖。
+  const read = vi.spyOn(files, "readOriginal").mockResolvedValue(image)
+  const backup = await exportConversations("pictures", true)
+  expect(read).toHaveBeenCalledExactlyOnceWith("pictures", id)
+  expect(JSON.parse(backup).originals[0]).toMatchObject({ origin: "generated", generatedIn: [0] })
+  await importConversations("pictures-new", backup)
+  const { threads } = await createChatStorage("pictures-new").list()
+  expect(threads[0].remoteId).not.toBe(remoteId)
+  expect(await files.listOriginals("pictures-new")).toMatchObject([{ origin: "generated", threads: [threads[0].remoteId] }])
+})
+
+test.each(["未知格式", "断开的分支", "重复消息", "外部图片", "系统消息", "无效日期"])("拒绝%s，整批不落盘", async reason => {
+  const bad = JSON.parse(JSON.stringify(conversation))
+  const first = bad.messages[0].message
+  if (reason === "断开的分支") bad.messages[0].parentId = "b"
+  if (reason === "重复消息") bad.messages[2].message.id = "a"
+  if (reason === "外部图片") first.attachments[0].content[0].image = "https://example.invalid/tracker"
+  if (reason === "系统消息") first.role = "system"
+  if (reason === "无效日期") first.createdAt = "error"
+  const backup = JSON.stringify({ format: reason === "未知格式" ? "other" : "new-api-chat/1", conversations: [conversation, bad] })
+  await expect(importConversations("bad", backup)).rejects.toThrow()
+  expect((await keys<string>()).some(key => key.startsWith(prefixFor("bad")))).toBe(false)
+})

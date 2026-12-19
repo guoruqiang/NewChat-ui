@@ -1,0 +1,208 @@
+import { manualApiBase, site } from "@/config/site"
+import { verifyApiKey } from "@/lib/api/http"
+import { clearChatStorage } from "@/lib/storage"
+import { ApiError, type AuthStore, type Session } from "@/lib/types"
+import { isApiKey, parseHash } from "./parse-hash"
+import { authorizationUrl, clearPendingOAuth, exchangeOAuthCode, setBalanceAccess, type BalanceAccess } from "./oauth"
+import { restoreOAuthProfile, saveOAuthProfile } from "./oauth-profile"
+
+const keyName = () => `new-api-chat:${site.apiBase}:apiKey`
+const draftName = () => `new-api-chat:${site.apiBase}:draft`
+const notices = {
+  invalid: "登录链接无效或接口地址不匹配，请重新登录。",
+  expired: "登录已失效，请重新登录。",
+  expiredModels: "登录已失效，获取模型列表失败。请检查 API 密钥和分组设置后重新登录。",
+  invalidOAuth: "授权已过期或与本次登录不匹配，请重新登录。",
+  deniedOAuth: "已取消授权。你可以重新登录或手动输入 API 密钥。",
+  failedOAuth: "授权登录失败，请检查服务配置或手动输入 API 密钥。",
+  modelsOAuth: "获取模型列表失败，请检查 API 密钥是否有效、分组是否正确。",
+  emptyOAuth: "没有可用的 API 密钥，请在 New API 控制台创建 API 密钥后重新登录。",
+}
+const listeners = new Set<() => void>()
+let session: Session | null = null
+let notice: keyof typeof notices | null = null
+let loginVersion = 0
+
+function update(next: Session | null, reason: keyof typeof notices | null = null) {
+  if (session && session !== next) setBalanceAccess(session, undefined)
+  saveOAuthProfile(next)
+  session = next
+  notice = reason
+  listeners.forEach((listener) => listener())
+  return session
+}
+
+export function getAuthNotice() {
+  return notice && notices[notice]
+}
+
+export function isSessionExpired() {
+  return notice === "expired" || notice === "expiredModels"
+}
+
+export function getOAuthDraft() {
+  if (!notice?.endsWith("OAuth")) return null
+  try {
+    return sessionStorage.getItem(draftName())
+  } catch {
+    return null
+  }
+}
+
+// 每个部署地址只有一份活动凭据。默认地址沿用旧格式，自定义地址与新输入的 API 密钥一起写入。
+function credentials(apiBase: string, apiKey: string) {
+  return apiBase === site.apiBase ? apiKey : JSON.stringify({ apiBase, apiKey })
+}
+
+function readCredentials(saved: string | null) {
+  if (isApiKey(saved)) return { apiBase: site.apiBase, apiKey: saved }
+  if (!site.allowApiBaseEdit || !saved) return null
+  try {
+    const { apiBase, apiKey } = JSON.parse(saved)
+    if (isApiKey(apiKey) && manualApiBase(apiBase) === apiBase) return { apiBase, apiKey }
+  } catch { /* 失效的本机设置不参与登录 */ }
+  return null
+}
+
+function removeKey(current: Session) {
+  // 另一标签页可能已经登录了新账号。
+  if (localStorage.getItem(keyName()) === credentials(current.apiBase, current.apiKey)) localStorage.removeItem(keyName())
+}
+
+export function expireSession(current: Session, source?: "models") {
+  if (current !== session) return
+  removeKey(current)
+  update(null, source === "models" ? "expiredModels" : "expired")
+}
+
+async function createSession(apiKey: string, apiBase: string): Promise<Session> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([apiBase, apiKey])))
+  const accountId = Array.from(new Uint8Array(digest, 0, 8), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("")
+  return { apiBase, apiKey, accountId }
+}
+
+export async function signInWithApiKey(input: string, signal: AbortSignal, draft?: string, address = site.apiBase) {
+  const apiKey = input.trim()
+  if (!isApiKey(apiKey)) throw new TypeError("API 密钥格式无效")
+  await verifyAndSave(apiKey, signal, ++loginVersion, draft, manualApiBase(address))
+}
+
+async function verifyAndSave(
+  apiKey: string, signal: AbortSignal, version: number, draft?: string, base = site.apiBase,
+  oauth?: { profile?: Session["profile"]; balanceAccess?: BalanceAccess },
+) {
+  const currentSite = site
+  const previous = localStorage.getItem(keyName())
+  const candidate = await createSession(apiKey, base)
+  function checkCurrent() {
+    signal.throwIfAborted()
+    if (version !== loginVersion || currentSite !== site || previous !== localStorage.getItem(keyName())) {
+      throw new Error("登录状态已变更")
+    }
+  }
+  checkCurrent()
+  await verifyApiKey(candidate, signal)
+  checkCurrent()
+
+  // 只恢复访客输入的文字，不把已登录账号的草稿带到另一个账号。
+  if (!session && draft) sessionStorage.setItem(draftName(), draft)
+  else sessionStorage.removeItem(draftName())
+  clearPendingOAuth()
+  localStorage.setItem(keyName(), credentials(base, apiKey))
+  if (oauth?.profile) candidate.profile = oauth.profile
+  if (oauth?.balanceAccess) setBalanceAccess(candidate, oauth.balanceAccess)
+  update(candidate)
+}
+
+export async function completeOAuth(params: URLSearchParams) {
+  const version = ++loginVersion
+  const currentSite = site
+  let verifying = false
+  try {
+    const signal = AbortSignal.timeout(30_000)
+    const result = await exchangeOAuthCode(params, signal)
+    if (version !== loginVersion || site !== currentSite) return
+    if (result.error) {
+      update(null, result.error)
+      return
+    }
+    const draft = sessionStorage.getItem(draftName()) ?? undefined
+    verifying = true
+    await verifyAndSave(result.keys[0], signal, version, draft, currentSite.apiBase, result)
+  } catch (error) {
+    if (version === loginVersion && site === currentSite) {
+      update(null, verifying && error instanceof ApiError ? "modelsOAuth" : "failedOAuth")
+    }
+  }
+}
+
+export const authStore: AuthStore = {
+  getSession: () => session,
+  async bootstrap(hash = location.hash) {
+    const version = ++loginVersion
+    const link = parseHash(hash, site.apiBase)
+    if (link.kind !== "none") {
+      try {
+        if (link.kind === "invalid") {
+          return update(null, "invalid")
+        }
+        clearPendingOAuth()
+        localStorage.setItem(keyName(), link.apiKey)
+      } finally {
+        // 即使浏览器禁用了本机存储，也不要把密钥留在地址栏。
+        history.replaceState(history.state, "", location.pathname + location.search)
+      }
+    }
+    const saved = localStorage.getItem(keyName())
+    const login = readCredentials(saved)
+    if (!login) return update(null)
+    const candidate = await createSession(login.apiKey, login.apiBase)
+    // 切换账号或退出时，较早开始的异步登录不能重新激活旧会话。
+    if (version !== loginVersion || localStorage.getItem(keyName()) !== saved) return session
+    if (link.kind === "none") {
+      const profile = restoreOAuthProfile(candidate)
+      if (profile) candidate.profile = profile
+    }
+    return update(candidate)
+  },
+  async signOut(options) {
+    const current = session
+    if (current && options?.clearLocalData) await clearChatStorage(current.accountId)
+    if (current !== session) return
+    loginVersion++
+    if (current) removeKey(current)
+    clearPendingOAuth()
+    sessionStorage.removeItem(draftName())
+    update(null)
+  },
+  redirectToLogin(draft) {
+    if (!site.hasLoginRedirect) return
+    try {
+      if (draft !== undefined) sessionStorage.setItem(draftName(), draft)
+      if (!site.oauth) {
+        location.assign(site.loginUrl)
+        return
+      }
+      const version = ++loginVersion
+      void authorizationUrl().then((url) => {
+        if (version === loginVersion) location.assign(url)
+      }).catch(() => {
+        if (version === loginVersion) update(null, "failedOAuth")
+      })
+    } catch {
+      update(null, "failedOAuth")
+    }
+  },
+  takeDraft() {
+    if (!session) return null
+    const draft = sessionStorage.getItem(draftName())
+    sessionStorage.removeItem(draftName())
+    return draft
+  },
+  subscribe(listener) {
+    listeners.add(listener)
+    return () => listeners.delete(listener)
+  },
+}

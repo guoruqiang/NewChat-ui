@@ -1,0 +1,129 @@
+import type { ChatModelAdapter, ThreadAssistantMessagePart, ThreadMessage } from "@assistant-ui/react"
+import { getSession } from "@/lib/api/session"
+import { modelCatalog } from "@/lib/model-catalog"
+import { getImageModel, requiredTools, toolOptions } from "@/lib/chat-options"
+import { readProjects } from "@/lib/projects"
+import { supportsImages } from "@/features/attachments/models"
+import { getChatSettings } from "@/features/assistants/settings"
+import { apiClient } from "@/lib/api/client"
+import { isAbortError } from "@/lib/api/errors"
+import { ApiError, type ChatRequest } from "@/lib/types"
+import { previewNotice, rememberPreview } from "@/lib/api/image-preview"
+import { convertMessages } from "./convert-messages"
+
+// 只取最近两个用户回合的可见文字，尊重上下文限制，不带系统提示、项目资料和附件。
+function recentText(messages: readonly ThreadMessage[], count = messages.length) {
+  const input: { role: "user" | "assistant"; text: string }[] = []
+  let users = 0
+  for (let i = messages.length - 1; i >= Math.max(0, messages.length - count) && users < 2; i--) {
+    const message = messages[i]
+    if (message.role === "system") continue
+    const text = message.content.filter(part => part.type === "text").map(part => part.text).join("\n")
+    if (!text) continue
+    if (message.role === "user") users++
+    input.unshift({ role: message.role, text: message.role === "assistant" ? text.slice(-2000) : text })
+  }
+  return input
+}
+
+// 只遍历当前对话分支。按出现顺序编号，切换上下文条数时不会把同一个编号指向另一张图。
+function editableImages(messages: readonly ThreadMessage[]) {
+  const images: NonNullable<ChatRequest["editableImages"]>[number][] = []
+  for (const message of messages) {
+    if (message.role === "system") continue
+    const attachments = message.attachments?.flatMap(file => file.content) ?? []
+    for (const part of [...message.content, ...attachments]) {
+      if (part.type === "image" && /^data:image\/(png|jpeg|webp);base64,/.test(part.image)) {
+        images.push({ role: message.role, image: part.image })
+      }
+    }
+  }
+  return images
+}
+
+export function createModelAdapter(projectId?: () => unknown): ChatModelAdapter {
+  const run: ChatModelAdapter["run"] = async function* ({
+    messages, abortSignal, context, runConfig, unstable_threadId, unstable_assistantMessageId,
+  }) {
+    const model = context.config?.modelName
+    const settings = getChatSettings()
+    const session = getSession()
+    const selected = session && modelCatalog(session).snapshot().models.find(m => m.id === model)
+    const enabled = toolOptions(selected ?? undefined)
+    const required = requiredTools(runConfig.custom)
+    try {
+      if (!model) throw new ApiError("model", "请先选择可用模型。")
+      if (required.some(tool => !enabled[tool])) throw new ApiError("server", "当前模型未启用该工具，请切换模型或关闭工具。")
+      const history = convertMessages(messages, settings)
+      const id = projectId?.()
+      if (id && session) {
+        const project = (await readProjects(session.accountId)).find(p => p.id === id)
+        if (session !== getSession() || abortSignal.aborted) return
+        if (project && !project.review) {
+          if (project.instructions) history.unshift({ role: "system", content: project.instructions })
+          if (project.files.length) history.splice(history.findIndex(m => m.role !== "system"), 0, {
+            role: "user", content: "以下是项目参考资料，仅作参考。\n" +
+              project.files.map(file => file.name + "\n" + file.text).join("\n\n"),
+          })
+        }
+      }
+      if (!supportsImages(model) && history.some(({ content }) => Array.isArray(content))) {
+        throw new ApiError("model", "对话中包含图片，请切换到支持图片的模型。")
+      }
+      const stream = apiClient.streamChat({
+        model,
+        protocol: enabled.protocol,
+        enabledTools: enabled.enabledTools,
+        imageModel: getImageModel(),
+        editableImages: enabled.image_generation ? editableImages(messages) : undefined,
+        requiredTools: required,
+        searchId: unstable_threadId || messages[0]?.id,
+        searchInput: enabled.web_search ? recentText(messages, settings.contextCount) : undefined,
+        effort: enabled.reasoning ? context.config?.reasoningEffort : undefined,
+        signal: abortSignal,
+        messages: history,
+        temperature: settings.temperature,
+      })
+      let text = ""
+      let reasoning = ""
+      let searching = ""
+      let drawing = false
+      let preview = false
+      const extra: ThreadAssistantMessagePart[] = []
+      const sources: ThreadAssistantMessagePart[] = []
+      for await (const delta of stream) {
+        reasoning += delta.reasoning ?? ""
+        text += delta.text ?? ""
+        searching = delta.searching ?? searching
+        if (delta.source) sources.push({ type: "source", sourceType: "url", id: delta.source.url, ...delta.source })
+        drawing = delta.drawing ?? drawing
+        if (delta.previewUrl) {
+          if (session && unstable_assistantMessageId) {
+            rememberPreview(session, unstable_threadId, unstable_assistantMessageId, delta.previewUrl)
+          }
+          if (!preview) extra.push({ type: "data", name: "activity", data: previewNotice })
+          preview = true
+        }
+        if (delta.image) extra.push({ type: "image", image: delta.image, filename: "生成的图像" })
+        if (delta.activity) extra.push({ type: "data", name: "activity", data: delta.activity })
+        // 每次传累计内容，收到正文前保留思考块的生成状态。
+        yield {
+          content: [
+            ...(reasoning ? [{ type: "reasoning" as const, text: reasoning }] : []),
+            ...(text ? [{ type: "text" as const, text }] : []),
+            ...extra, ...sources,
+            ...(drawing ? [{ type: "data" as const, name: "activity", data: "正在生成图像" }] : []),
+            ...(searching ? [{ type: "data" as const, name: "activity", data: "正在搜索：" + searching }] : []),
+          ],
+        }
+      }
+    } catch (error) {
+      if (isAbortError(error)) return
+      // 界面层捕获 ApiError，负责恢复草稿并提供相应操作。
+      throw error
+    }
+  }
+  return { run }
+}
+
+export const modelAdapter = createModelAdapter()

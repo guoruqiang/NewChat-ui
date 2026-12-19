@@ -1,0 +1,30 @@
+{
+  "siteName": "NwafuChat",
+  "apiBase": "",
+  "allowApiBaseEdit": false,
+  "loginUrl": "",
+  "oauthEnabled": false,
+  "oauthBase": "",
+  "oauthClientId": "",
+  "consoleUrl": "",
+  "appUrl": "",
+  "maxFileMB": 20,
+  "maxQuestionMB": 50,
+  "maxStorageMB": 500,
+  "defaultModel": "",
+  "visionModels": [],
+  "features": {
+    "dictation": false,
+    "voiceMode": false,
+    "readAloud": false
+  },
+  "quotaPerUnit": 500000,
+  "quotaDisplayType": "USD",
+  "usdExchangeRate": 1,
+  "cleanupLegacyWorker": false,
+  "imageModel": "gpt-image-1",
+  "pdfModels": [],
+  "maxPdfMB": 10,
+  "maxPdfPages": 50,
+  "maxScanPages": 10
+}

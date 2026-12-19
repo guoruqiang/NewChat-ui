@@ -1,0 +1,38 @@
+name: 检查与构建
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: 代码检查、构建和测试
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 设置 Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.11.1'
+          cache: npm
+
+      - name: 按锁文件从 npm 官方源安装依赖
+        run: npm ci --replace-registry-host=registry.npmmirror.com
+
+      - name: 类型检查、代码检查、单元测试和生产构建
+        run: npm run check
+
+      - name: 安装无头 Chromium 和系统依赖
+        run: npx playwright install --with-deps --only-shell chromium
+
+      - name: 对本次构建运行浏览器测试
+        run: npx playwright test --config tests/e2e/playwright.config.ts
