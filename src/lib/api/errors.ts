@@ -43,12 +43,12 @@ function errorFields(payload: unknown) {
   };
 }
 
-// 逐项优先采用显式 error 中的字段，缺失时再读取平铺字段。同级以 response 优先。
-export function apiError(payload: unknown, status?: number, fallback?: unknown): ApiError {
-  const primary = errorFields(payload);
-  const extra = fallback === undefined ? undefined : errorFields(fallback);
-  const code = primary.errorCode || extra?.errorCode || primary.code || extra?.code || "";
-  const message = primary.errorMessage || extra?.errorMessage || primary.message || extra?.message || "";
+// 逐项优先采用显式 error 中的字段，缺失时再读取平铺字段。各层按传入顺序补全。
+export function apiError(payload: unknown, status?: number, ...fallback: unknown[]): ApiError {
+  const fields = [payload, ...fallback].map(errorFields);
+  const first = (key: keyof ReturnType<typeof errorFields>) => fields.find(value => value[key])?.[key] ?? "";
+  const code = first("errorCode") || first("code");
+  const message = first("errorMessage") || first("message");
   // 保留服务端说明供工具失败提示使用，和分类文案共用同一份脱敏后的内容。
   const serverMessage = message && !html.test(message)
     ? redactApiKey(message)
@@ -99,6 +99,11 @@ export type FailureFields = { error?: unknown; success?: boolean; status?: strin
 
 export function isFailure(value?: FailureFields) {
   return !!value?.error || value?.success === false || value?.status === "failed";
+}
+
+// 已明确取消或未完成的调用不能执行。in_progress 仍需等待后续分片。
+export function isCallFailure(value?: Pick<FailureFields, "error" | "status" | "success">) {
+  return isFailure(value) || value?.status === "incomplete" || value?.status === "cancelled" || value?.status === "canceled";
 }
 
 export async function readToolPayload(response: Response) {

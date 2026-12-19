@@ -1,39 +1,80 @@
 import { ApiError, type ChatDelta, type ChatRequest } from "@/lib/types"
 import type { ImageEndpoints } from "./images"
-import { apiError, isFailure, readJson, responseError, type FailureFields } from "./errors"
+import { apiError, isCallFailure, readJson, responseError, type FailureFields } from "./errors"
 import { parseDelta, readEvents } from "./sse"
 import { createToolRun, inOutputOrder, maxRounds, mergeArguments, replayCall, type FunctionCall, type Post } from "./tools"
 
-type ToolFragment = FailureFields & { index?: number; id?: string; type?: string; function?: { name?: string; arguments?: unknown } }
-type Message = { content?: string; reasoning_content?: string; tool_calls?: ToolFragment[] }
-type Chunk = FailureFields & { type?: string; choices?: { delta?: Message; message?: Message; finish_reason?: string }[] }
+type ToolFragment = FailureFields & {
+  index?: number; id?: string; type?: string; function?: FailureFields & { name?: string; arguments?: unknown }
+}
+type Message = FailureFields & { content?: string; reasoning_content?: string; tool_calls?: ToolFragment[] | null }
+type Choice = Omit<FailureFields, "message"> & { delta?: Message; message?: Message; finish_reason?: string }
+type Chunk = FailureFields & { type?: string; choices?: Choice[] }
 
-async function* chunks(res: Response, signal: AbortSignal): AsyncGenerator<Chunk> {
+function isObject(value: unknown) {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+// 名称和参数可以分片到达。参数值由工具执行器单独校验，以便模型纠正。
+function validFragment(call: ToolFragment) {
+  return isObject(call) &&
+    (call.index == null || Number.isSafeInteger(call.index) && call.index >= 0) &&
+    (call.type == null || call.type === "function") &&
+    (call.id == null || typeof call.id === "string") &&
+    (call.function === undefined || isObject(call.function) &&
+      (call.function.name == null || typeof call.function.name === "string"))
+}
+
+// 先检查各层拒绝标志，再接收任何调用。后续正常结束的分片不能恢复已经被拒绝的操作。
+function readChoice(chunk: Chunk, status: number, json = false) {
+  const choice = chunk?.choices?.[0]
+  const messages = [choice?.delta, choice?.message]
+  let malformed: unknown[] | undefined
+  for (const message of messages) {
+    if (message?.tool_calls == null) continue
+    if (!Array.isArray(message.tool_calls)) {
+      malformed ??= [message.tool_calls]
+      continue
+    }
+    for (const call of message.tool_calls) {
+      if (isCallFailure(call) || isCallFailure(call?.function)) {
+        throw apiError(call, status, call?.function, message, choice, chunk)
+      }
+      if (!validFragment(call)) malformed ??= [call, call?.function]
+    }
+  }
+  if (malformed || isCallFailure(choice) || isCallFailure(chunk) || messages.some(isCallFailure) || chunk?.type === "error" ||
+      json && (!choice?.message || typeof choice.message !== "object")) {
+    // 损坏的字符串或数组本身不是服务端说明。
+    const error = apiError(choice, status, chunk, ...messages, ...(malformed ?? []).filter(isObject))
+    if (malformed && !error.serverMessage) throw new ApiError("server", "工具调用格式有误。", status)
+    throw error
+  }
+  const reason = choice?.finish_reason
+  const interrupted = reason && reason !== "stop" && reason !== "tool_calls"
+    ? apiError(choice, status, chunk, ...messages) : undefined
+  return { choice, interrupted }
+}
+
+async function* choices(res: Response, signal: AbortSignal) {
   if (!res.ok) throw await responseError(res)
   if (res.headers.get("content-type")?.includes("application/json")) {
-    const value = await readJson(res)
-    if (!value?.choices?.[0]?.message) throw apiError(value, res.status)
-    yield value
+    yield readChoice(await readJson(res), res.status, true)
     return
   }
   if (!res.body) throw new ApiError("server", "没有收到响应内容。", res.status)
-  yield* readEvents(res.body, signal, res.status)
+  for await (const chunk of readEvents(res.body, signal, res.status)) yield readChoice(chunk, res.status)
 }
 
 function collect(calls: Map<number, FunctionCall>, fragments: ToolFragment[], status: number) {
   for (const [position, fragment] of fragments.entries()) {
-    if (isFailure(fragment)) throw apiError(fragment, status)
     const index = fragment.index ?? position
-    if (!Number.isSafeInteger(index) || index < 0 || fragment.type && fragment.type !== "function") {
-      throw new ApiError("server", "工具调用格式有误。")
-    }
     const call = calls.get(index) ?? {}
     if (fragment.id && call.call_id && fragment.id !== call.call_id) {
-      throw new ApiError("server", "工具调用编号不一致，已停止。")
+      throw new ApiError("server", "工具调用编号不一致，已停止。", status)
     }
     if (fragment.id) call.call_id = fragment.id
     const name = fragment.function?.name
-    if (name != null && typeof name !== "string") throw new ApiError("server", "工具调用格式有误。")
     if (name && call.name !== name) call.name = (call.name ?? "") + name
     call.arguments = mergeArguments(call.arguments, fragment.function?.arguments, true)
     calls.set(index, call)
@@ -53,10 +94,15 @@ export async function* streamChatCompletions(options: ChatRequest, post: Post, s
     let text = ""
     let reasoning = ""
     let finish: string | undefined
-    for await (const chunk of chunks(res, signal)) {
-      if (isFailure(chunk) || chunk.type === "error") throw apiError(chunk, res.status)
-      const choice = chunk.choices?.[0]
+    let interruption: ApiError | undefined
+    for await (const { choice, interrupted } of choices(res, signal)) {
       const message = choice?.delta ?? choice?.message
+      // 纯文字仍沿用原来的结束方式。只要出现调用，先前截断或过滤的结果就不能被 stop 覆盖。
+      interruption ??= interrupted
+      if (interruption && (calls.size || message?.tool_calls?.length)) {
+        if (interruption.serverMessage) throw interruption
+        throw new ApiError("server", "工具调用未完整返回，请重试。", res.status)
+      }
       if (choice?.finish_reason) finish = choice.finish_reason
       if (message?.tool_calls) collect(calls, message.tool_calls, res.status)
       const delta = parseDelta({ choices: [{ delta: message }] })

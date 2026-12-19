@@ -672,6 +672,244 @@ const refused = { success: false, message: "渠道拒绝 sk-dummy" }
 const drawCall = { ...count, name: "generate_image", arguments: '{"prompt":"落日"}' }
 const failedStatus = { status: "failed", message: refused.message }
 const protocols = ["responses", "chat"] as const
+
+async function expectRejectedTurn(protocol: typeof protocols[number], response: Response,
+  reason: { kind: string; serverMessage: string | undefined; message?: string }, before = false) {
+  const post = vi.fn().mockResolvedValueOnce(response).mockResolvedValueOnce(turn(protocol))
+  const endpoint = vi.fn(async () => Response.json({ output: "结果" }))
+  const stream = protocol === "chat" ? streamChatCompletions : streamResponses
+  const chunks: ChatDelta[] = []
+  await expect(async () => {
+    for await (const chunk of stream(options({ protocol }), post, endpoint, { generate: endpoint, edit: endpoint })) {
+      chunks.push(chunk)
+    }
+  }).rejects.toMatchObject({ ...reason, status: 200 })
+  expect(chunks).toEqual(before ? [{ text: "前文" }] : [])
+  expect(endpoint).not.toHaveBeenCalled()
+  expect(post).toHaveBeenCalledOnce()
+}
+
+const terminalStatuses = ["failed", "incomplete", "cancelled", "canceled"]
+const quotaDetail = { code: "insufficient_user_quota", message: "free quota exceeded sk-dummy" }
+const quotaReason = { kind: "quota", serverMessage: "free quota exceeded [已隐藏]" }
+
+test.each(["chunk", "choice", "message", "tool_call", "function"])(
+  "兼容接口 %s 明确失败时保留原分类、脱敏说明和前文，整批不执行、不续答", async layer => {
+    for (const mode of ["JSON", "流式消息", "流式分片", "正文后分片"]) {
+      for (const failure of [{ error: quotaDetail }, { success: false }, ...terminalStatuses.map(status => ({ status }))]) {
+        const payload = await turn("chat", searchCall, drawCall).json()
+        const choice = payload.choices[0]
+        const message = choice.message
+        const call = message.tool_calls[1]
+        if (mode.endsWith("分片")) {
+          choice.delta = message
+          delete choice.message
+        }
+        const target = layer === "chunk" ? payload : layer === "choice" ? choice : layer === "message" ? message :
+          layer === "tool_call" ? call : call.function
+        // choice.message 是候选消息对象，拒绝说明可在上层，不能用字符串覆盖候选消息。
+        if (layer === "choice") payload.message = quotaDetail.message
+        Object.assign(target, layer === "choice" ? { code: quotaDetail.code } : quotaDetail, failure)
+        const before = mode === "正文后分片"
+        const events = before ? [{ choices: [{ delta: { content: "前文" } }] }, payload] : [payload]
+        const res = mode === "JSON" ? Response.json(payload) : new Response(sse(events))
+        await expectRejectedTurn("chat", res, quotaReason, before)
+      }
+    }
+  })
+
+test("兼容接口缺少候选消息时保留内层错误，不把正常候选对象当成错误说明", async () => {
+  const detail = { message: "free quota exceeded sk-dummy" }
+  for (const choice of [
+    { error: detail },
+    { error: detail, message: { content: "不应采用" } },
+    { error: detail, delta: { tool_calls: [] } },
+  ]) {
+    await expectRejectedTurn("chat", Response.json({ choices: [choice] }),
+      { kind: "server", serverMessage: "free quota exceeded [已隐藏]" })
+  }
+  const payload = await turn("chat", drawCall).json()
+  Object.assign(payload.choices[0], { status: "cancelled", code: "upstream_cancelled" })
+  await expectRejectedTurn("chat", Response.json(payload), { kind: "server", serverMessage: "upstream_cancelled" })
+})
+
+test("兼容接口跨层补全拒绝原因，流中的拒绝不被后续正常结束覆盖", async () => {
+  const payload = await turn("chat", drawCall).json()
+  const call = payload.choices[0].message.tool_calls[0]
+  payload.code = quotaDetail.code
+  call.function.error = { message: quotaDetail.message }
+  await expectRejectedTurn("chat", Response.json(payload), quotaReason)
+  const events = [
+    { choices: [{ delta: { content: "前文" } }] },
+    { choices: [{ delta: { tool_calls: [call] } }], code: quotaDetail.code },
+    { choices: [{ finish_reason: "stop" }] },
+  ]
+  await expectRejectedTurn("chat", new Response(sse(events)), quotaReason, true)
+})
+
+test("兼容接口的错误优先于异常调用列表，保留候选对象内的拒绝说明", async () => {
+  const choice = { status: "failed", code: quotaDetail.code }
+  for (const tool_calls of [{}, 1, true, []]) {
+    const message = { message: quotaDetail.message, tool_calls }
+    for (const payload of [
+      { error: quotaDetail, choices: [{ message }] },
+      { choices: [{ ...choice, message }] },
+      { choices: [{ error: quotaDetail, message }] },
+    ]) {
+      await expectRejectedTurn("chat", Response.json(payload), quotaReason)
+      await expectRejectedTurn("chat", new Response(sse([payload])), quotaReason)
+    }
+  }
+})
+
+const brokenCalls = [
+  { layer: "调用列表", values: [false, 0, true, "oops", "", {}] },
+  { layer: "调用成员", values: [null, false, 1, "a", [1]].map(value => [value]) },
+  { layer: "函数对象", values: [null, false, 1, "a", [1]].map(value => [{ function: value }]) },
+  { layer: "分片字段", values: [{ index: -1 }, { id: 1 }, { type: "unknown" }, { function: { name: 0 } }].map(value => [value]) },
+]
+test.each(brokenCalls)("兼容接口的 $layer 损坏时不执行同批或先前的生图，优先显示脱敏说明", async ({ values }) => {
+  const valid = (await turn("chat", drawCall).json()).choices[0].message.tool_calls[0]
+  for (const invalid of values) for (const detail of [undefined, quotaDetail]) {
+    const reason = detail ? quotaReason : { kind: "server", serverMessage: undefined, message: "工具调用格式有误。" }
+    const events = [
+      { choices: [{ delta: { content: "前文", tool_calls: [valid] } }] },
+      { choices: [{ delta: { tool_calls: invalid, ...detail } }] },
+      { choices: [{ finish_reason: "stop" }] },
+    ]
+    await expectRejectedTurn("chat", new Response(sse(events)), reason, true)
+    const tool_calls = Array.isArray(invalid) ? [valid, ...invalid] : invalid
+    const payload = { ...detail, choices: [{ message: { tool_calls }, finish_reason: "tool_calls" }] }
+    await expectRejectedTurn("chat", Response.json(payload), reason)
+  }
+})
+
+test("兼容接口省略调用列表、null 或空数组的尾帧不影响合法分片和纯文字", async () => {
+  for (const tool_calls of [undefined, null, []]) {
+    const events = [
+      { choices: [{ delta: { tool_calls: [{ index: 0, id: "s", type: "function" }] } }] },
+      { choices: [{ delta: { tool_calls: [{ index: 0, function: { name: "web_run", arguments: web.arguments } }] } }] },
+      { choices: [{ delta: { tool_calls }, finish_reason: "tool_calls" }] },
+    ]
+    const reply = Response.json({ choices: [{ message: { content: "回答", tool_calls }, finish_reason: "stop" }] })
+    const post = vi.fn().mockResolvedValueOnce(new Response(sse(events))).mockResolvedValueOnce(reply)
+    const search = vi.fn(async () => Response.json({ output: "结果" }))
+    const chunks = await collect(streamChatCompletions(options({ protocol: "chat" }), post, search))
+    expect(search).toHaveBeenCalledOnce()
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(chunks.at(-1)).toEqual({ text: "回答" })
+  }
+})
+
+test.each(["stop", "tool_calls"])("兼容接口进行中的分片以 %s 正常结束仍执行一次", async finish_reason => {
+  const events = [
+    { status: "in_progress", choices: [{ delta: { tool_calls: [{
+      index: 0, id: "s", type: "function", status: "in_progress", function: { name: "web_run", arguments: web.arguments },
+    }] } }] },
+    { status: "completed", choices: [{ finish_reason }] },
+  ]
+  const post = vi.fn().mockResolvedValueOnce(new Response(sse(events))).mockResolvedValueOnce(turn("chat"))
+  const search = vi.fn(async () => Response.json({ output: "结果" }))
+  const chunks = await collect(streamChatCompletions(options({ protocol: "chat" }), post, search))
+  expect(search).toHaveBeenCalledOnce()
+  expect(post).toHaveBeenCalledTimes(2)
+  expect(chunks.at(-1)).toEqual({ text: "回答" })
+})
+
+test.each(["length", "content_filter", "error"])("兼容接口工具调用已因 %s 中断，后续正常结束仍禁止执行", async finish_reason => {
+  const payload = await turn("chat", drawCall).json()
+  const call = { choices: [{ delta: payload.choices[0].message }] }
+  const interrupted = { ...quotaDetail, choices: [{ finish_reason }] }
+  const prefix = { choices: [{ delta: { content: "前文" } }] }
+  for (const finish of ["stop", "tool_calls"]) for (const chunks of [[call, interrupted], [interrupted, call]]) {
+    const events = [prefix, ...chunks, { choices: [{ finish_reason: finish }] }]
+    await expectRejectedTurn("chat", new Response(sse(events)), quotaReason, true)
+  }
+  // 只有文字、没有调用时保留原先的结束和 EOF 处理。
+  for (const events of [[prefix], [prefix, { choices: [{ finish_reason }] }]]) {
+    const post = vi.fn(async () => new Response(sse(events)))
+    expect(await collect(streamChatCompletions(options({ protocol: "chat" }), post, vi.fn()))).toEqual([{ text: "前文" }])
+    expect(post).toHaveBeenCalledOnce()
+  }
+})
+
+test.each(["added", "done", "completed"])("Responses 函数在 %s 明确终止，后续完成项不能恢复调用", async phase => {
+  for (const status of terminalStatuses) for (const before of [true, false]) {
+    const item = { ...drawCall, ...quotaDetail, status }
+    const events: object[] = before ? [{ type: "response.output_text.delta", delta: "前文" }] : []
+    if (phase !== "completed") events.push({ type: "response.output_item." + phase, output_index: 1, item })
+    events.push(complete(searchCall, phase === "completed" ? item : { ...drawCall, status: "completed" }))
+    await expectRejectedTurn("responses", new Response(sse(events)), quotaReason, before)
+  }
+})
+
+test("Responses 函数拒绝说明与错误码分在事件和函数项中时合并，未完成的项不执行", async () => {
+  const item = { ...drawCall, code: quotaDetail.code }
+  for (const failure of [{ item: { ...item, status: "incomplete" } }, { item, status: "cancelled" }]) {
+    const events = [
+      { type: "response.output_item.done", output_index: 0, message: quotaDetail.message, ...failure },
+      complete({ ...drawCall, status: "completed" }),
+    ]
+    await expectRejectedTurn("responses", new Response(sse(events)), quotaReason)
+  }
+})
+
+test.each(["delta", "done"])("Responses 函数参数 %s 分片报告终止后不可恢复执行", async phase => {
+  for (const status of terminalStatuses) {
+    const failed = { status, code: "context_length_exceeded", message: "上下文限制 sk-test-dummy" }
+    for (const failure of [failed, { response: failed }]) {
+      const events = [
+        { type: "response.output_text.delta", delta: "前文" },
+        { type: "response.output_item.added", output_index: 0, item: { ...drawCall, status: "in_progress", arguments: "" } },
+        { type: "response.function_call_arguments." + phase, output_index: 0, arguments: drawCall.arguments, ...failure },
+        complete({ ...drawCall, status: "completed" }),
+      ]
+      await expectRejectedTurn("responses", new Response(sse(events)),
+        { kind: "context", serverMessage: "上下文限制 [已隐藏]" }, true)
+    }
+  }
+})
+
+test("独立搜索回退后函数参数流报告失败，单独保留函数错误，不按搜索失败重发", async () => {
+  for (const type of ["response.function_call_arguments.delta", "response.function_call_arguments.done"]) {
+    const post = vi.fn().mockResolvedValueOnce(responses(searchCall)).mockResolvedValueOnce(new Response(sse([
+      { type: "response.output_item.added", output_index: 0, item: { ...drawCall, status: "in_progress" } },
+      { type, output_index: 0, status: "failed", message: "function failed sk-dummy" },
+      complete({ ...drawCall, status: "completed" }),
+    ]))).mockResolvedValueOnce(responses(answer))
+    const search = vi.fn(async () => Response.json({ message: "未开放 sk-dummy" }, { status: 404 }))
+    const images = { generate: vi.fn(), edit: vi.fn() }
+    const chunks: ChatDelta[] = []
+    await expect(async () => {
+      for await (const chunk of streamResponses(options(), post, search, images)) chunks.push(chunk)
+    }).rejects.toMatchObject({ kind: "server", status: 200, serverMessage: "function failed [已隐藏]" })
+    expect(chunks.map(c => c.activity).join("")).toBe("独立搜索不可用：HTTP 404 未开放 [已隐藏]")
+    expect(search).toHaveBeenCalledOnce()
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(images.generate).not.toHaveBeenCalled()
+  }
+})
+
+test("Responses 完成事件或响应明确终止时保留说明，不执行残留调用", async () => {
+  for (const status of terminalStatuses) {
+    const final = complete(drawCall)
+    const failure = { status, ...quotaDetail }
+    const events = [{ ...final, ...failure }, { ...final, response: { ...final.response, ...failure } }]
+    for (const event of events) await expectRejectedTurn("responses", new Response(sse([event])), quotaReason)
+    await expectRejectedTurn("responses", Response.json({ output: [drawCall], ...failure }), quotaReason)
+  }
+})
+
+test("Responses 最终函数项拒绝时从响应或事件补全错误说明，保留原分类", async () => {
+  const rejected = { ...drawCall, code: quotaDetail.code, status: "cancelled" }
+  const response = { output: [rejected], message: quotaDetail.message }
+  await expectRejectedTurn("responses", Response.json(response), quotaReason)
+  for (const event of [
+    { type: "response.completed", response },
+    { ...complete(rejected), message: quotaDetail.message },
+  ]) await expectRejectedTurn("responses", new Response(sse([event])), quotaReason)
+})
+
 test.each(protocols.flatMap(protocol => [refused, failedStatus].map(failure => ({ protocol, failure }))))(
   "$protocol 独立搜索、生图、改图的明确拒绝不会当成成功或空结果（$failure）", async ({ protocol, failure }) => {
     const stream = protocol === "chat" ? streamChatCompletions : streamResponses

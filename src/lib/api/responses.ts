@@ -1,6 +1,6 @@
 import { ApiError, type ChatDelta, type ChatRequest } from "@/lib/types"
 import type { ImageEndpoints } from "./images"
-import { apiError, isAbortError, isFailure, networkError, readJson, ReportedNetworkError, responseError, type FailureFields } from "./errors"
+import { apiError, isAbortError, isCallFailure, isFailure, networkError, readJson, ReportedNetworkError, responseError, type FailureFields } from "./errors"
 import { sourceLink } from "./search"
 import { readEvents } from "./sse"
 import { createToolRun, inOutputOrder, maxRounds, mergeArguments, replayCall, type Post } from "./tools"
@@ -97,15 +97,13 @@ function messageParts(item: Item) {
   return Array.isArray(item.content) ? item.content.filter(Boolean) : []
 }
 
-function checkCall(item: Item, status: number, final = false) {
-  if (item.type !== "function_call") return
-  if (isFailure(item)) {
-    const error = apiError(item, status)
-    if (error.serverMessage || item.status !== "failed") throw error
-  }
-  if (item.status === "failed" || final && item.status && item.status !== "completed") {
-    throw new ApiError("server", "工具调用未完整返回，请重试。", status)
-  }
+function checkCall(item: Item | undefined, status: number, event: Event, final = false) {
+  if (item?.type !== "function_call" && !event.type?.startsWith("response.function_call_arguments.")) return
+  const unfinished = final && item?.status && item.status !== "completed"
+  if (!unfinished && !isCallFailure(item) && !isCallFailure(event) && !isCallFailure(event.response)) return
+  const error = apiError(item, status, event.response, event)
+  if (error.serverMessage) throw error
+  throw new ApiError("server", "工具调用未完整返回，请重试。", status)
 }
 
 // 渠道可能只在中途提供来源。逐条收集，以同一编号的失败状态覆盖先前的搜索进度。
@@ -188,7 +186,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
     let output: Item[] = []
     let text = ""
     let reasoning = false
-    let completed = false
+    let completed: Event | undefined
     let rejected = false
     let searching = false
     let res: Response | undefined
@@ -198,6 +196,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
       res = await post(body)
       for await (const event of events(res, signal)) {
         const type = event.type
+        checkCall(event.item, res.status, event)
         const hosted = type?.startsWith("response.web_search_call.") ||
           type?.startsWith("response.output_item.") && event.item?.type === "web_search_call"
         const response = event.response
@@ -210,8 +209,11 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
           }
           throw error
         }
-        if (type === "response.incomplete" || type === "response.cancelled" ||
-            type === "response.completed" && event.response?.status && event.response.status !== "completed") {
+        if (type === "response.incomplete" || type === "response.cancelled" || type === "response.canceled" ||
+            !hosted && (isCallFailure(event) || isCallFailure(response)) ||
+            type === "response.completed" && response?.status && response.status !== "completed") {
+          const error = apiError(response, res.status, event)
+          if (error.serverMessage) throw error
           throw new ApiError("server", "回复未完成，已保留收到的内容。", res.status)
         }
         if (typeof event.delta === "string" && event.delta) {
@@ -240,10 +242,9 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
           searching = false
           yield { searching: "" }
         }
-        if (event.item) checkCall(event.item, res.status)
         collect(items, event)
         if (type === "response.completed") {
-          completed = true
+          completed = event
           const final = event.response?.output
           if (final !== undefined && !Array.isArray(final)) throw new ApiError("server", "对话响应格式有误。", res.status)
           // 只有缺失或明确的空数组才沿用分片。损坏项保留位置，禁止恢复该位置的旧调用。
@@ -258,7 +259,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
       for (const [index, item] of output.entries()) {
         if (item.type === "web_search_call") searchRound.record(res.status, item, undefined, index)
       }
-      for (const item of output) checkCall(item, res.status, true)
+      for (const item of output) checkCall(item, res.status, completed, true)
     } catch (cause) {
       if (signal.aborted || isAbortError(cause) || cause instanceof ApiError && cause.kind === "auth" ||
           searchRound.confirmed()) throw cause
