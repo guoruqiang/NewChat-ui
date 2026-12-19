@@ -65,10 +65,17 @@ function savePreference(name: string, value: string) {
 const disabledTools = () => preference("tools")
 const imageOverride = () => preference("image-model")
 export const getImageModel = () => imageOverride().trim() || site.imageModel
+// 搜索方式：空值先试独立搜索接口，builtin 直接用对话接口自带的搜索。
+export const getSearchMode = () => preference("search-mode")
+export const setSearchMode = (mode: "" | "builtin") => savePreference("search-mode", mode)
 
 function setToolEnabled(id: ToolId, enabled: boolean) {
   const disabled = disabledTools().split(",")
   savePreference("tools", tools.filter(tool => tool === id ? !enabled : disabled.includes(tool)).join(","))
+}
+
+export function useSearchMode() {
+  return { value: useSyncExternalStore(subscribe, getSearchMode), setValue: setSearchMode }
 }
 
 export function useImageModel() {
@@ -78,7 +85,7 @@ export function useImageModel() {
 
 export function useToolPreferences() {
   const disabled = useSyncExternalStore(subscribe, disabledTools).split(",")
-  const temporary = ["tools", "image-model"].some(name => memory.has(storageKey(name) ?? ""))
+  const temporary = ["tools", "image-model", "search-mode"].some(name => memory.has(storageKey(name) ?? ""))
   return { disabled, setToolEnabled, temporary }
 }
 

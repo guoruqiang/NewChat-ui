@@ -25,7 +25,7 @@ test("并行扫描件合计按每份原件和压缩页中较大的值复核，�
 })
 
 test("文本按保留的原始字节计算比例，Word 按字符计算", async () => {
-  const value = "a".repeat(textLimit) + "稻".repeat(textLimit)
+  const value = "a".repeat(textLimit()) + "稻".repeat(textLimit())
   const signal = new AbortController().signal
   const result = await readDocument(new File([value], "记录.txt"), signal)
   expect(truncatedLabel(result.info)).toBe("已截取前 25%")
@@ -66,20 +66,20 @@ test.each([
 })
 
 test("超长文档截断且保留完整字符，在附件内容里标记截断", async () => {
-  const body = "文".repeat(textLimit - 1) + "🌱"
+  const body = "文".repeat(textLimit() - 1) + "🌱"
   expect(limitText(body)).toBe(body)
   const pending = await add(adapter, new File([body + "不应发送"], 'a"<.txt'))
   const part = (await adapter.send(pending)).content[0]
   expect(part.type).toBe("text")
   if (part.type === "text") {
-    expect(part.text).toContain(body + "\n\n[" + truncationNote + "]")
+    expect(part.text).toContain(body + "\n\n[" + truncationNote() + "]")
     expect(part.text).not.toContain("不应发送")
     expect(part.text).not.toContain('a"<')
   }
 })
 
 test("PDF 和 Word 解析后沿用同一个长度上限和提示", async () => {
-  const body = "田".repeat(textLimit + 3)
+  const body = "田".repeat(textLimit() + 3)
   vi.doMock("./pdf", () => ({ readPdf: async () => ({
     text: limitText(body), info: { pages: 2, characters: body.length },
   }) }))
@@ -88,7 +88,7 @@ test("PDF 和 Word 解析后沿用同一个长度上限和提示", async () => {
     for (const name of ["报告.pdf", "报告.docx"]) {
       const pending = await add(adapter, new File(["模拟文档"], name))
       const part = (await adapter.send(pending)).content[0]
-      expect(part).toMatchObject({ type: "text", text: expect.stringContaining(truncationNote) })
+      expect(part).toMatchObject({ type: "text", text: expect.stringContaining(truncationNote()) })
     }
   } finally {
     vi.doUnmock("./pdf")
@@ -131,4 +131,13 @@ test("移除解析中的附件会取消读取，取消发送时不会生成消�
   await expect(adapter.send(ready, { signal: AbortSignal.abort() })).rejects.toMatchObject({
     name: "AbortError",
   })
+})
+
+test("默认上限 40 万字符，一篇十几万字符的文献整篇保留且不提示截取", async () => {
+  const { parseSite } = await import("@/config/site")
+  expect(parseSite({ apiBase: "https://api.example.test" }, "https://api.example.test").maxDocumentChars).toBe(400_000)
+  // 测试环境把上限设为 6 万。小于上限的正文原样返回，不带截取说明。
+  const body = "稻".repeat(textLimit() - 1)
+  expect(limitText(body)).toBe(body)
+  expect(limitText(body)).not.toContain("已截取")
 })

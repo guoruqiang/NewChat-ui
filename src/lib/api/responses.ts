@@ -98,6 +98,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
     let text = false
     let reasoning = false
     let completed = false
+    let hosted = false
     for await (const event of events(await post({ ...base, input: tools.replay(base.input), ...tools.parameters() }), signal)) {
       if (event.error || event.type === "error") throw apiError(event)
       if (event.type === "response.failed" || event.response?.error) throw apiError(event.response)
@@ -118,6 +119,15 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
       }
       const source = citation(event.annotation)
       if (source) yield { source }
+      // 对话接口自带的搜索由上游执行，这里只显示进度。
+      if (type?.startsWith("response.web_search_call.") || event.item?.type === "web_search_call") {
+        tools.searched()
+        if (!hosted && !text) {
+          hosted = true
+          yield { searching: "网页" }
+        }
+      }
+      if (hosted && (text || type === "response.completed")) yield { searching: "" }
       collect(items, event)
       if (type === "response.completed") {
         completed = true
@@ -128,6 +138,8 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
     if (signal.aborted) return
     if (!completed) throw new ApiError("server", "对话未完整返回，请重试或检查模型的对话接口。")
     if (!output.length) output = [...items.values()]
+    if (output.some(item => item.type === "web_search_call")) tools.searched()
+    if (hosted) yield { searching: "" }
     const calls = output.filter(item => item.type === "function_call")
     if (calls.some(call => call.status && call.status !== "completed")) {
       throw new ApiError("server", "工具调用未完整返回，请重试。")
@@ -160,7 +172,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
     const results = yield* tools.execute(calls, round)
     for (const { id: _id, ...item } of output) {
       if (item.type === "function_call") base.input.push(replayCall(item))
-      else if (item.type === "message" || item.type === "reasoning") base.input.push(item)
+      else if (item.type === "message" || item.type === "reasoning" || item.type === "web_search_call") base.input.push(item)
     }
     for (const result of results) base.input.push({ type: "function_call_output", ...result })
   }

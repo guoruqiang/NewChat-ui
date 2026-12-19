@@ -142,7 +142,7 @@ test("兼容接口每次提问最多四轮，对话请求达到上限时不再�
   expect(search).toHaveBeenCalledTimes(3)
 })
 
-test("兼容接口按编号拼接交错的调用，保留本轮思考，搜索异常只回传简短提示并继续回答", async () => {
+test("兼容接口按编号拼接交错的调用，保留本轮思考，搜索异常显示并回传状态码和服务端说明后继续回答", async () => {
   const post = vi.fn().mockResolvedValueOnce(new Response(sse([
     { choices: [{ delta: { reasoning_content: "核对", tool_calls: [
       { index: 0, id: "s", type: "function", function: { name: "web_", arguments: web.arguments.slice(0, 3) } },
@@ -153,19 +153,20 @@ test("兼容接口按编号拼接交错的调用，保留本轮思考，搜索�
       { index: 0, function: { name: "run", arguments: web.arguments.slice(3) } },
     ] }, finish_reason: "tool_calls" }] },
   ]))).mockResolvedValueOnce(Response.json({ choices: [{ message: { content: "继续回答" } }] }))
-  const search = vi.fn(async () => Response.json({ error: "服务内部信息" }, { status: 500 }))
+  const search = vi.fn(async () => Response.json({ error: { message: "upstream overloaded sk-leak-123 (request id: abc)" } }, { status: 500 }))
   const result = await collect(streamChatCompletions(options({ protocol: "chat" }), post, search))
-  expect(result).toContainEqual({ searching: "", activity: "联网搜索不可用" })
+  expect(result).toContainEqual({ searching: "", activity: "联网搜索不可用：HTTP 500 upstream overloaded [已隐藏]" })
   expect(result.at(-1)).toEqual({ text: "继续回答" })
   const body = post.mock.calls[1][0]
   expect(body.messages.slice(-3)).toMatchObject([
     { role: "assistant", reasoning_content: "核对", tool_calls: [
       { id: "s", function: { name: "web_run", arguments: web.arguments } }, { id: "c", function: { name: count.name, arguments: count.arguments } },
     ] },
-    { role: "tool", tool_call_id: "s", content: expect.stringContaining("HTTP 500") },
+    { role: "tool", tool_call_id: "s", content: expect.stringContaining("HTTP 500 upstream overloaded") },
     { role: "tool", tool_call_id: "c", content: expect.stringContaining("共 3 个字符") },
   ])
-  expect(JSON.stringify(body)).not.toContain("服务内部信息")
+  // 密钥和请求编号不显示，也不回传给模型。
+  expect(JSON.stringify(body)).not.toMatch(/sk-leak|request id/)
 })
 
 test("兼容接口在调用流被截断时不执行任何函数", async () => {
@@ -243,4 +244,80 @@ test("两个接口收到旧名称时，声明和回放统一为 web_run，保留
     { role: "tool", tool_call_id: "s", content: "天气结果" },
   ])
   expect(search).toHaveBeenCalledTimes(2)
+})
+
+// 负责人的渠道对 /v1/alpha/search 返回这段内容。
+const unsupported = () => Response.json(
+  { error: { code: "invalid_request", message: "channel does not support /v1/alpha/search (request id: 20261219)", type: "new_api_error" } },
+  { status: 500 },
+)
+const hostedCall = { type: "web_search_call", id: "ws_1", status: "completed" }
+const cited = { type: "message", content: [{ type: "output_text", text: "今天晴", annotations: [
+  { type: "url_citation", url: "https://weather.example.test/today", title: "今日天气" },
+] }] }
+
+test("渠道不支持独立搜索接口时，改用对话接口自带的搜索续答并通知界面记住，不显示不可用", async () => {
+  const post = vi.fn().mockResolvedValueOnce(responses(web)).mockResolvedValueOnce(responses(hostedCall, cited))
+  const search = vi.fn(async () => unsupported())
+  const onSearchMode = vi.fn()
+  const result = await collect(streamResponses(options({ onSearchMode }), post, search))
+  expect(search).toHaveBeenCalledOnce()
+  expect(onSearchMode).toHaveBeenCalledExactlyOnceWith("builtin")
+  expect(result.some(delta => delta.activity?.includes("不可用"))).toBe(false)
+  expect(result).toContainEqual({ text: "今天晴" })
+  expect(result).toContainEqual({ source: { url: "https://weather.example.test/today", title: "今日天气" } })
+  // 第一轮声明函数工具，第二轮换成自带搜索，不再声明 web_run。
+  expect(post.mock.calls[0][0].tools.map((tool: { name?: string }) => tool.name)).toContain("web_run")
+  const second = post.mock.calls[1][0]
+  expect(second.tools).toContainEqual({ type: "web_search" })
+  expect(second.tools.some((tool: { name?: string }) => tool.name === "web_run")).toBe(false)
+  expect(second.input.at(-1)).toMatchObject({ type: "function_call_output", call_id: "s", output: expect.stringContaining("自带的搜索") })
+})
+
+test("已记住使用自带搜索时不再请求独立接口，自动模式不强制，指定搜索时强制并以搜索记录确认", async () => {
+  const search = vi.fn()
+  const auto = vi.fn().mockResolvedValueOnce(responses(answer))
+  await collect(streamResponses(options({ builtinSearch: true }), auto, search))
+  expect(auto.mock.calls[0][0].tools).toContainEqual({ type: "web_search" })
+  expect(auto.mock.calls[0][0]).not.toHaveProperty("tool_choice")
+
+  const forced = vi.fn().mockResolvedValueOnce(responses(hostedCall, cited))
+  const result = await collect(streamResponses(options({ builtinSearch: true, requiredTools: ["web_search"] }), forced, search))
+  expect(forced.mock.calls[0][0]).toMatchObject({ tools: [{ type: "web_search" }], tool_choice: { type: "web_search" } })
+  expect(result).toContainEqual({ text: "今天晴" })
+
+  // 指定了搜索但上游没有搜索记录，仍然报错，避免把未联网的回答当成已联网。
+  const skipped = vi.fn().mockResolvedValueOnce(responses(answer))
+  await expect(collect(streamResponses(options({ builtinSearch: true, requiredTools: ["web_search"] }), skipped, search)))
+    .rejects.toThrow("渠道未调用搜索工具")
+  expect(search).not.toHaveBeenCalled()
+})
+
+test("自带搜索以流式返回时显示进度，开始输出正文后清除", async () => {
+  const post = vi.fn().mockResolvedValueOnce(new Response(sse([
+    { type: "response.output_item.added", output_index: 0, item: { type: "web_search_call", id: "ws_1", status: "in_progress" } },
+    { type: "response.web_search_call.searching", output_index: 0, item_id: "ws_1" },
+    { type: "response.output_item.done", output_index: 0, item: hostedCall },
+    { type: "response.output_text.delta", delta: "今天晴" },
+    { type: "response.completed", response: { status: "completed", output: [hostedCall, cited] } },
+  ]), { headers: { "content-type": "text/event-stream" } }))
+  const result = await collect(streamResponses(options({ builtinSearch: true, requiredTools: ["web_search"] }), post))
+  const progress = result.filter(delta => delta.searching !== undefined).map(delta => delta.searching)
+  expect(progress[0]).toBe("网页")
+  expect(progress.at(-1)).toBe("")
+  expect(result).toContainEqual({ text: "今天晴" })
+})
+
+test("兼容接口没有自带搜索，独立接口不支持时显示渠道返回的原因并继续回答", async () => {
+  const post = vi.fn().mockResolvedValueOnce(Response.json({ choices: [{
+    message: { tool_calls: [{ id: "s", type: "function", function: { name: "web_run", arguments: web.arguments } }] },
+    finish_reason: "tool_calls",
+  }] })).mockResolvedValueOnce(Response.json({ choices: [{ message: { content: "继续回答" } }] }))
+  const onSearchMode = vi.fn()
+  const result = await collect(streamChatCompletions(options({ protocol: "chat", onSearchMode }), post, async () => unsupported()))
+  expect(onSearchMode).not.toHaveBeenCalled()
+  expect(result).toContainEqual({
+    searching: "", activity: "联网搜索不可用：HTTP 500 channel does not support /v1/alpha/search",
+  })
+  expect(result.at(-1)).toEqual({ text: "继续回答" })
 })

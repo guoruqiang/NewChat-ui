@@ -13,7 +13,7 @@ import { Switch } from "@/components/ui/switch"
 import { compareVersions, defaultModelFilters, gptVersion, modelVendor, type ModelFilters } from "@/config/models"
 import { useModelCatalog, type CatalogModel } from "@/lib/model-catalog"
 import type { Session } from "@/lib/types"
-import { useImageModel, useToolPreferences } from "@/lib/chat-options"
+import { useImageModel, useSearchMode, useToolPreferences } from "@/lib/chat-options"
 import { cn } from "@/lib/utils"
 import { site } from "@/config/site"
 
@@ -26,6 +26,7 @@ const toolLabels = [
 
 function ToolSettings() {
   const imageModel = useImageModel()
+  const searchMode = useSearchMode()
   const { disabled, setToolEnabled, temporary } = useToolPreferences()
   return (
     <fieldset className="mb-4 min-w-0 border-b pb-3">
@@ -38,6 +39,14 @@ function ToolSettings() {
           </label>
         ))}
       </div>
+      <label className="flex min-h-10 cursor-pointer items-center justify-between gap-2 text-sm">
+        使用对话接口自带的搜索
+        <Switch checked={searchMode.value === "builtin"}
+          onCheckedChange={on => searchMode.setValue(on ? "builtin" : "")} />
+      </label>
+      <p className="text-muted-foreground text-xs">
+        关闭时先请求独立搜索接口（/v1/alpha/search），渠道不支持时自动打开此项。兼容接口（/v1/chat/completions）只能用独立搜索接口。
+      </p>
       <label className="mt-1 flex items-center justify-between gap-3 text-sm">
         图像模型
         <Input className="h-8 w-2/3" value={imageModel.value} placeholder={imageModel.placeholder}

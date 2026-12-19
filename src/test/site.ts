@@ -6,4 +6,6 @@ export const testConfig = {
   defaultModel: "gpt-6.3-astra",
   visionModels: ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.1-sol"],
   quotaDisplayType: "CNY",
+  // 测试用较小的提取上限，避免为验证截取而生成几十万字符的文件。
+  maxDocumentChars: 60_000,
 }

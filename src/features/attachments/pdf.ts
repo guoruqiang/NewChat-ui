@@ -111,6 +111,7 @@ export function readPdf(file: File, signal: AbortSignal, vision = false,
   return withPdf(file, signal, async pdf => {
     let text = ""
     let characters = 0
+    const limit = textLimit()
     for (let index = 1; index <= pdf.numPages; index++) {
       signal.throwIfAborted()
       const page = await pdf.getPage(index)
@@ -122,12 +123,12 @@ export function readPdf(file: File, signal: AbortSignal, vision = false,
           .trim()
         if (!body) continue
         const separator = characters ? "\n\n" : ""
-        const prefix = body.slice(0, (textLimit + 1) * 2)
+        const prefix = body.slice(0, (limit + 1) * 2)
         text += separator + prefix
         const next = characters + separator.length + countCharacters(prefix)
-        if (next > textLimit) {
-          const readPages = characters + separator.length >= textLimit && index > 1 ? index - 1 : index
-          return { text: limitText(text), info: { characters: textLimit, pages: pdf.numPages, readPages,
+        if (next > limit) {
+          const readPages = characters + separator.length >= limit && index > 1 ? index - 1 : index
+          return { text: limitText(text), info: { characters: limit, pages: pdf.numPages, readPages,
             percent: percentage(readPages, pdf.numPages) } }
         }
         characters = next

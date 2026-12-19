@@ -3,7 +3,7 @@
 import { useContext, useEffect, useInsertionEffect, useLayoutEffect, useRef, useState, type FC } from "react"
 import { XIcon } from "lucide-react"
 import { useImageSupport, noImages } from "@/features/attachments/models"
-import { emptyPdf, truncationNote, type DocumentMeta } from "@/features/attachments/limits"
+import { emptyPdf, type DocumentMeta } from "@/features/attachments/limits"
 import { useAui, useAuiEvent, useAuiState } from "@assistant-ui/react"
 import { useComposerAddAttachment } from "@assistant-ui/core/react"
 import { openComposerFilePicker } from "@assistant-ui/core/internal"
@@ -40,17 +40,6 @@ function AttachmentNotice({ vision }: { vision: boolean }) {
   const hasImage = useAuiState((s) => s.composer.attachments.some((a) => a.type === "image"))
   const hasScan = useAuiState(s => s.composer.attachments.some(a =>
     a.type === "document" && ((a as DocumentMeta).info?.scanned || a.content?.some(p => p.type === "image"))))
-  const truncated = useAuiState((s) =>
-    s.composer.attachments
-      .filter((a) =>
-        a.content?.some(
-          (part) => part.type === "text" && part.text.endsWith(`[${truncationNote}]\n</attachment>`),
-        ),
-      )
-      .map((a) => a.name)
-      .join("、"),
-  )
-
   useAuiEvent("composer.attachmentAddError", (event) => {
     if (event.attachmentId) {
       if (event.message.includes("上限")) setProblem(event.message)
@@ -85,11 +74,6 @@ function AttachmentNotice({ vision }: { vision: boolean }) {
             </button>
           )}
         </div>
-      )}
-      {truncated && (
-        <p role="status" className="text-muted-foreground px-2 text-sm wrap-anywhere">
-          {truncated}　{truncationNote}
-        </p>
       )}
     </>
   )

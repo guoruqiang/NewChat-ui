@@ -1,7 +1,8 @@
 import { site } from "@/config/site"
 
-export const textLimit = 60_000
-export const truncationNote = `文件较长，已截取前 ${textLimit} 个字符。`
+// 提取文字的上限来自站点配置，默认 40 万字符，一般的论文和学位论文可以整篇发送。
+export const textLimit = () => site.maxDocumentChars
+export const truncationNote = () => `文件较长，已截取前 ${textLimit()} 个字符。`
 export const emptyPdf = "没有提取到文字。如果是扫描版 PDF，请把页面转成图片后上传。"
 
 export class AttachmentError extends Error {}
@@ -57,12 +58,13 @@ export function truncatedLabel(info?: DocumentInfo) {
 
 // 按 Unicode 码点计数，避免把生僻字或表情截成半个字符。
 export function limitText(text: string) {
-  if (text.length <= textLimit) return text
+  const limit = textLimit()
+  if (text.length <= limit) return text
   let end = 0
-  let remaining = textLimit
+  let remaining = limit
   for (const character of text) {
     end += character.length
     if (--remaining === 0) break
   }
-  return end === text.length ? text : `${text.slice(0, end)}\n\n[${truncationNote}]`
+  return end === text.length ? text : `${text.slice(0, end)}\n\n[${truncationNote()}]`
 }

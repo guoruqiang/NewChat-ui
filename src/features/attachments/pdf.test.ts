@@ -55,13 +55,13 @@ test("模型不支持图片时提示扫描件改传图片", async () => {
 })
 
 test("达到截断上限后按已读页数显示比例，保留完整非 BMP 字符", async () => {
-  const getPage = vi.fn(async () => mockPage("🌾".repeat(textLimit + 1)))
+  const getPage = vi.fn(async () => mockPage("🌾".repeat(textLimit() + 1)))
   getDocument.mockReturnValue({ promise: Promise.resolve({ numPages: 8, getPage }), destroy: vi.fn() })
   const { text, info } = await readPdf(file, new AbortController().signal)
   expect(getPage).toHaveBeenCalledTimes(1)
-  expect(info).toMatchObject({ characters: textLimit, readPages: 1, pages: 8, percent: 12.5 })
+  expect(info).toMatchObject({ characters: textLimit(), readPages: 1, pages: 8, percent: 12.5 })
   expect(truncatedLabel(info)).toBe("已截取前 12.5%（前 1/8 页）")
-  expect(text.startsWith("🌾".repeat(textLimit) + "\n\n[")).toBe(true)
+  expect(text.startsWith("🌾".repeat(textLimit()) + "\n\n[")).toBe(true)
 })
 
 test("支持直读的扫描件优先使用原件，不渲染图片", async () => {

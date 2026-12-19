@@ -111,11 +111,12 @@ export function parseSite(data: unknown, origin: string) {
     quotaPerUnit: positive("quotaPerUnit", 500_000),
     quotaDisplayType: currency,
     usdExchangeRate: positive("usdExchangeRate", 1),
-    imageModel: text("imageModel") || "gpt-image-1",
+    imageModel: text("imageModel") || "gpt-image-2.6-flare",
     pdfModels: new Set<string>(pdfModels.map(id => id.trim())),
     maxPdfMB: positive("maxPdfMB", 10),
     maxPdfPages: pages("maxPdfPages", 50),
     maxScanPages: pages("maxScanPages", 10),
+    maxDocumentChars: pages("maxDocumentChars", 400_000),
   }
 }
 

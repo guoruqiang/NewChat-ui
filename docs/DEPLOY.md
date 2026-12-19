@@ -41,11 +41,12 @@ npm run test:browser
 | `quotaDisplayType` | `USD` | 可选 `USD` 或 `CNY` |
 | `usdExchangeRate` | `1` | 以人民币显示时采用的换算率 |
 | `cleanupLegacyWorker` | `false` | 仅在确认需注销本站旧版 `/serviceWorker.js` 注册时开启 |
-| `imageModel` | `gpt-image-1` | 图像生成和编辑共用的模型 ID，开发环境可用 `CHAT_IMAGE_MODEL` 覆盖 |
+| `imageModel` | `gpt-image-2.6-flare` | 图像生成和编辑共用的模型 ID，开发环境可用 `CHAT_IMAGE_MODEL` 覆盖 |
 | `pdfModels` | `[]` | 默认开启「直接读取 PDF」的模型 ID 数组。开发变量 `CHAT_PDF_MODELS` 用英文逗号分隔 |
 | `maxPdfMB` | `10` | 单份 PDF 直读的大小上限，正数，单位 MB。开发变量为 `CHAT_MAX_PDF_MB` |
 | `maxPdfPages` | `50` | 单份 PDF 直读的页数上限，正整数。开发变量为 `CHAT_MAX_PDF_PAGES` |
 | `maxScanPages` | `10` | 无文字层的 PDF 从首页起转为图片的页数上限，正整数。开发变量为 `CHAT_MAX_SCAN_PAGES` |
+| `maxDocumentChars` | `400000` | 每个文件提取文字的上限（字符数），超过才截取，正整数。开发变量为 `CHAT_MAX_DOCUMENT_CHARS` |
 
 地址字段接受 HTTPS 完整地址或本站绝对路径。本机调试还可使用回环地址的 HTTP 服务。不要包含用户名、密码、查询串或片段。配置加载或校验失败时，页面停止登录并提示检查配置。
 

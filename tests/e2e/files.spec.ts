@@ -2,7 +2,7 @@ import { buffer, text } from "node:stream/consumers"
 import { expect, type Page } from "@playwright/test"
 import { testConfig } from "../../src/test/site"
 import { openComposerMenu, selectCategory } from "./controls"
-import { home, loginLink, reply, test } from "./mock-api"
+import { home, loginLink, reply, site, test } from "./mock-api"
 import { makePdf } from "./fixtures"
 
 const sample = { name: "试验.txt", mimeType: "text/plain", buffer: Buffer.from("一份小麦试验记录") }
@@ -270,9 +270,9 @@ test("未发送时刷新仍可下载，缺少存储管理接口时只显示原�
 
 test("截断后的文档可复用，下载保留完整内容，篡改原件的备份不会追加任何记录", async ({ page, api }) => {
   await start(page)
-  const long = { ...sample, buffer: Buffer.from("A".repeat(60000) + "原件结尾") }
+  const long = { ...sample, buffer: Buffer.from("A".repeat(site.maxDocumentChars) + "原件结尾") }
   await upload(page, long)
-  await expect(page.getByText(/已截取前 60000/)).toBeVisible()
+  await expect(page.getByText(/已截取前 \d+(\.\d+)?%/)).toBeVisible()
   await send(page, "第一条")
   expect(api.chats[0]).not.toContain("原件结尾")
   await page.getByRole("button", { name: "新对话" }).click()

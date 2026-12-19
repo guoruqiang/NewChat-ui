@@ -76,6 +76,10 @@ export interface ChatRequest {
   searchInput?: readonly { role: "user" | "assistant"; text: string }[]
   imageModel?: string
   editableImages?: readonly { image: string; role: "user" | "assistant" }[]
+  /** 渠道没有独立搜索接口时，直接用对话接口自带的搜索。 */
+  builtinSearch?: boolean
+  /** 本次提问发现独立搜索接口不可用，通知界面记住。 */
+  onSearchMode?: (mode: "builtin") => void
 }
 
 export interface ChatDelta {

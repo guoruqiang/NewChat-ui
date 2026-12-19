@@ -1,8 +1,11 @@
 import { expect, type Page } from "@playwright/test"
-import { emptyPdf, textLimit, truncationNote } from "../../src/features/attachments/limits"
+import { emptyPdf } from "../../src/features/attachments/limits"
 import { makePdf, makeWord } from "./fixtures"
 import { expectUpload, openComposerMenu } from "./controls"
 import { home, site, test, type MockApi } from "./mock-api"
+
+const textLimit = site.maxDocumentChars
+const truncationNote = `文件较长，已截取前 ${textLimit} 个字符。`
 
 const example = [
   "**水稻试验**　收益为 $x^2$，对照组为 \\(a+b\\)。",
@@ -280,7 +283,8 @@ test("不支持图片的模型遇到扫描件和无效 Word 阻止发送，移�
     mimeType: "text/markdown",
     buffer: Buffer.from("稻".repeat(textLimit) + "多余内容"),
   })
-  await expect(page.getByText(truncationNote, { exact: false })).toBeVisible()
+  await expect(page.getByText(/已截取前 \d+(\.\d+)?%/)).toBeVisible()
+  await expect(page.getByText(truncationNote, { exact: false })).toHaveCount(0)
   await send.click()
   await expect(page.getByText("收到了。")).toBeVisible()
   await expect.poll(() => history(page)).toContain(truncationNote)

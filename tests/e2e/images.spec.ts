@@ -47,7 +47,7 @@ async function checkEdit(req: Request, expected: string) {
   expect(req.headers().authorization).toBe("Bearer sk-browser-test")
   const form = await new Response(new Uint8Array(req.postDataBuffer()!), { headers: { "content-type": type } }).formData()
   expect([...form.keys()]).toEqual(["model", "prompt", "image"])
-  expect(form.get("model")).toBe("gpt-image-1")
+  expect(form.get("model")).toBe("gpt-image-2.6-flare")
   expect(form.get("prompt")).toBe("把天空改成蓝色")
   const image = form.get("image") as File
   expect(image.type).toMatch(/^image\/(png|jpeg|webp)$/)
@@ -92,7 +92,7 @@ test("自动生成并展示图片，放大、下载、刷新后按编号编辑�
     const req = await sent
     expect(req.method()).toBe("POST")
     expect(req.headers().authorization).toBe("Bearer sk-browser-test")
-    expect(req.postDataJSON()).toEqual({ model: "gpt-image-1", ...params, n: 1 })
+    expect(req.postDataJSON()).toEqual({ model: "gpt-image-2.6-flare", ...params, n: 1 })
   } finally { release() }
   await expect(page.getByText("落日画好了。")).toBeVisible()
   await expect(page.getByText("正在生成图像")).toHaveCount(0)
@@ -162,10 +162,10 @@ test("手机编辑上传图片，引用绑定到用户附件，编辑后只回�
 for (const status of [403, 503]) {
   test("图像生成失败 " + status + " 提示不可用并正常续答", async ({ page }) => {
     const requests = await conversation(page, draw, answer("我可以先描述画面。"))
-    await page.route(generations, route => route.fulfill({ status, json: { error: "渠道内部信息" } }))
+    await page.route(generations, route => route.fulfill({ status, json: { error: { message: "渠道繁忙" } } }))
     await start(page)
     await ask(page, prompt)
-    await expect(page.getByText("图像生成不可用", { exact: true })).toBeVisible()
+    await expect(page.getByText(new RegExp("^图像生成不可用：HTTP " + status + " "))).toBeVisible()
     await expect(page.getByText("我可以先描述画面。")).toBeVisible()
     await expect(page.getByText("正在生成图像")).toHaveCount(0)
     const body = requests[1].postDataJSON()

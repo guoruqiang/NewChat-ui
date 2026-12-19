@@ -233,21 +233,21 @@ test("工具开关按账号隔离，原账号可重新启用自动搜索", async
 })
 
 for (const status of [403, 503]) {
-  test("搜索失败 " + status + " 提示联网搜索不可用并正常续答", async ({ page }) => {
+  test("搜索失败 " + status + " 显示状态码和原因并正常续答", async ({ page }) => {
     const requests: string[] = []
     await page.route(responses, route => {
       requests.push(route.request().postData()!)
       return route.fulfill({ json: { output: requests.length === 1 ? [webCall] : [answer("暂时无法核实最新信息，建议查看气象台公告。")] } })
     })
     await page.route(search, route => route.fulfill({
-      status, json: { error: { message: "不应显示或回传的服务端错误" } },
+      status, json: { error: { message: "上游繁忙 sk-leak-123" } },
     }))
     await page.goto(home)
     await (await openComposerMenu(page)).getByRole("menuitem", { name: "搜索网页" }).click()
     await ask(page, "查一下天气")
-    await expect(page.getByText("联网搜索不可用", { exact: true })).toBeVisible()
+    await expect(page.getByText(new RegExp("^联网搜索不可用：HTTP " + status + " "))).toBeVisible()
     await expect(page.getByText("暂时无法核实最新信息，建议查看气象台公告。")).toBeVisible()
-    await expect(page.getByText(/正在搜索|不应显示或回传/)).toHaveCount(0)
+    await expect(page.getByText(/正在搜索|sk-leak/)).toHaveCount(0)
     await expect(page.getByRole("alert")).toHaveCount(0)
     await expect(page.getByRole("button", { name: "账户菜单" })).toBeVisible()
     expect(requests).toHaveLength(2)
@@ -257,7 +257,7 @@ for (const status of [403, 503]) {
     })
     expect(body.tools).toMatchObject(automatic.slice(1))
     expect(body).not.toHaveProperty("tool_choice")
-    expect(requests[1]).not.toContain("不应显示或回传")
+    expect(requests[1]).not.toContain("sk-leak")
     if (status === 503) await screenshot(page, "unavailable")
   })
 }
@@ -377,4 +377,43 @@ test("连续追问沿用同一个搜索编号，新对话另用编号，搜索�
     { type: "message", role: "user", content: [{ type: "input_text", text: "第三次查询" }] },
   ])
   expect(other.input).toHaveLength(1)
+})
+
+test("渠道不支持独立搜索接口时改用对话接口自带的搜索，显示来源并记住，下次不再请求独立接口", async ({ page }) => {
+  const hosted = { type: "web_search_call", id: "ws_1", status: "completed" }
+  const cited = { type: "message", role: "assistant", content: [{ type: "output_text", text: "杨凌今天晴，气温 3 到 12 度。", annotations: [
+    { type: "url_citation", url: "https://weather.example.test/forecast", title: "气象台预报" },
+  ] }] }
+  const requests: string[] = []
+  let searches = 0
+  await page.route(responses, route => {
+    requests.push(route.request().postData()!)
+    const body = JSON.parse(requests.at(-1)!)
+    const builtin = body.tools.some((tool: { type: string }) => tool.type === "web_search")
+    return route.fulfill({ json: { output: builtin ? [hosted, cited] : [webCall] } })
+  })
+  await page.route(search, route => {
+    searches++
+    return route.fulfill({ status: 500, json: { error: {
+      code: "invalid_request", type: "new_api_error",
+      message: "channel does not support /v1/alpha/search (request id: 2026121917321989)",
+    } } })
+  })
+  await page.goto(home)
+  await expect(page.getByRole("combobox")).toBeVisible()
+  await ask(page, "今天发生了什么大事？")
+  await expect(page.getByText("杨凌今天晴，气温 3 到 12 度。")).toBeVisible()
+  await expect(page.getByRole("link", { name: /气象台预报/ })).toHaveAttribute("href", "https://weather.example.test/forecast")
+  await expect(page.getByText(/联网搜索不可用|正在搜索/)).toHaveCount(0)
+  expect(searches).toBe(1)
+  expect(requests).toHaveLength(2)
+  expect(JSON.parse(requests[1]).tools).toContainEqual({ type: "web_search" })
+
+  // 同一账号再次提问：直接用自带搜索，不再试独立接口。
+  await ask(page, "再查一次")
+  await expect.poll(() => requests.length).toBe(3)
+  expect(JSON.parse(requests[2]).tools).toContainEqual({ type: "web_search" })
+  expect(JSON.parse(requests[2]).tools.some((tool: { name?: string }) => tool.name === "web_run")).toBe(false)
+  expect(searches).toBe(1)
+  await screenshot(page, "builtin-search")
 })

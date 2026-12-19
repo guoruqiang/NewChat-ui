@@ -27,6 +27,7 @@ const numbers = {
   CHAT_MAX_PDF_MB: "maxPdfMB",
   CHAT_MAX_PDF_PAGES: "maxPdfPages",
   CHAT_MAX_SCAN_PAGES: "maxScanPages",
+  CHAT_MAX_DOCUMENT_CHARS: "maxDocumentChars",
 }
 const loopback = ["127.0.0.1", "::1", "::ffff:127.0.0.1"]
 

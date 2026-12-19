@@ -1,7 +1,7 @@
 import type { ChatModelAdapter, ThreadAssistantMessagePart, ThreadMessage } from "@assistant-ui/react"
 import { getSession } from "@/lib/api/session"
 import { modelCatalog } from "@/lib/model-catalog"
-import { getImageModel, requiredTools, toolOptions } from "@/lib/chat-options"
+import { getImageModel, getSearchMode, requiredTools, setSearchMode, toolOptions } from "@/lib/chat-options"
 import { readProjects } from "@/lib/projects"
 import { supportsImages } from "@/features/attachments/models"
 import { getChatSettings } from "@/features/assistants/settings"
@@ -75,6 +75,8 @@ export function createModelAdapter(projectId?: () => unknown): ChatModelAdapter 
         protocol: enabled.protocol,
         enabledTools: enabled.enabledTools,
         imageModel: getImageModel(),
+        builtinSearch: getSearchMode() === "builtin",
+        onSearchMode: setSearchMode,
         editableImages: enabled.image_generation ? editableImages(messages) : undefined,
         requiredTools: required,
         searchId: unstable_threadId || messages[0]?.id,

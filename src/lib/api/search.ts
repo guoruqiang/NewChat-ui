@@ -1,5 +1,5 @@
 import { ApiError, type ChatRequest } from "@/lib/types"
-import { apiError } from "./errors"
+import { responseError } from "./errors"
 
 // 只实现 Codex 的查询、打开、查找。部分模型保留了 web.run 并校验完整参数，客户端用普通函数名。
 const ref = { type: "string", description: "上次结果的引用编号，或完整的 HTTP/HTTPS 网址" }
@@ -86,7 +86,7 @@ export function sourceLink(value: unknown, title?: unknown) {
 }
 
 export async function readSearch(res: Response) {
-  if (!res.ok) throw apiError(null, res.status)
+  if (!res.ok) throw await responseError(res)
   const data = await res.json()
   if (data?.error || !nonblank(data?.output)) throw new ApiError("server", "搜索未返回可用内容。")
   const output: string = data.output

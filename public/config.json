@@ -22,9 +22,10 @@
   "quotaDisplayType": "USD",
   "usdExchangeRate": 1,
   "cleanupLegacyWorker": false,
-  "imageModel": "gpt-image-1",
+  "imageModel": "gpt-image-2.6-flare",
   "pdfModels": [],
   "maxPdfMB": 10,
   "maxPdfPages": 50,
-  "maxScanPages": 10
+  "maxScanPages": 10,
+  "maxDocumentChars": 400000
 }

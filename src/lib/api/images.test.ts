@@ -26,7 +26,7 @@ async function collect(stream: AsyncIterable<ChatDelta>) {
 test("图像模型默认值、空白、站点覆盖和错误类型", () => {
   const apiBase = "https://example.test"
   for (const imageModel of [undefined, " "]) {
-    expect(parseSite({ apiBase, imageModel }, apiBase).imageModel).toBe("gpt-image-1")
+    expect(parseSite({ apiBase, imageModel }, apiBase).imageModel).toBe("gpt-image-2.6-flare")
   }
   expect(parseSite({ apiBase, imageModel: "  channel-image " }, apiBase).imageModel).toBe("channel-image")
   expect(() => parseSite({ apiBase, imageModel: 42 }, apiBase)).toThrow(/imageModel/)
@@ -77,17 +77,19 @@ test("兼容接口的编辑失败不重传附件，不重复计费，保留本�
     message: { tool_calls: [{ id: "e1", type: "function", function: { name: edit.name, arguments: edit.arguments } }] },
     finish_reason: "tool_calls",
   }] })).mockResolvedValueOnce(Response.json({ choices: [{ message: { content: "给出修改建议" } }] }))
-  const endpoints = { generate: vi.fn(), edit: vi.fn(async () => Response.json({ error: "内部错误" }, { status: 429 })) }
+  const endpoints = { generate: vi.fn(), edit: vi.fn(async () => Response.json({ error: { message: "内部错误" } }, { status: 429 })) }
   const input = options({ protocol: "chat", requiredTools: ["image_generation"], editableImages: [{ role: "user", image }],
     messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: image } }, { type: "text", text: "改图" }] }] })
   const result = await collect(streamChatCompletions(input, post, vi.fn(), endpoints))
-  expect(result).toEqual([{ drawing: true }, { drawing: false, activity: "图像生成不可用" }, { text: "给出修改建议" }])
+  expect(result).toEqual([
+    { drawing: true }, { drawing: false, activity: "图像生成不可用：HTTP 429 请求过于频繁，请稍后再试。" }, { text: "给出修改建议" },
+  ])
   expect(endpoints.edit).toHaveBeenCalledOnce()
   expect(post.mock.calls[0][0].tools.map((it: { function: { name: string } }) => it.function.name))
     .toEqual(["generate_image", "edit_image"])
   const body = post.mock.calls[1][0]
   expect(body.messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "e1", content: expect.stringContaining("HTTP 429") })
-  expect(JSON.stringify(body)).not.toMatch(/base64|内部错误|generate_image/)
+  expect(JSON.stringify(body)).not.toMatch(/base64|generate_image/)
 })
 
 test("无效响应和不安全的地址不下载，交回错误后继续回答", async () => {
@@ -97,7 +99,7 @@ test("无效响应和不安全的地址不下载，交回错误后继续回答",
     const post = vi.fn().mockResolvedValueOnce(output(draw)).mockResolvedValueOnce(output(answer))
     const endpoints = { generate: async () => Response.json({ data: [item] }), edit: vi.fn() }
     const result = await collect(streamResponses(options(), post, undefined, endpoints))
-    expect(result).toContainEqual({ drawing: false, activity: "图像生成不可用" })
+    expect(result).toContainEqual({ drawing: false, activity: expect.stringMatching(/^图像生成不可用：/) })
     expect(result.at(-1)).toEqual({ text: "继续回答" })
   }
   expect(fetchMock).not.toHaveBeenCalled()
