@@ -11,6 +11,10 @@ export function networkError(error: unknown): ApiError {
   return new ApiError("network", "网络连接中断，请检查网络后重试。");
 }
 
+export function redactApiKey(message: string) {
+  return message.replace(/sk-[\x21-\x7e]+/gi, "[已隐藏]");
+}
+
 // HTTP 错误和流内错误共用 New API 的错误格式。
 export function apiError(payload: unknown, status?: number): ApiError {
   const detail = typeof payload === "object" && payload !== null && "error" in payload
@@ -18,25 +22,22 @@ export function apiError(payload: unknown, status?: number): ApiError {
     : payload;
   const error = typeof detail === "object" && detail !== null ? detail : {};
   const code = "code" in error ? error.code : undefined;
+  const message = "message" in error ? error.message : detail;
+  // 保留服务端说明供工具失败提示使用，和分类文案共用同一份脱敏后的内容。
+  const serverMessage = typeof message === "string" && message.trim()
+    ? redactApiKey(message)
+    : undefined;
 
-  if (status === 401) return new ApiError("auth", "登录已失效，请重新登录。", status);
+  if (status === 401) return new ApiError("auth", "登录已失效，请重新登录。", status, serverMessage);
   if (code === "insufficient_user_quota" || code === "pre_consume_token_quota_failed") {
-    return new ApiError("quota", "余额不足，请前往控制台充值。", status);
+    return new ApiError("quota", "余额不足，请前往控制台充值。", status, serverMessage);
   }
   if (status === 403 || code === "model_not_found") {
-    return new ApiError("model", "当前模型不可用，请切换模型后重试。", status);
+    return new ApiError("model", "当前模型不可用，请切换模型后重试。", status, serverMessage);
   }
-  if (status === 429) return new ApiError("rate", "请求过于频繁，请稍后再试。", status);
+  if (status === 429) return new ApiError("rate", "请求过于频繁，请稍后再试。", status, serverMessage);
 
-  const message = "message" in error ? error.message : detail;
-  return new ApiError(
-    "server",
-    // 某些上游把请求中的令牌带回错误信息。避免写入消息和历史记录。
-    typeof message === "string" && message.trim()
-      ? message.replace(/sk-[\x21-\x7e]+/g, "[已隐藏]")
-      : "服务暂时不可用，请稍后重试。",
-    status,
-  );
+  return new ApiError("server", serverMessage ?? "服务暂时不可用，请稍后重试。", status, serverMessage);
 }
 
 export async function responseError(response: Response): Promise<ApiError> {
@@ -46,4 +47,15 @@ export async function responseError(response: Response): Promise<ApiError> {
     return null;
   });
   return apiError(payload, response.status);
+}
+
+export async function readToolPayload(response: Response) {
+  if (!response.ok) throw await responseError(response);
+  const payload = await response.json().catch((error: unknown) => {
+    // JSON 解析异常可能包含响应原文，不能直接展示或作为函数结果回传。
+    if (error instanceof SyntaxError) throw new ApiError("server", "无法解析服务返回的数据。", response.status);
+    throw networkError(error);
+  });
+  if (payload?.error) throw apiError(payload, response.status);
+  return payload;
 }

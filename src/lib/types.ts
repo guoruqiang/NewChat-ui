@@ -26,11 +26,13 @@ export type ApiErrorKind = "auth" | "quota" | "model" | "rate" | "network" | "se
 export class ApiError extends Error {
   kind: ApiErrorKind
   status?: number
+  serverMessage?: string
 
-  constructor(kind: ApiErrorKind, message: string, status?: number) {
+  constructor(kind: ApiErrorKind, message: string, status?: number, serverMessage?: string) {
     super(message)
     this.kind = kind
     this.status = status
+    this.serverMessage = serverMessage
   }
 }
 

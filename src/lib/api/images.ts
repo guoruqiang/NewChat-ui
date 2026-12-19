@@ -1,11 +1,11 @@
 import { site } from "@/config/site"
 import { ApiError, type ChatRequest } from "@/lib/types"
-import { isAbortError, responseError } from "./errors"
+import { isAbortError, readToolPayload } from "./errors"
 import type { FunctionCall, Post } from "./tools"
 
 export type ImageEndpoints = { generate: Post; edit: Post }
 type Reference = NonNullable<ChatRequest["editableImages"]>[number]
-type ImageTask = { prompt: string; image?: string; size?: string; quality?: string; background?: string }
+type ImageTask = { prompt: string; image?: string; size?: string; quality?: string; background?: string; count?: number }
 const sizes = ["auto", "1024x1024", "1536x1024", "1024x1536"]
 const qualities = ["auto", "low", "medium", "high"]
 const backgrounds = ["auto", "transparent", "opaque"]
@@ -13,12 +13,13 @@ const prompt = { type: "string", description: "直接描述要得到的画面、
 
 const generate = {
   name: "generate_image", strict: false,
-  description: "用户要求创作新图、插画、贴纸、海报或示意图时直接生成。修改已有图片用 edit_image，缺少原图先请用户上传。仅需文字、提示词、绘画建议、分析图片或查找真实照片时不要生成。成功后用一两句话回应，不要输出图片链接或重复调用。",
+  description: "用户要求创作新图、插画、贴纸、海报或示意图时直接生成。修改已有图片用 edit_image，缺少原图先请用户上传。仅需文字、提示词、绘画建议、分析图片或查找真实照片时不要生成。每次调用只生成一张。仅当用户明确要求多张时，用 count 声明本次提问的总张数，每张分别调用，优先在同一轮用不同编号提交。完成后用一两句话回应，不要输出图片链接或重复调用。",
   parameters: {
     type: "object", additionalProperties: false, required: ["prompt"],
     properties: {
       prompt, size: { type: "string", enum: sizes }, quality: { type: "string", enum: qualities },
       background: { type: "string", enum: backgrounds },
+      count: { type: "integer", minimum: 1, maximum: 4, description: "首次调用时声明用户明确要求的总张数，默认 1，最多 4。后续调用不能增加数量。" },
     },
   },
 }
@@ -43,16 +44,17 @@ export function imageTask(call: FunctionCall, refs: Map<string, Reference>): Ima
   let args
   try { args = JSON.parse(call.arguments ?? "") } catch { throw invalid }
   if (typeof args?.prompt !== "string" || !args.prompt.trim()) throw invalid
-  const { prompt, size = "auto", quality = "auto", background } = args
+  const { prompt, size = "auto", quality = "auto", background, count = 1 } = args
   if (call.name === "edit_image") {
     const ref = refs.get(args.image_id)
     if (!ref || Object.keys(args).some(k => k !== "image_id" && k !== "prompt")) throw invalid
     return { prompt, image: ref.image }
   }
   if (Object.keys(args).some(k => !Object.hasOwn(generate.parameters.properties, k)) ||
+      !Number.isInteger(count) || count < 1 || count > 4 ||
       !sizes.includes(size) || !qualities.includes(quality) ||
       (background !== undefined && !backgrounds.includes(background))) throw invalid
-  return { prompt, size, quality, background }
+  return { prompt, size, quality, background, count }
 }
 
 function editBody(model: string, prompt: string, image: string) {
@@ -97,14 +99,13 @@ async function download(url: string, signal: AbortSignal) {
 export async function requestImage(task: ImageTask, options: ChatRequest, endpoints?: ImageEndpoints) {
   if (!endpoints) throw new Error("缺少图像接口。")
   const { signal, imageModel: model = site.imageModel } = options
-  const { image, ...params } = task
+  const { image, count: _count, ...params } = task
   const response = image
     ? await endpoints.edit(editBody(model, task.prompt, image))
     : await endpoints.generate({ model, ...params, n: 1 })
-  if (!response.ok) throw await responseError(response)
-  const payload = await response.json()
+  const payload = await readToolPayload(response)
   const item = payload?.data?.[0]
-  if (payload?.error || !item) throw new Error("图像接口没有返回图片。")
+  if (!item) throw new Error("图像接口没有返回图片。")
   if (typeof item.b64_json === "string" && item.b64_json) return { image: localImage(item.b64_json) }
   const url = new URL(item.url)
   const local = url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)

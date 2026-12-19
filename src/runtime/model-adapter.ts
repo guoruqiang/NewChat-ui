@@ -1,9 +1,10 @@
 import type { ChatModelAdapter, ThreadAssistantMessagePart, ThreadMessage } from "@assistant-ui/react"
 import { getSession } from "@/lib/api/session"
 import { modelCatalog } from "@/lib/model-catalog"
-import { getImageModel, getSearchMode, requiredTools, setSearchMode, toolOptions } from "@/lib/chat-options"
+import { getImageModel, requiredTools, searchMode, toolOptions } from "@/lib/chat-options"
 import { readProjects } from "@/lib/projects"
 import { supportsImages } from "@/features/attachments/models"
+import type { DocumentMeta } from "@/features/attachments/limits"
 import { getChatSettings } from "@/features/assistants/settings"
 import { apiClient } from "@/lib/api/client"
 import { isAbortError } from "@/lib/api/errors"
@@ -31,7 +32,11 @@ function editableImages(messages: readonly ThreadMessage[]) {
   const images: NonNullable<ChatRequest["editableImages"]>[number][] = []
   for (const message of messages) {
     if (message.role === "system") continue
-    const attachments = message.attachments?.flatMap(file => file.content) ?? []
+    const attachments = message.attachments?.flatMap(file => {
+      const { info } = file as DocumentMeta
+      if (info?.scanned || info?.scanPages || file.contentType === "application/pdf" || /\.pdf$/i.test(file.name)) return []
+      return file.content
+    }) ?? []
     for (const part of [...message.content, ...attachments]) {
       if (part.type === "image" && /^data:image\/(png|jpeg|webp);base64,/.test(part.image)) {
         images.push({ role: message.role, image: part.image })
@@ -46,6 +51,8 @@ export function createModelAdapter(projectId?: () => unknown): ChatModelAdapter 
     messages, abortSignal, context, runConfig, unstable_threadId, unstable_assistantMessageId,
   }) {
     const model = context.config?.modelName
+    const mode = searchMode(model)
+    const builtinSearch = mode.read() === "builtin"
     const settings = getChatSettings()
     const session = getSession()
     const selected = session && modelCatalog(session).snapshot().models.find(m => m.id === model)
@@ -75,8 +82,8 @@ export function createModelAdapter(projectId?: () => unknown): ChatModelAdapter 
         protocol: enabled.protocol,
         enabledTools: enabled.enabledTools,
         imageModel: getImageModel(),
-        builtinSearch: getSearchMode() === "builtin",
-        onSearchMode: setSearchMode,
+        builtinSearch,
+        onSearchMode: mode.setValue,
         editableImages: enabled.image_generation ? editableImages(messages) : undefined,
         requiredTools: required,
         searchId: unstable_threadId || messages[0]?.id,

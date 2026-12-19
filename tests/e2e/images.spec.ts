@@ -41,14 +41,14 @@ async function conversation(page: Page, ...outputs: object[]) {
   return requests
 }
 
-async function checkEdit(req: Request, expected: string) {
+async function checkEdit(req: Request, expected: string, prompt = "把天空改成蓝色") {
   const type = req.headers()["content-type"]
   expect(type).toContain("multipart/form-data; boundary=")
   expect(req.headers().authorization).toBe("Bearer sk-browser-test")
   const form = await new Response(new Uint8Array(req.postDataBuffer()!), { headers: { "content-type": type } }).formData()
   expect([...form.keys()]).toEqual(["model", "prompt", "image"])
   expect(form.get("model")).toBe("gpt-image-2.6-flare")
-  expect(form.get("prompt")).toBe("把天空改成蓝色")
+  expect(form.get("prompt")).toBe(prompt)
   const image = form.get("image") as File
   expect(image.type).toMatch(/^image\/(png|jpeg|webp)$/)
   expect(Buffer.from(await image.arrayBuffer()).toString("base64")).toBe(expected)
@@ -128,6 +128,38 @@ test("自动生成并展示图片，放大、下载、刷新后按编号编辑�
   }))
   expect(requests[3].postDataJSON().input.at(-1).output).toContain("已生成 img2")
   expect(requests.map(req => req.postData()).join("")).not.toMatch(/base64|iVBORw0KGgo|image_generation/)
+})
+
+test("同一对话先生成再连续改图两次，第二次编辑上传上次修改后的图片", async ({ page }) => {
+  const next = { ...edit, call_id: "edit2", arguments: JSON.stringify({ prompt: "再加星星", image_id: "img2" }) }
+  const requests = await conversation(page, draw, answer("落日完成。"), edit, answer("蓝天完成。"), next, answer("星星已添加。"))
+  await start(page)
+  const blue = await page.evaluate(() => {
+    const canvas = document.createElement("canvas")
+    const ctx = canvas.getContext("2d")!
+    ctx.fillStyle = "#3797ff"
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    return canvas.toDataURL().split(",")[1]
+  })
+  const images: Request[] = []
+  await page.route(site.apiBase + "/v1/images/*", route => {
+    images.push(route.request())
+    return route.fulfill({ json: { data: [{ b64_json: images.length === 2 ? blue : png }] } })
+  })
+  await ask(page, prompt)
+  await expect(page.getByText("落日完成。")).toBeVisible()
+  await ask(page, "把天空改成蓝色")
+  await expect(page.getByText("蓝天完成。")).toBeVisible()
+  await ask(page, "在蓝天上再加星星")
+  await expect(page.getByText("星星已添加。")).toBeVisible()
+  expect(images.map(req => req.url())).toEqual([generations, edits, edits])
+  await checkEdit(images[1], png)
+  await checkEdit(images[2], blue, "再加星星")
+  const tool = requests[4].postDataJSON().tools.find((item: { name: string }) => item.name === "edit_image")
+  expect(tool.parameters.properties.image_id.enum).toEqual(["img1", "img2"])
+  expect(requests[5].postDataJSON().input.at(-1).output).toContain("已生成 img3")
+  expect(requests.map(req => req.postData()).join("")).not.toMatch(/base64|iVBORw0KGgo/)
+  await expect(page.getByRole("img", { name: "生成的图像" })).toHaveCount(3)
 })
 
 test("手机编辑上传图片，引用绑定到用户附件，编辑后只回传结果和编号", async ({ page }) => {

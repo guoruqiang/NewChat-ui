@@ -4,6 +4,7 @@ import { expect, test, vi } from "vitest"
 import { site } from "@/config/site"
 import * as settings from "@/features/assistants/settings"
 import { ApiError } from "@/lib/types"
+import { apiClient } from "@/lib/api/client"
 import { login, mockChat, sse } from "@/test/chat"
 import { modelAdapter } from "./model-adapter"
 
@@ -145,4 +146,52 @@ test("联网请求尊重上下文条数，不把系统指令、文件和图片�
   expect(thread.getState().messages.at(-1)?.content).toMatchObject([
     { type: "text", text: "查阅结果" }, { type: "source", url: "https://example.test/page" },
   ])
+})
+
+test("搜索回退只记在发起提问的账号与模型，忽略旧的账号级记录", async () => {
+  const first = await login()
+  localStorage.setItem("new-api-chat:" + first.accountId + ":search-mode", "builtin")
+  const requests = vi.spyOn(apiClient, "streamChat").mockImplementation(async function* () {
+    yield { text: "回答" }
+  })
+  async function ask(model: string) {
+    const thread = renderThread(model)
+    act(() => { thread.append("问题") })
+    await waitFor(() => expect(thread.getState().messages.at(-1)?.status?.type).toBe("complete"))
+    return requests.mock.calls.at(-1)![0]
+  }
+  const request = await ask(site.defaultModel)
+  expect(request.builtinSearch).toBe(false)
+  await login("sk-another")
+  request.onSearchMode!("builtin")
+  expect((await ask(site.defaultModel)).builtinSearch).toBe(false)
+  await login()
+  expect((await ask("deepseek-chat")).builtinSearch).toBe(false)
+  expect((await ask(site.defaultModel)).builtinSearch).toBe(true)
+})
+
+test("扫描 PDF 页仍随提问发送，编辑编号只分给普通图片", async () => {
+  await login()
+  const chats = mockChat()
+  const thread = renderThread(site.defaultModel)
+  const scan = {
+    name: "扫描件.pdf", type: "document", contentType: "application/pdf",
+    info: { scanned: true, scanPages: 1, characters: 0 },
+    content: [{ type: "image" as const, image: "data:image/png;base64,Yg==" }],
+  }
+  await act(async () => {
+    thread.composer.setText("读文件，修改样本图片")
+    await thread.composer.addAttachment(scan)
+    await thread.composer.addAttachment(photo)
+    thread.composer.send()
+  })
+  await waitFor(() => expect(chats).toHaveLength(1))
+  expect(chats[0].body.input[0].content).toEqual(expect.arrayContaining([
+    { type: "input_image", image_url: scan.content[0].image }, { type: "input_image", image_url: image },
+  ]))
+  expect(chats[0].body).toMatchObject({ tools: expect.arrayContaining([expect.objectContaining({
+    name: "edit_image", parameters: expect.objectContaining({ properties: expect.objectContaining({
+      image_id: { type: "string", enum: ["img1"] },
+    }) }),
+  })]) })
 })

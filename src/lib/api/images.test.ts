@@ -103,6 +103,7 @@ test("图像只接受允许的参数和本轮开始时可用的编号，未启�
   for (const args of [
     { prompt: "画", n: 3 }, { prompt: "画", model: "别的模型" }, { prompt: "画", size: "large" },
     { prompt: "画", quality: "hd" }, { prompt: "画", background: "blue" }, { prompt: "  " },
+    ...[null, 0, -1, 5, 1.5, "2", true].map(count => ({ prompt: "画", count })),
   ]) {
     const post = vi.fn(async (_body: object) => output({ ...draw, arguments: JSON.stringify(args) }))
     await expect(collect(streamResponses(input, post, undefined, endpoints))).rejects.toThrow(/连续两次.*图像参数/)
@@ -196,7 +197,7 @@ test("兼容接口的编辑失败不重传附件，不重复计费，保留本�
     messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: image } }, { type: "text", text: "改图" }] }] })
   const result = await collect(streamChatCompletions(input, post, vi.fn(), endpoints))
   expect(result).toEqual([
-    { drawing: true }, { drawing: false, activity: "图像生成不可用：HTTP 429 请求过于频繁，请稍后再试。" }, { text: "给出修改建议" },
+    { drawing: true }, { drawing: false, activity: "图像生成不可用：HTTP 429 请求过于频繁，请稍后再试。内部错误" }, { text: "给出修改建议" },
   ])
   expect(endpoints.edit).toHaveBeenCalledOnce()
   expect(post.mock.calls[0][0].tools.map((it: { function: { name: string } }) => it.function.name))
@@ -265,4 +266,129 @@ test("临时预览按登录、会话和消息隔离，导入的副本不会误�
   expect(previewUrls(session, "import", "message")).toBeUndefined()
   expect(previewUrls(session, "thread", "next")).toBeUndefined()
   expect(previewUrls(null, "thread", "message")).toBeUndefined()
+})
+
+test.each(["responses", "chat"] as const)("%s 生图同批和跨轮默认只生成一张，重复编号复用，下一问重新计数", async protocol => {
+  const stream = protocol === "chat" ? streamChatCompletions : streamResponses
+  const turn = (...calls: typeof draw[]) => protocol === "responses"
+    ? output(...(calls.length ? calls : [answer]))
+    : Response.json({ choices: [calls.length ? {
+      message: { tool_calls: calls.map(({ call_id, name, arguments: args }) =>
+        ({ id: call_id, type: "function", function: { name, arguments: args } })) }, finish_reason: "tool_calls",
+    } : { message: { content: "继续回答" }, finish_reason: "stop" }] })
+  const post = vi.fn().mockResolvedValueOnce(turn(draw, draw, { ...draw, call_id: "d2" }))
+    .mockResolvedValueOnce(turn({ ...draw, call_id: "d3" })).mockResolvedValueOnce(turn())
+  const generate = vi.fn(async () => Response.json({ data: [{ b64_json: png }] }))
+  const images = { generate, edit: vi.fn() }
+  const request = options({ protocol })
+  const chunks = await collect(stream(request, post, vi.fn(), images))
+  expect(chunks.filter(delta => delta.image)).toEqual([{ drawing: false, image }])
+  expect(generate).toHaveBeenCalledOnce()
+  const last = post.mock.calls[2][0]
+  const results = protocol === "responses"
+    ? last.input.filter((item: { type: string }) => item.type === "function_call_output").map((item: { output: string }) => item.output)
+    : last.messages.filter((item: { role: string }) => item.role === "tool").map((item: { content: string }) => item.content)
+  expect(results).toEqual([expect.stringContaining("已生成 img1"), results[0], "本次已生成一张", "本次已生成一张"])
+  const next = vi.fn().mockResolvedValueOnce(turn(draw)).mockResolvedValueOnce(turn())
+  await collect(stream(request, next, vi.fn(), images))
+  expect(generate).toHaveBeenCalledTimes(2)
+})
+
+test("用户明确要求多张时 count 表示本问总数，每个编号生成一张，跨轮不累加且最多四张", async () => {
+  const batch = (id: number, count?: number) => ({ ...draw, call_id: "d" + id, arguments: JSON.stringify({ prompt: "方案" + id, count }) })
+  for (const limit of [2, 4]) {
+    const input = options({ messages: [{ role: "user", content: "画 " + limit + " 张图" }] })
+    const post = vi.fn().mockResolvedValueOnce(output(batch(1, limit)))
+      .mockResolvedValueOnce(output(batch(1, limit), batch(2), batch(3, limit)))
+      .mockResolvedValueOnce(output(batch(4), batch(5, limit))).mockResolvedValueOnce(output(answer))
+    const generate = vi.fn(async (_body: object) => Response.json({ data: [{ b64_json: png }] }))
+    const result = await collect(streamResponses(input, post, undefined, { generate, edit: vi.fn() }))
+    const schema = post.mock.calls[0][0].tools.find((item: { name: string }) => item.name === "generate_image")
+    expect(schema.parameters.properties.count).toMatchObject({ type: "integer", minimum: 1, maximum: 4 })
+    expect(schema.parameters.properties).not.toHaveProperty("n")
+    expect(generate.mock.calls.map(([body]) => body)).toEqual(Array.from({ length: limit }, (_, index) => ({
+      prompt: "方案" + (index + 1), model: "paint", n: 1, size: "auto", quality: "auto",
+    })))
+    expect(result.filter(item => item.image)).toHaveLength(limit)
+    expect(post.mock.calls[1][0].input[2].output).toContain("已生成 img1")
+    expect(post.mock.calls[1][0].input[2].output).toContain("还可生成 " + (limit - 1) + " 张")
+    expect(post.mock.calls[1][0].tools.at(-1).parameters.properties.image_id.enum).toEqual(["img1"])
+    const last = post.mock.calls[3][0].input
+    expect(last.at(-1)).toMatchObject({ call_id: "d5", output: expect.stringContaining("本次已生成 " + limit + " 张") })
+    expect(last[2]).toEqual(last[6])
+  }
+})
+
+test("未保存的临时预览也计入生图张数，不成为可编辑图片", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 403 })))
+  const url = "https://images.example.test/preview"
+  const generate = vi.fn(async () => Response.json({ data: [{ url }] }))
+  const post = vi.fn().mockResolvedValueOnce(output(draw, { ...draw, call_id: "d2" })).mockResolvedValueOnce(output(answer))
+  const result = await collect(streamResponses(options(), post, undefined, { generate, edit: vi.fn() }))
+  expect(generate).toHaveBeenCalledOnce()
+  expect(result.filter(delta => delta.previewUrl)).toEqual([{ drawing: false, previewUrl: url }])
+  expect(post.mock.calls[1][0].input.at(-1).output).toBe("本次已生成一张")
+  expect(JSON.stringify(post.mock.calls)).not.toContain(url)
+  for (const [body] of post.mock.calls) expect(body.tools).not.toContainEqual(expect.objectContaining({ name: "edit_image" }))
+})
+
+test("明确要求多张时第一张完成后停止，不再生成下一张或续答", async () => {
+  const controller = new AbortController()
+  const first = { ...draw, arguments: JSON.stringify({ prompt: "落日", count: 2 }) }
+  const post = vi.fn().mockResolvedValueOnce(output(first, { ...draw, call_id: "d2" }))
+  const generate = vi.fn(async () => Response.json({ data: [{ b64_json: png }] }))
+  const reader = streamResponses(options({ signal: controller.signal }), post, undefined, { generate, edit: vi.fn() })
+  expect((await reader.next()).value).toEqual({ drawing: true })
+  expect((await reader.next()).value).toEqual({ drawing: false, image })
+  controller.abort()
+  await expect(reader.next()).rejects.toMatchObject({ name: "AbortError" })
+  expect(generate).toHaveBeenCalledOnce()
+  expect(post).toHaveBeenCalledOnce()
+})
+
+test("再次改图使用第一次修改后的原图，改图不受本问生图限制", async () => {
+  const modified = btoa("\xff\xd8\xff" + "a".repeat(20) + "\xff\xd9")
+  const second = { ...edit, call_id: "e2", arguments: '{"prompt":"再加星星","image_id":"img2"}' }
+  const post = vi.fn().mockResolvedValueOnce(output(draw)).mockResolvedValueOnce(output(edit))
+    .mockResolvedValueOnce(output(second)).mockResolvedValueOnce(output(answer))
+  const generate = vi.fn(async () => Response.json({ data: [{ b64_json: png }] }))
+  const editImage = vi.fn().mockResolvedValueOnce(Response.json({ data: [{ b64_json: modified }] }))
+    .mockResolvedValueOnce(Response.json({ data: [{ b64_json: png }] }))
+  await collect(streamResponses(options(), post, undefined, { generate, edit: editImage }))
+  expect(generate).toHaveBeenCalledOnce()
+  expect(editImage).toHaveBeenCalledTimes(2)
+  const updated = editImage.mock.calls[1][0].get("image") as File
+  expect(updated.type).toBe("image/jpeg")
+  const reader = new FileReader()
+  const saved = new Promise(resolve => { reader.onload = () => resolve(reader.result) })
+  reader.readAsDataURL(updated)
+  expect(await saved).toBe("data:image/jpeg;base64," + modified)
+  expect(post.mock.calls[3][0].input.at(-1).output).toContain("已生成 img3")
+})
+
+test("图像接口返回 HTTP 200 错误时显示脱敏说明，无图片且无错误时沿用原提示", async () => {
+  for (const [payload, message] of [
+    [{ error: { message: "绘图失败 sk-private" } }, "HTTP 200 绘图失败 [已隐藏]"],
+    [{ data: [] }, "图像接口没有返回图片。"],
+  ] as const) {
+    const post = vi.fn().mockResolvedValueOnce(output(draw)).mockResolvedValueOnce(output(answer))
+    const generate = async () => Response.json(payload)
+    const chunks = await collect(streamResponses(options(), post, undefined, { generate, edit: vi.fn() }))
+    expect(chunks).toContainEqual({ drawing: false, activity: "图像生成不可用：" + message })
+    expect(post.mock.calls[1][0].input.at(-1).output).toContain(message)
+    expect(JSON.stringify(chunks) + JSON.stringify(post.mock.calls)).not.toContain("sk-private")
+  }
+})
+
+test("本问生图上限以首次有效声明为准，后续同批与跨轮的更大数量不能提额", async () => {
+  for (const count of [undefined, 2]) {
+    const call = (id: number, count?: number) => ({ ...draw, call_id: "g" + id, arguments: JSON.stringify({ prompt: "图" + id, count }) })
+    const post = vi.fn().mockResolvedValueOnce(output({ ...draw, arguments: "{}" }, call(1, count), call(2, 4)))
+      .mockResolvedValueOnce(output(call(3, 4), call(4, 4))).mockResolvedValueOnce(output(answer))
+    const generate = vi.fn(async () => Response.json({ data: [{ b64_json: png }] }))
+    await collect(streamResponses(options(), post, undefined, { generate, edit: vi.fn() }))
+    expect(generate).toHaveBeenCalledTimes(count ?? 1)
+    const blocked = count === 2 ? "本次已生成 2 张" : "本次已生成一张"
+    expect(post.mock.calls[2][0].input.at(-1).output).toBe(blocked)
+  }
 })

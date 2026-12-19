@@ -144,6 +144,7 @@ test("无文字层的 PDF 只发送允许的前两页，按 1600 像素渲染，
   expect(content.map(p => p.text).join("")).toContain("扫描文献.pdf")
   const images = content.filter(p => p.type === "input_image")
   expect(images).toHaveLength(2)
+  expect(JSON.parse(api.chats[0]).tools).not.toContainEqual(expect.objectContaining({ name: "edit_image" }))
   for (const { image_url } of images) {
     expect(image_url).toMatch(/^data:image\/(jpeg|webp|png);base64,/)
     expect(await page.evaluate(async src => {
@@ -187,6 +188,7 @@ test("无文字层的 PDF 只发送允许的前两页，按 1600 像素渲染，
   await expect(page.getByText(notice)).toBeVisible()
   await send(page, "复用资料库扫描件")
   expect(JSON.parse(api.chats[1]).input[0].content.slice(-2)).toEqual(images)
+  expect(JSON.parse(api.chats[1]).tools).not.toContainEqual(expect.objectContaining({ name: "edit_image" }))
 })
 
 test("扫描件压缩后的页面大小计入单次提问上限", async ({ page, api }) => {

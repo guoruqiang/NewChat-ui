@@ -1,5 +1,5 @@
 import { ApiError, type ChatDelta, type ChatRequest, type ChatTool } from "@/lib/types"
-import { isAbortError } from "./errors"
+import { isAbortError, redactApiKey } from "./errors"
 import { imageFunctions, imageTask, requestImage, type ImageEndpoints } from "./images"
 import { parseCommands, readSearch, searchBody, sourceLink, webRun } from "./search"
 
@@ -8,6 +8,9 @@ export type FunctionCall = { name?: string; namespace?: string; arguments?: stri
 
 export const maxRounds = 4
 const maxCalls = 8
+const useBuiltin = "独立搜索接口不可用，已改用对话接口自带的搜索，请直接搜索后回答。"
+const noSearch = "联网搜索不可用。请说明未能联网，依据已有信息继续回答，不要编造来源。"
+const noEvidence = "渠道未调用搜索工具，无法确认已联网。"
 
 // 分片的到达顺序不一定等于调用顺序。执行上限和回放顺序都按协议中的索引计算。
 export function inOutputOrder<T>(items: Map<number, T>) {
@@ -93,7 +96,8 @@ type Result = { call_id: string; output: string }
 function failure(error: unknown) {
   const status = error instanceof ApiError && error.status ? "HTTP " + error.status + " " : ""
   const message = error instanceof Error && error.message ? error.message : "未知错误"
-  return (status + message).replace(/\s*\(request id: [^)]*\)/i, "").slice(0, 300)
+  const detail = error instanceof ApiError && error.serverMessage !== message ? error.serverMessage : undefined
+  return redactApiKey(status + message + (detail ?? "")).replace(/\s*\(request id: [^)]*\)/gi, "").slice(0, 300)
 }
 
 // 状态只在当前提问内共享。满足一次指定的要求后，后续轮次恢复自动选择。
@@ -105,39 +109,45 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
   const completed = new Map<string, { name: string; result: Result }>()
   const invalidTools = new Set<string>()
   let roundFunctions: Set<string> | undefined
+  let requiredHosted = false
   let searchId = options.searchId
   let unavailable = false
-  // 渠道没有 /v1/alpha/search 时，改用对话接口自带的搜索工具。本机按账号记住，下次直接使用。
+  // 仅在本问从独立搜索切到自带搜索后保留失败原因，直到有联网证据或明确失败。
   let builtin = !chat && !!options.builtinSearch
+  let fallback: string | undefined
   let imageUnavailable = false
+  let generated = 0
+  let imageLimit: number | undefined
   const refs = new Map((options.editableImages ?? []).map((ref, i) => ["img" + (i + 1), ref]))
   let previews = 0
   let drew = false
   let hasImage = false
 
-  function source(value: unknown, title?: unknown) {
-    const link = sourceLink(value, title)
-    if (!link || seen.has(link.url)) return
+  function source(link: NonNullable<ReturnType<typeof sourceLink>>) {
+    if (seen.has(link.url)) return
     seen.add(link.url)
     return link
   }
 
-  function available() {
+  function available(round = 1) {
     const required = pending.has("web_search") ? "web_search" : pending.has("local") ? "local" :
       pending.has("image_generation") ? "image_generation" : undefined
     const search = (!required || required === "web_search") && enabled.has("web_search") && !unavailable
     const web = search && !builtin
     const hosted = search && builtin
     const local = !required || required === "local" ? localTools.filter(t => enabled.has(t.name)) : []
-    const image = (!required || required === "image_generation") && enabled.has("image_generation") && !imageUnavailable
+    // 搜索回退可能多占一轮。在最后一个工具轮一并提供剩下的必用组，仍逐项检查是否完成。
+    const combine = round === maxRounds - 1 && required === "local" && pending.has("image_generation")
+    const image = (!required || required === "image_generation" || combine) && enabled.has("image_generation") && !imageUnavailable
     const functions = [...(web ? [webRun] : []), ...local, ...(image ? imageFunctions(refs) : [])]
     return { required, web, hosted, functions }
   }
 
   function parameters(round = 1) {
-    const { required, web, hosted, functions } = available()
+    const { required, web, hosted, functions } = available(round)
     // 流中收到搜索记录会改变 pending，只能影响下一轮，不能扩大本轮的执行权限。
     roundFunctions = new Set(functions.map(tool => tool.name))
+    requiredHosted = round < maxRounds && hosted && required === "web_search"
     // 最后一轮只回放已有调用和结果，让模型直接回答。
     if (round >= maxRounds) return {}
     const tools: object[] = hosted ? [{ type: "web_search" }] : []
@@ -161,12 +171,30 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
   // 对话接口自带的搜索由上游执行。看到搜索记录或来源后，本次指定的搜索即视为完成。
   function searched() {
     pending.delete("web_search")
+    fallback = undefined
+  }
+
+  function failFallback(error?: unknown): ChatDelta | undefined {
+    if (!fallback) return
+    const reason = error ? failure(error) : noEvidence
+    const activity = "联网搜索不可用。独立搜索：" + fallback + "。自带搜索：" + reason
+    unavailable = true
+    fallback = undefined
+    pending.delete("web_search")
+    return { searching: "", activity }
+  }
+
+  function failHosted(error: ApiError): ChatDelta {
+    const activity = "自带搜索失败：" + failure(error)
+    if (pending.has("web_search")) throw new ApiError("server", activity, error.status, error.serverMessage)
+    unavailable = true
+    return { searching: "", activity }
   }
 
   function finish(calls: FunctionCall[] = []) {
     // 末轮正文中夹带的调用也要核对权限和编号，但不能再执行。
     if (calls.length) authorize(calls)
-    if (pending.has("web_search")) throw new ApiError("server", "渠道未调用搜索工具，无法确认已联网。请换模型或关闭搜索。")
+    if (pending.has("web_search")) throw new ApiError("server", noEvidence + "请换模型或关闭搜索。")
     if (pending.has("local")) throw new ApiError("server", "模型未调用指定的本机工具，请换模型或关闭工具。")
     if (pending.has("image_generation")) throw new ApiError("server", "渠道未返回图像，请换模型或关闭图像生成。")
   }
@@ -245,6 +273,11 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
   async function* invoke(task: ReturnType<typeof prepare>): AsyncGenerator<ChatDelta, string> {
     if (task.draw) {
       pending.delete("image_generation")
+      if (!task.draw.image) {
+        // count 是用户本问要求的总数。每个调用只出一张，编辑不占生图名额。
+        imageLimit ??= task.draw.count ?? 1
+        if (generated >= imageLimit) return generated === 1 ? "本次已生成一张" : "本次已生成 " + generated + " 张"
+      }
       drew = true
       let output = "图像生成不可用。请说明未能生成图片，继续回答，不要编造图片或链接。"
       if (!imageUnavailable) {
@@ -261,7 +294,11 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
             id = "临时图片" + (++previews) + "（仅可预览，未保存到本机）"
           }
           hasImage = true
-          output = "已生成 " + id + "。图片已展示，请用一两句话回应。"
+          if (!task.draw.image) generated++
+          const remaining = task.draw.image ? 0 : (imageLimit ?? 1) - generated
+          output = "已生成 " + id + (remaining
+            ? "。还可生成 " + remaining + " 张，请按用户要求每张分别调用，使用不同编号。"
+            : "。图片已展示，请用一两句话回应。")
           yield { drawing: false, ...result }
         } catch (error) {
           if (isAbortError(error) || options.signal.aborted || error instanceof ApiError && error.kind === "auth") throw error
@@ -278,49 +315,49 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
       yield { activity: task.label + " · " + task.output }
       return task.output
     }
-    pending.delete("web_search")
-    let output = "联网搜索不可用。请说明未能联网，依据已有信息继续回答，不要编造来源。"
-    if (builtin) {
-      // 同一轮里前一个调用已发现接口不可用，剩余调用由下一轮的自带搜索完成。
-      output = "独立搜索接口不可用，已改用对话接口自带的搜索，请直接搜索后回答。"
-    } else if (!unavailable) {
-      yield { searching: task.search.keyword }
+    if (unavailable) return noSearch
+    // 同批前一个调用已触发切换，必用要求留给下一轮自带搜索。
+    if (builtin) return useBuiltin
+    yield { searching: task.search.keyword }
+    options.signal.throwIfAborted()
+    try {
+      if (!postSearch) throw new ApiError("server", "未配置搜索接口。")
+      searchId ??= crypto.randomUUID()
+      const res = await postSearch(searchBody(options, searchId, task.search.commands))
+      const data = await readSearch(res)
       options.signal.throwIfAborted()
-      try {
-        if (!postSearch) throw new ApiError("server", "未配置搜索接口。")
-        searchId ??= crypto.randomUUID()
-        const res = await postSearch(searchBody(options, searchId, task.search.commands))
-        const data = await readSearch(res)
-        options.signal.throwIfAborted()
-        output = data.output
-        for (const link of data.sources) {
-          const ref = source(link.url, link.title)
-          if (ref) yield { source: ref }
-        }
-      } catch (error) {
-        if (isAbortError(error) || options.signal.aborted || error instanceof ApiError && error.kind === "auth") throw error
-        const detail = failure(error)
-        if (!chat && /does not support|not supported|\b404\b|\b405\b/i.test(detail)) {
-          builtin = true
-          options.onSearchMode?.("builtin")
-          output = "独立搜索接口不可用，已改用对话接口自带的搜索，请直接搜索后回答。"
-        } else {
-          unavailable = true
-          output += "原因：" + detail
-          yield { searching: "", activity: "联网搜索不可用：" + detail }
-          return output
-        }
+      searched()
+      for (const link of data.sources) {
+        const ref = source(link)
+        if (ref) yield { source: ref }
       }
       yield { searching: "" }
+      return data.output
+    } catch (error) {
+      if (isAbortError(error) || options.signal.aborted || error instanceof ApiError && error.kind === "auth") throw error
+      const detail = failure(error)
+      const status = error instanceof ApiError ? error.status : undefined
+      if (!chat && (status === 404 || status === 405 || /does not support|not supported/i.test(detail))) {
+        builtin = true
+        fallback = detail
+        options.onSearchMode?.("builtin")
+        yield { searching: "" }
+        return useBuiltin
+      }
+      unavailable = true
+      pending.delete("web_search")
+      yield { searching: "", activity: "联网搜索不可用：" + detail }
+      return noSearch + "原因：" + detail
     }
-    return output
   }
 
   // 图像调用后的续答保留用户文字和函数结果，已看过的附件无需反复传输。
   function replay(messages: object[]) {
-    if (!drew) return messages
+    if (!drew && !unavailable) return messages
     return messages.map(message => {
-      if (!("role" in message) || message.role !== "user" || !("content" in message) || !Array.isArray(message.content)) {
+      if (unavailable && "type" in message && message.type === "function_call_output" &&
+          "output" in message && message.output === useBuiltin) return { ...message, output: noSearch }
+      if (!drew || !("role" in message) || message.role !== "user" || !("content" in message) || !Array.isArray(message.content)) {
         return message
       }
       const content = message.content.map(part => {
@@ -332,5 +369,10 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
     })
   }
 
-  return { parameters, execute, finish, source, replay, searched, get hasImage() { return hasImage } }
+  return {
+    parameters, execute, finish, source, replay, searched, failFallback, failHosted,
+    get hasImage() { return hasImage },
+    get tryingFallback() { return !!fallback },
+    get pendingAfterSearch() { return requiredHosted && !pending.has("web_search") && pending.size > 0 },
+  }
 }

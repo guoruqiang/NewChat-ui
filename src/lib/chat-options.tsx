@@ -44,15 +44,13 @@ function storageKey(name = "tools") {
   return account && "new-api-chat:" + account + ":" + name
 }
 
-function preference(name: string) {
-  const key = storageKey(name)
+function preference(key?: string) {
   if (!key) return ""
   try { return memory.get(key) ?? localStorage.getItem(key) ?? "" }
   catch { return memory.get(key) ?? "" }
 }
 
-function savePreference(name: string, value: string) {
-  const key = storageKey(name)
+function savePreference(key: string | undefined, value: string) {
   if (!key) return
   try {
     if (value) localStorage.setItem(key, value)
@@ -62,30 +60,38 @@ function savePreference(name: string, value: string) {
   changes.forEach(listener => listener())
 }
 
-const disabledTools = () => preference("tools")
-const imageOverride = () => preference("image-model")
+const disabledTools = () => preference(storageKey("tools"))
+const imageOverride = () => preference(storageKey("image-model"))
 export const getImageModel = () => imageOverride().trim() || site.imageModel
-// 搜索方式：空值先试独立搜索接口，builtin 直接用对话接口自带的搜索。
-export const getSearchMode = () => preference("search-mode")
-export const setSearchMode = (mode: "" | "builtin") => savePreference("search-mode", mode)
+
+// 在发起提问时固定存储键。渠道返回较晚时不能写进另一账号或刚切换的模型。
+export function searchMode(model?: string) {
+  const key = model && storageKey("search-mode:" + model)
+  return {
+    read: () => preference(key),
+    setValue: (mode: "" | "builtin") => savePreference(key, mode),
+    temporary: !!key && memory.has(key),
+  }
+}
 
 function setToolEnabled(id: ToolId, enabled: boolean) {
   const disabled = disabledTools().split(",")
-  savePreference("tools", tools.filter(tool => tool === id ? !enabled : disabled.includes(tool)).join(","))
+  savePreference(storageKey("tools"), tools.filter(tool => tool === id ? !enabled : disabled.includes(tool)).join(","))
 }
 
-export function useSearchMode() {
-  return { value: useSyncExternalStore(subscribe, getSearchMode), setValue: setSearchMode }
+export function useSearchMode(model?: string) {
+  const { read, setValue, temporary } = searchMode(model)
+  return { value: useSyncExternalStore(subscribe, read), setValue, temporary }
 }
 
 export function useImageModel() {
   const value = useSyncExternalStore(subscribe, imageOverride)
-  return { value, placeholder: site.imageModel, setValue: (next: string) => savePreference("image-model", next) }
+  return { value, placeholder: site.imageModel, setValue: (next: string) => savePreference(storageKey("image-model"), next) }
 }
 
 export function useToolPreferences() {
   const disabled = useSyncExternalStore(subscribe, disabledTools).split(",")
-  const temporary = ["tools", "image-model", "search-mode"].some(name => memory.has(storageKey(name) ?? ""))
+  const temporary = ["tools", "image-model"].some(name => memory.has(storageKey(name) ?? ""))
   return { disabled, setToolEnabled, temporary }
 }
 

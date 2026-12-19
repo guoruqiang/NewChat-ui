@@ -417,3 +417,85 @@ test("渠道不支持独立搜索接口时改用对话接口自带的搜索，�
   expect(searches).toBe(1)
   await screenshot(page, "builtin-search")
 })
+
+test("自带搜索开关跟随当前模型，手动恢复只影响该模型的下一次请求", async ({ page, api }) => {
+  await page.goto(home)
+  const { option, close } = await toolSettings(page)
+  const mode = option("使用对话接口自带的搜索")
+  const change = async (name: string) => {
+    await page.getByRole("button", { name: /^默认模型，/ }).click()
+    await page.getByRole("menuitemradio", { name }).click()
+  }
+  await mode.click()
+  await expect(mode).toBeChecked()
+  await change("DeepSeek Chat")
+  await expect(mode).not.toBeChecked()
+  await close()
+  await ask(page, "第二个模型")
+  await expect(page.getByText(reply)).toHaveCount(1)
+  expect(JSON.parse(api.chats[0])).toMatchObject({ model: "deepseek-chat", tools: automatic })
+  await toolSettings(page)
+  await change("GPT-6.3 Astra")
+  await expect(mode).toBeChecked()
+  await close()
+  await ask(page, "第一个模型")
+  await expect(page.getByText(reply)).toHaveCount(2)
+  expect(JSON.parse(api.chats[1])).toMatchObject({ model: site.defaultModel, tools: [{ type: "web_search" }, ...automatic.slice(1)] })
+  await toolSettings(page)
+  await mode.click()
+  await expect(mode).not.toBeChecked()
+  await close()
+  await ask(page, "手动恢复")
+  await expect(page.getByText(reply)).toHaveCount(3)
+  expect(JSON.parse(api.chats[2])).toMatchObject({ model: site.defaultModel, tools: automatic })
+})
+
+test("指定联网回退后只返回 P4 引用，来源只显示一次且无未联网误报", async ({ page }) => {
+  const annotation = { type: "url_citation", url: source.url, title: source.title }
+  const requests: string[] = []
+  await page.route(responses, route => {
+    requests.push(route.request().postData()!)
+    if (requests.length === 1) return route.fulfill({ json: { output: [webCall] } })
+    return route.fulfill(stream(
+      { type: "response.output_text.delta", delta: "今天有小雨" },
+      { type: "response.output_text.annotation.added", annotation },
+      { type: "response.completed", response: { status: "completed", output: [
+        { type: "message", content: [{ type: "output_text", text: "今天有小雨", annotations: [annotation] }] },
+      ] } },
+    ))
+  })
+  await page.route(search, route => route.fulfill({ status: 500, json: { error: { message: "channel does not support /v1/alpha/search" } } }))
+  await page.goto(home)
+  await (await openComposerMenu(page)).getByRole("menuitem", { name: "搜索网页" }).click()
+  await ask(page, "联网查天气")
+  await expect(page.getByRole("link", { name: /气象台预报/ })).toHaveCount(1)
+  await expect(page.getByText("今天有小雨")).toBeVisible()
+  await expect(page.getByText(/联网搜索不可用|无法确认已联网|正在搜索/)).toHaveCount(0)
+  await expect(page.getByRole("alert")).toHaveCount(0)
+  expect(requests).toHaveLength(2)
+  expect(JSON.parse(requests[1])).toMatchObject({ tools: [{ type: "web_search" }], tool_choice: { type: "web_search" } })
+})
+
+test("独立和自带搜索都失败时同时显示两个脱敏原因，继续回答", async ({ page }) => {
+  const requests: string[] = []
+  await page.route(responses, route => {
+    requests.push(route.request().postData()!)
+    if (requests.length === 1) return route.fulfill({ json: { output: [webCall] } })
+    if (requests.length === 2) return route.fulfill({ status: 403, json: { error: { message: "暂不开放联网 sk-hidden" } } })
+    return route.fulfill({ json: { output: [answer("暂时无法核实，建议查看当地气象预报。")] } })
+  })
+  await page.route(search, route => route.fulfill({ status: 500, json: { error: { message: "channel does not support /v1/alpha/search sk-private" } } }))
+  await page.goto(home)
+  await (await openComposerMenu(page)).getByRole("menuitem", { name: "搜索网页" }).click()
+  await ask(page, "请查今日天气")
+  await expect(page.getByText(/独立搜索.*HTTP 500 channel does not support/)).toBeVisible()
+  await expect(page.getByText(/自带搜索.*HTTP 403.*暂不开放联网/)).toBeVisible()
+  await expect(page.getByText("暂时无法核实，建议查看当地气象预报。")).toBeVisible()
+  await expect(page.getByText(/正在搜索|sk-hidden|sk-private/)).toHaveCount(0)
+  await expect(page.getByRole("alert")).toHaveCount(0)
+  expect(requests).toHaveLength(3)
+  expect(requests.join("")).not.toMatch(/sk-hidden|sk-private/)
+  expect(JSON.parse(requests[2])).not.toHaveProperty("tool_choice")
+  expect(JSON.stringify(JSON.parse(requests[2]).tools ?? [])).not.toMatch(/web_search|web_run/)
+  await screenshot(page, "search-failed-both")
+})

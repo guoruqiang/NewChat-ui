@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { compareVersions, defaultModelFilters, gptVersion, modelVendor, type ModelFilters } from "@/config/models"
 import { useModelCatalog, type CatalogModel } from "@/lib/model-catalog"
-import type { Session } from "@/lib/types"
+import type { ModelInfo, Session } from "@/lib/types"
 import { useImageModel, useSearchMode, useToolPreferences } from "@/lib/chat-options"
 import { cn } from "@/lib/utils"
 import { site } from "@/config/site"
@@ -24,9 +24,10 @@ const toolLabels = [
   ["count_text", "字数统计"], ["image_generation", "图像生成"],
 ] as const
 
-function ToolSettings() {
+function ToolSettings({ model }: { model?: ModelInfo }) {
   const imageModel = useImageModel()
-  const searchMode = useSearchMode()
+  const canUseBuiltin = !!model && model.protocol !== "chat"
+  const searchMode = useSearchMode(model?.id)
   const { disabled, setToolEnabled, temporary } = useToolPreferences()
   return (
     <fieldset className="mb-4 min-w-0 border-b pb-3">
@@ -41,11 +42,11 @@ function ToolSettings() {
       </div>
       <label className="flex min-h-10 cursor-pointer items-center justify-between gap-2 text-sm">
         使用对话接口自带的搜索
-        <Switch checked={searchMode.value === "builtin"}
+        <Switch disabled={!canUseBuiltin} checked={canUseBuiltin && searchMode.value === "builtin"}
           onCheckedChange={on => searchMode.setValue(on ? "builtin" : "")} />
       </label>
       <p className="text-muted-foreground text-xs">
-        关闭时先请求独立搜索接口（/v1/alpha/search），渠道不支持时自动打开此项。兼容接口（/v1/chat/completions）只能用独立搜索接口。
+        此开关按账号和模型保存。关闭时先请求独立搜索接口（/v1/alpha/search），渠道不支持时自动打开。兼容接口（/v1/chat/completions）只能用独立搜索接口。
       </p>
       <label className="mt-1 flex items-center justify-between gap-3 text-sm">
         图像模型
@@ -53,7 +54,7 @@ function ToolSettings() {
           onChange={event => imageModel.setValue(event.target.value)} />
       </label>
       <p className="text-muted-foreground mt-1 text-xs">生成和编辑共用此模型，留空使用站点默认值。</p>
-      {temporary && <p role="status" className="text-destructive text-xs">浏览器存储受限，工具设置仅在本页生效。</p>}
+      {(temporary || searchMode.temporary) && <p role="status" className="text-destructive text-xs">浏览器存储受限，工具设置仅在本页生效。</p>}
     </fieldset>
   )
 }
@@ -240,7 +241,7 @@ export default function ModelManager({ session }: { session: Session }) {
             ) : <span className="text-muted-foreground text-xs">暂无可选模型</span>}
           </div>
         )}
-        {!editing && <ToolSettings />}
+        {!editing && <ToolSettings model={selected} />}
         <div className="flex flex-wrap items-center gap-2">
           {editing && <Button variant="ghost" size="icon-sm" aria-label="返回模型列表" onClick={() => setEditing(null)}><ArrowLeftIcon /></Button>}
           <h3 className="font-medium">{editing ? editing.id ? "编辑模型" : "添加模型" : "模型列表"}</h3>
