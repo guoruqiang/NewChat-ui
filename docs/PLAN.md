@@ -52,6 +52,7 @@ F 通用化（1 个 AI）  站点配置、独立部署、界面和文档
 | Q | Responses 对话、工具与本机项目 | P | Codex | 完成 |
 | R | 设置与移动端 | M O P Q | Codex | 待合并 |
 | U | 输入框模型选择与站点名称 | R | Claude | 待合并 |
+| Y | V1.0 工具调用可靠性 | S V W X | Codex | 进行中 |
 
 T0 到 Q 已合并进 `main`。
 
