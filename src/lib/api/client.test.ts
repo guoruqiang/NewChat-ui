@@ -1,9 +1,10 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import { site } from "@/config/site";
-import { authStore, getAuthNotice } from "@/features/auth/auth-store";
+import { authStore, getAuthNotice, signInWithApiKey } from "@/features/auth/auth-store";
 import { login, sse } from "@/test/chat";
 import type { ChatDelta } from "@/lib/types";
 import { apiClient } from "./client";
+import { takeVerifiedModels, verifyApiKey } from "./http";
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -48,6 +49,87 @@ test("只保留可对话的 OpenAI 兼容模型，保留接口顺序并补全显
     { id: "custom-chat", label: "custom-chat", vendor: "自定义", vision: false, ...defaults },
     { id: "responses-only", label: "responses-only", vendor: "其他", vision: false, ...defaults },
   ]);
+});
+
+const groupFailure = { code: "disabled_group", message: "该账号没有可用模型 sk-offline" };
+
+test.each([
+  ["平铺错误", groupFailure],
+  ["只有说明", { message: groupFailure.message }],
+  ["非数组", { message: groupFailure.message, data: {} }],
+  ["声明失败", { status: "failed", ...groupFailure }],
+  ["显式错误", { error: groupFailure, data: [{ id: "stale" }] }],
+  ["失败标记", { success: false, ...groupFailure, data: [{ id: "stale" }] }],
+  ...["failed", "canceled", "cancelled", "incomplete"].map(status =>
+    [status, { status, ...groupFailure, data: [{ id: "stale" }] }] as const),
+] as const)("HTTP 200 模型列表%s时刷新和验证都拒绝旧结果，保留原会话和脱敏说明", async (_, payload) => {
+  const session = authStore.getSession()!;
+  const candidate = { ...session, apiKey: "sk-offline" };
+  const error = { status: 200, serverMessage: "该账号没有可用模型 [已隐藏]" };
+  fetchMock.mockResolvedValueOnce(Response.json(payload)).mockResolvedValueOnce(Response.json(payload));
+  await expect(apiClient.listModels()).rejects.toMatchObject(error);
+  await expect(verifyApiKey(candidate, new AbortController().signal)).rejects.toMatchObject(error);
+  expect(takeVerifiedModels(candidate)).toBeUndefined();
+  expect(authStore.getSession()).toBe(session);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+test("模型列表无说明时保留原格式错误提示，只有安全错误码时显示错误码", async () => {
+  fetchMock.mockResolvedValueOnce(Response.json({ data: null }))
+    .mockResolvedValueOnce(Response.json({ code: groupFailure.code }));
+  await expect(apiClient.listModels()).rejects.toMatchObject({ status: 200, message: "无法读取模型列表。" });
+  await expect(apiClient.listModels()).rejects.toMatchObject({ status: 200, serverMessage: groupFailure.code });
+});
+
+test.each([
+  ["disabled_group", "server"], ["model_not_found", "model"], ["context_length_exceeded", "context"],
+  ["insufficient_user_quota", "quota"], ["pre_consume_token_quota_failed", "quota"],
+].flatMap(([code, kind]) => [[], [{ id: "stale" }]].map(data => ({ code, kind, data, count: data.length }))))(
+  "模型列表带明确拒绝码 $code 和 $count 项数据时不能刷新列表或更换账号", async ({ code, kind, data }) => {
+    for (const message of ["拒绝访问 sk-offline", undefined]) {
+      const old = authStore.getSession()!;
+      const failure = { code, message, data };
+      const error = { kind, status: 200, serverMessage: message ? "拒绝访问 [已隐藏]" : code };
+      fetchMock.mockResolvedValueOnce(Response.json(failure)).mockResolvedValueOnce(Response.json(failure));
+      await expect(signInWithApiKey("sk-offline", new AbortController().signal)).rejects.toMatchObject(error);
+      expect(authStore.getSession()).toBe(old);
+      await expect(apiClient.listModels()).rejects.toMatchObject(error);
+      expect((await authStore.bootstrap())?.accountId).toBe(old.accountId);
+    }
+  },
+);
+
+test("合法空模型列表、成功标记和普通业务元数据仍可验证账号并复用列表", async () => {
+  const metadata = [
+    {}, { message: "暂无可用模型" }, { success: true }, { code: "list_version", message: "列表已更新" },
+    ...[0, "0", 200, "200", "ok", "success"].map(code => ({ code, message: "成功" })),
+  ];
+  for (const item of metadata) {
+    for (const data of [[], [{ id: "chat-model" }]]) {
+      fetchMock.mockResolvedValueOnce(Response.json({ ...item, data }));
+      await signInWithApiKey("sk-working", new AbortController().signal);
+      expect(authStore.getSession()?.apiKey).toBe("sk-working");
+      expect((await apiClient.listModels()).map(model => model.id)).toEqual(data.map(model => model.id));
+    }
+  }
+  expect(fetchMock).toHaveBeenCalledTimes(metadata.length * 2);
+});
+
+test("验证模型时合法空列表和成功码仍可用，同一候选会话再次被拒不能取到上次的模型", async () => {
+  const candidate = { ...authStore.getSession()!, apiKey: "sk-candidate" };
+  const signal = new AbortController().signal;
+  for (const code of ["ok", "0"]) {
+    fetchMock.mockResolvedValueOnce(Response.json({ code, data: [] }))
+      .mockResolvedValueOnce(Response.json({ code, message: "成功", data: [{ id: "chat-model" }] }));
+    await expect(apiClient.listModels()).resolves.toEqual([]);
+    await verifyApiKey(candidate, signal);
+    expect(takeVerifiedModels(candidate)).toMatchObject([{ id: "chat-model" }]);
+  }
+  fetchMock.mockResolvedValueOnce(Response.json({ data: [{ id: "stale" }] }))
+    .mockResolvedValueOnce(Response.json({ success: false, ...groupFailure }));
+  await verifyApiKey(candidate, signal);
+  await expect(verifyApiKey(candidate, signal)).rejects.toMatchObject({ status: 200 });
+  expect(takeVerifiedModels(candidate)).toBeUndefined();
 });
 
 test("三种请求只发往配置地址，不跟随重定向，密钥只在授权头中", async () => {

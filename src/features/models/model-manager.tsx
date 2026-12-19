@@ -4,7 +4,7 @@ import {
   PencilIcon, PlusIcon, RefreshCwIcon, SearchIcon, Trash2Icon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { useModelPreference } from "./model-preference"
+import { useModelPreference } from "@/lib/model-preference"
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"

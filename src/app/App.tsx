@@ -12,7 +12,7 @@ import { ThreadSwitchContext, type BeginThreadSwitch } from "@/components/assist
 import { CloneThreadShell } from "@/components/layout/clone-thread-shell"
 import { SettingsContext, type SettingsRequest } from "@/components/layout/settings-context"
 import { useBalance } from "@/features/account/use-balance"
-import { ModelPreference, useStoredModel } from "@/features/models/model-preference"
+import { ModelPreference, useStoredModel } from "@/lib/model-preference"
 import { site } from "@/config/site"
 import { createAttachmentAdapter } from "@/features/attachments/adapter"
 import { authStore, expireSession, getOAuthDraft, isSessionExpired } from "@/features/auth/auth-store"

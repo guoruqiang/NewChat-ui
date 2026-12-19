@@ -128,6 +128,17 @@ test("仅在拿到 API 密钥后读取模型失败时提示检查分组", async 
   expect(getAuthNotice()).not.toMatch(/令牌交换说明|HTTP|分组拒绝/)
 })
 
+test("授权后 HTTP 200 的模型列表明确失败时不保存返回的旧模型或密钥", async () => {
+  request.mockResolvedValueOnce(Response.json({ access_token: "temporary", token_type: "bearer", scope: "tokens:read" }))
+    .mockResolvedValueOnce(Response.json({ data: [{ token: "sk-offline" }] }))
+    .mockResolvedValueOnce(Response.json({ status: "failed", message: "该账号没有可用模型 sk-offline", data: [{ id: site.defaultModel }] }))
+  await completeOAuth(await callback())
+  expect(getAuthNotice()).toContain("HTTP 200 该账号没有可用模型 [已隐藏]")
+  expect(getAuthNotice()).not.toMatch(/sk-offline|temporary/)
+  expect(authStore.getSession()).toBeNull()
+  expect(localStorage.length).toBe(0)
+})
+
 const user = { sub: "108", preferred_username: "林晴", name: "小林", email: "lin@example.test" }
 
 async function authorize(profile: unknown = user, extra: Record<string, unknown> = {}) {

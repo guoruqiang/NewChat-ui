@@ -7,7 +7,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { useApiKeyDialog, useLogin } from "@/components/layout/login-context"
 import { site } from "@/config/site"
-import { useModelPreference } from "./model-preference"
+import { useModelPreference } from "@/lib/model-preference"
 import { modelEfforts, useEffort } from "@/lib/chat-options"
 import { useModelCatalog } from "@/lib/model-catalog"
 import { getSession } from "@/lib/api/session"

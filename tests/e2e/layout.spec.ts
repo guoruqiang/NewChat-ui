@@ -1117,6 +1117,55 @@ test("新密钥验证失败可以取消并继续使用原账号", async ({ page 
   expect((await sent).headers().authorization).toBe("Bearer sk-browser-test")
 })
 
+for (const width of [1280, 390]) {
+  for (const [reason, failure] of [
+    ["明确失败", { status: "failed", code: "disabled_group", data: [{ id: site.defaultModel }] }],
+    ["空列表带拒绝码", { code: "model_not_found", data: [] }],
+  ] as const) {
+    test(width + " 换密钥时模型列表 HTTP 200 但" + reason + "，下一条消息仍使用原账号", async ({ page }) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 800 })
+      await page.goto(home)
+      await expect(page.getByRole("combobox")).toBeVisible()
+      await page.route(site.apiBase + "/v1/models", route => route.fulfill({ json: {
+        ...failure, message: "该账号没有可用模型 sk-offline",
+      } }), { times: 1 })
+      const dialog = await openSettings(page)
+      await selectCategory(page, "账户")
+      await dialog.getByLabel("新 API 密钥").fill("sk-offline")
+      await dialog.getByRole("button", { name: "验证并更换" }).click()
+      const alert = dialog.getByRole("alert")
+      await expect.soft(alert).toContainText(/分组.*HTTP 200 该账号没有可用模型 \[已隐藏\]/)
+      await expect.soft(alert).not.toContainText("sk-offline")
+      await page.reload()
+      await expect(page.getByRole("combobox")).toBeVisible()
+      const sent = page.waitForRequest(site.apiBase + "/v1/responses")
+      const input = page.getByRole("textbox", { name: "输入问题" })
+      await input.fill("继续使用原账号")
+      await input.press("Enter")
+      expect((await sent).headers().authorization).toBe("Bearer sk-browser-test")
+      await expect(page.getByText(reply)).toBeVisible()
+    })
+  }
+}
+
+test("刷新和换密钥时显示 HTTP 200 模型列表缺失的脱敏说明，保留可用模型", async ({ page }) => {
+  await page.goto(home)
+  await expect(page.getByRole("combobox")).toBeVisible()
+  const settings = await openSettings(page)
+  await page.route(site.apiBase + "/v1/models", route => route.fulfill({ json: { message: "模型列表拒绝访问 sk-offline" } }))
+  await selectCategory(page, "模型")
+  const list = settings.getByRole("region", { name: "模型列表" })
+  await list.getByRole("button", { name: "刷新模型列表" }).click()
+  await expect(list.getByRole("alert")).toContainText("HTTP 200 模型列表拒绝访问 [已隐藏]")
+  await expect(list.getByRole("alert")).not.toContainText("sk-offline")
+  await expect(list.getByRole("button", { name: "编辑模型 " + site.defaultModel })).toBeVisible()
+  await selectCategory(page, "账户")
+  await settings.getByLabel("新 API 密钥").fill("sk-offline")
+  await settings.getByRole("button", { name: "验证并更换" }).click()
+  await expect(settings.getByRole("alert")).toContainText("HTTP 200 模型列表拒绝访问 [已隐藏]")
+  await expect(settings.getByRole("alert")).not.toContainText("sk-offline")
+})
+
 test("同一站点更换接口后不向新服务发送已保存的令牌", async ({ page }) => {
   await page.goto(home)
   await expect(page.getByRole("combobox")).toBeVisible()

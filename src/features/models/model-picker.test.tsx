@@ -9,7 +9,7 @@ import { apiClient } from "@/lib/api/client"
 import { login } from "@/test/chat"
 import { modelCatalog } from "@/lib/model-catalog"
 import { getAccountId } from "@/lib/api/session"
-import { ModelPreference, useStoredModel } from "./model-preference"
+import { ModelPreference, useStoredModel } from "@/lib/model-preference"
 import { ModelPicker } from "./model-picker"
 
 const models = ["deepseek-chat", site.defaultModel, "deepseek-reasoner"].map((id) => getModelInfo(id))
