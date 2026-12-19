@@ -9,26 +9,27 @@
 - 从本机 main 的 `5e32038` 开出 `task/Y-v1-reliability`。修改业务前先核对 17 项业务要求、9 个渠道场景、10 项回归和通用要求、8 项探查。
 - 真实基线用 31 次请求覆盖 P1–P8 和 9 个验收场景。指定联网在第 27 次请求复现误报，其余 8 个场景通过。留 9 次做最终复测，PDF 与第二次追问共用一次请求。
 - 探查脚本经独立复核，已限制上游状态输出，并要求实发请求与应用首轮请求一致、纯引用路径实际产出来源。离线对照 7 组请求一致。
+- 业务基线 `3d0c34e` 与 `main` 的源码、测试相同。`npm run check` 343/343，首屏 395.55 kB。`npm run test:browser` 129/129。另用脱敏事件结构和模拟请求复现 A1–A3、A5、B2–B5、C1 的原有行为。
 
 ## 工具循环
 
 | 编号 | 验收标准 | 状态 | 对应代码 | 对应测试或证据 | 实际验证结果 | 失败原因 | 修复记录 | 最新复测结果 |
 |---|---|---|---|---|---|---|---|---|
-| A1 | 前三轮可用工具。P7 通过后第四轮只带历史及函数结果，最多四轮 | 待处理 | api/tools.ts、responses.ts、chat-completions.ts | P7，api/tools.test.ts、responses.test.ts | P7 的 3 对真实调用和结果被接受，第四轮收到 252 字 | 基线客户端第四轮仍声明工具，收到调用会抛上限错误 | — | — |
-| A2 | 首次参数无效将错误交回模型，同工具连续两次无效停止，未启用工具立即拒绝 | 待处理 | api/tools.ts | P6，api/tools.test.ts、images.test.ts | P6 未强制时收到新的 web_run | 基线解析参数出错即抛异常 | — | — |
-| A3 | 同一提问同批、跨轮的重复调用编号只执行一次并复用结果，新提问独立 | 待处理 | api/tools.ts | api/tools.test.ts、images.test.ts | 核对了同批编号校验及循环作用域 | 同批重复直接报错，跨轮无结果缓存 | — | — |
-| A4 | 停止后不再调用工具或发起续答，保留已输出内容 | 待处理 | api/tools.ts、responses.ts、chat-completions.ts | api/tools.test.ts、images.test.ts、responses.test.ts，e2e/tools.spec.ts | 基线部分路径已有取消检查 | 待补同批与续答边界验证 | — | — |
-| A5 | 每轮只执行前八个，超额调用各自收到“超出上限未执行” | 待处理 | api/tools.ts | api/tools.test.ts | 核对了批量校验 | 基线超过八个时整批拒绝 | — | — |
+| A1 | 前三轮可用工具。P7 通过后第四轮只带历史及函数结果，最多四轮 | 开发中 | api/tools.ts、responses.ts、chat-completions.ts | P7，api/tools.test.ts、responses.test.ts | 实测 P7 末轮得到 252 字。修改前模拟四轮，四轮均传 tools | 基线客户端第四轮仍声明工具，收到调用会抛上限错误 | — | — |
+| A2 | 首次参数无效将错误交回模型，同工具连续两次无效停止，未启用工具立即拒绝 | 开发中 | api/tools.ts | P6，api/tools.test.ts、images.test.ts | P6 收到新的 web_run。基线模拟坏 JSON，首轮后即停止 | 基线解析参数出错即抛异常 | — | — |
+| A3 | 同一提问同批、跨轮的重复调用编号只执行一次并复用结果，新提问独立 | 开发中 | api/tools.ts | api/tools.test.ts、images.test.ts | 基线模拟同批相同编号，搜索请求 0 次并报编号重复 | 同批重复直接报错，跨轮无结果缓存 | — | — |
+| A4 | 停止后不再调用工具或发起续答，保留已输出内容 | 开发中 | api/tools.ts、responses.ts、chat-completions.ts | api/tools.test.ts、images.test.ts、responses.test.ts，e2e/tools.spec.ts | 基线部分路径已有取消检查 | 待补同批与续答边界验证 | — | — |
+| A5 | 每轮只执行前八个，超额调用各自收到“超出上限未执行” | 开发中 | api/tools.ts | api/tools.test.ts | 基线模拟九个有效搜索，只发 1 次对话、0 次搜索 | 基线超过八个时整批拒绝 | — | — |
 
 ## 搜索与图像
 
 | 编号 | 验收标准 | 状态 | 对应代码 | 对应测试或证据 | 实际验证结果 | 失败原因 | 修复记录 | 最新复测结果 |
 |---|---|---|---|---|---|---|---|---|
 | B1 | 搜索偏好按账号和模型隔离，忽略旧键，手动切换仍有效 | 待处理 | lib/chat-options.tsx、runtime/model-adapter.ts、models/model-manager.tsx | e2e/tools.spec.ts | 基线只按账号保存 | 不同模型共享相同偏好键 | — | — |
-| B2 | 独立搜索回退时保留必须联网，自动搜索不强制 | 待处理 | api/tools.ts、responses.ts | api/tools.test.ts，e2e/tools.spec.ts | 已检查必用标志 | 基线在发出独立搜索前即清除要求 | — | — |
-| B3 | 自带搜索的调用项、事件或有效 url_citation 都能证明联网 | 验证失败 | api/responses.ts | P4，api/tools.test.ts、responses.test.ts | 真实基线 27 已复现。1 个有效引用仍被判未联网 | 仅引用时未清除必须联网标志 | — | — |
-| B4 | 两种搜索失败均显示脱敏原因，继续回答并遵守四轮和取消约束 | 待处理 | api/tools.ts、responses.ts、errors.ts | api/tools.test.ts，e2e/tools.spec.ts | 检查了错误分支 | 回退时第一条错误丢失，第二条可中断对话 | — | — |
-| B5 | 默认每问仅一张。重复生成返回“本次已生成一张”，明确数量最多四张，改图独立 | 待处理 | api/tools.ts、images.ts | api/images.test.ts，e2e/images.spec.ts | 现有单次接口 n=1 | 基线同问多次调用没有累计限制 | — | — |
+| B2 | 独立搜索回退时保留必须联网，自动搜索不强制 | 待处理 | api/tools.ts、responses.ts | api/tools.test.ts，e2e/tools.spec.ts | 模拟指定搜索遇 HTTP 500，回退的第二次请求缺少 tool_choice | 基线在发出独立搜索前即清除要求 | — | — |
+| B3 | 自带搜索的调用项、事件或有效 url_citation 都能证明联网 | 验证失败 | api/responses.ts | P4，api/tools.test.ts、responses.test.ts | 实测 27 及其 21 事件的模拟回放均复现，149 字和 1 个来源仍报未联网 | 仅引用时未清除必须联网标志 | — | — |
+| B4 | 两种搜索失败均显示脱敏原因，继续回答并遵守四轮和取消约束 | 待处理 | api/tools.ts、responses.ts、errors.ts | api/tools.test.ts，e2e/tools.spec.ts | 模拟独立 HTTP 500 后自带 HTTP 503 或流内失败，2 次请求后中断且只见第二条错误 | 回退时第一条错误丢失，第二条可中断对话 | — | — |
+| B5 | 默认每问仅一张。重复生成返回“本次已生成一张”，明确数量最多四张，改图独立 | 待处理 | api/tools.ts、images.ts | api/images.test.ts，e2e/images.spec.ts | 模拟同问两个不同编号生成，两个图像请求都执行 | 基线同问多次调用没有累计限制 | — | — |
 | B6 | 扫描 PDF 页图用于阅读，不能作为 edit_image 原图 | 待处理 | runtime/model-adapter.ts | runtime/model-adapter.test.tsx，e2e/documents.spec.ts | 检查了图像来源 | 基线展开附件时丢失扫描标记 | — | — |
 | B7 | 生成后可修改，再修改时使用上一次生成或编辑的正确字节 | 待处理 | runtime/model-adapter.ts、api/tools.ts、images.ts | api/images.test.ts，e2e/images.spec.ts | 已有生成后编辑覆盖 | 待补再编辑的独立回归 | — | — |
 
@@ -36,7 +37,7 @@
 
 | 编号 | 验收标准 | 状态 | 对应代码 | 对应测试或证据 | 实际验证结果 | 失败原因 | 修复记录 | 最新复测结果 |
 |---|---|---|---|---|---|---|---|---|
-| C1 | 按 P5 识别上下文溢出，HTTP 与流内错误均保留脱敏说明 | 待处理 | lib/types.ts、api/errors.ts、app/chat-errors.ts | P5，api/errors.test.ts、responses.test.ts | P5 HTTP 200 流内 response.failed，code=context_length_exceeded | 基线归为 server | — | — |
+| C1 | 按 P5 识别上下文溢出，HTTP 与流内错误均保留脱敏说明 | 待处理 | lib/types.ts、api/errors.ts、app/chat-errors.ts | P5，api/errors.test.ts、responses.test.ts | 实测 22 及模拟回放均为 HTTP 200 流内 response.failed。基线客户端分类 server | 基线归为 server | — | — |
 | C2 | 超限后只保留最近几轮重发，带原输入和附件，不覆盖新草稿 | 待处理 | components/layout/chat-error.tsx、runtime/model-adapter.ts | app/chat-errors.test.tsx，浏览器模拟 | 核对了 assistant-ui 的消息重试与 contextCount | 基线只提供普通重试 | — | — |
 | C3 | 按实际文本字符粗估，超阈值须经确认，阈值可按模型保存 | 待处理 | config/models.ts、models/model-manager.tsx、runtime/model-adapter.ts | runtime/model-adapter.test.tsx、模型设置浏览器验证 | 核对了项目资料和附件组装位置 | 基线未在请求前检查 | — | — |
 | C4 | 按 P2 证据和用户设置选择温度、思考强度，未验证项保留原行为 | 待处理 | config/models.ts、lib/model-catalog.ts、models/model-manager.tsx、runtime/model-adapter.ts | P2，config/models.test.ts、runtime/model-adapter.test.tsx、模型设置浏览器验证 | 9 次返回重复请求拦截，不能推断能力 | 基线无逐模型温度及强度列表 | — | — |
@@ -63,10 +64,10 @@
 | G1 | 保留生成和编辑端点、单图请求与默认 gpt-image-2.6-flare | 待处理 | api/images.ts、api/client.ts、config/site.ts | api/images.test.ts、e2e/images.spec.ts，实测 V4/V5 | 待跑修改前基线 | — | — | — |
 | G2 | 保持 /v1/alpha/search 的原请求体与结果处理，保留回退及手动切换 | 待处理 | api/search.ts、tools.ts、responses.ts | P6 后独立检索，api/tools.test.ts、e2e/tools.spec.ts | 第 18 次请求 HTTP 200，返回 output、results、encrypted_output | 回退要求和双失败待修 | — | — |
 | G3 | HTTP 状态和服务端说明可见并脱敏，401、取消、断流不误续答 | 待处理 | api/errors.ts、tools.ts、app/chat-errors.ts | api/errors.test.ts、tools.test.ts、app/chat-errors.test.tsx，浏览器错误用例 | 核对了分类及渲染 | 原有部分分类会替换服务端说明 | — | — |
-| G4 | 项目根目录 npm run check 全通过，无跳过或降低断言 | 开发中 | 项目根目录 | 类型、lint、Vitest、生产构建 | 待跑修改前基线 | — | — | — |
-| G5 | 项目根目录 npm run test:browser 通过，限 G6 例外 | 开发中 | tests/e2e | 完整 Playwright 套件 | 待跑修改前基线 | — | — | — |
-| G6 | 仅允许原任务列出的远程预览请求数已知失败，保留测试 | 明确豁免 | api/images.ts、components/assistant-ui/elements/generated-image.tsx | e2e/images.spec.ts「远程图片下载失败时直接预览，刷新后只保留未保存提示」 | X 交接已列出，待本轮实测 | 单独核实 | — | — |
-| G7 | 首屏 JS gzip 不超过 450 kB，重库保持按需加载 | 开发中 | scripts/verify-build.ts、vite.config.ts | 构建插件和 e2e/content.spec.ts | 待跑修改前基线 | — | — | — |
+| G4 | 项目根目录 npm run check 全通过，无跳过或降低断言 | 待验证 | 项目根目录 | 类型、lint、Vitest、生产构建 | 基线 34 文件、343 项单测全过，退出 0 | — | — | — |
+| G5 | 项目根目录 npm run test:browser 通过，限 G6 例外 | 待验证 | tests/e2e | 完整 Playwright 套件 | 基线 129/129 通过，退出 0，无跳过 | — | — | — |
+| G6 | 仅允许原任务列出的远程预览请求数已知失败，保留测试 | 待验证 | api/images.ts、components/assistant-ui/elements/generated-image.tsx | e2e/images.spec.ts「远程图片下载失败时直接预览，刷新后只保留未保存提示」 | 基线原测试通过。另测 5 种时序，均只发 1 次下载和 1 次预览，刷新后均无额外请求 | 文字后到时可观察到预览节点重挂，但未复现额外网络请求 | 按范围不修改该预览行为或请求数断言 | — |
+| G7 | 首屏 JS gzip 不超过 450 kB，重库保持按需加载 | 待验证 | scripts/verify-build.ts、vite.config.ts | 构建插件和 e2e/content.spec.ts | 基线 395.55 kB，上限 450 kB | — | — | — |
 | G8 | 仅规定范围和单写入者，不动依赖、首屏上限或已验证协议，界面与示例对照 | 待处理 | git diff main...HEAD | 独立审查、截图、依赖文件对照 | 已从本机 main 开任务分支 | — | — | — |
 | G9 | 自动化全模拟。真实请求只经指定脚本及目标，密钥不落盘，不超 40 次 | 待处理 | scripts/probe.mjs、tests/e2e/mock-api.ts | 脱敏账本、脚本和最终差异审查 | 阶段 1 共 31 次，含 9 次网关拒绝和 1 次超限，余 9 次只供最终验收 | — | — | — |
 | G10 | 最终代码完整验收，最后一轮独立复核无遗留阻塞 | 待处理 | 最终业务提交及后续差异 | 独立复核、测试记录、最终 git diff | 待业务开发完成 | — | — | — |
