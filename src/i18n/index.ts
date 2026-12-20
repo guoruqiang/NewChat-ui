@@ -1,0 +1,65 @@
+import { useSyncExternalStore } from "react"
+import type { Phrase } from "./zh-CN"
+
+export type Language = "zh-CN" | "en"
+export type { Phrase }
+type Params = Record<string, string | number>
+type Slots<T> = T extends `${string}{${infer Name}}${infer Rest}` ? Name | Slots<Rest> : never
+type Args<T> = [Slots<T>] extends [never] ? [] : [Record<Slots<T>, string | number>]
+
+const key = "new-api-chat:language"
+let language: Language = "zh-CN"
+let english: Partial<Record<Phrase, string>> | undefined
+let changeId = 0
+const listeners = new Set<() => void>()
+function subscribe(listener: () => void) {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+
+export const getLanguage = () => language
+export const useLanguage = () => useSyncExternalStore(subscribe, getLanguage)
+
+async function apply(value: string | null, persist: boolean) {
+  const id = ++changeId
+  let next: Language = value === "en" ? "en" : "zh-CN"
+  if (next === "en" && !english) {
+    try { english = (await import("./en")).default }
+    catch { next = "zh-CN" }
+  }
+  if (id !== changeId) return true
+  document.documentElement.lang = language = next
+  if (persist && next === value) {
+    try { localStorage.setItem(key, next) } catch { /* 当前页仍可切换 */ }
+  }
+  listeners.forEach(listener => listener())
+  return value !== "en" || next === value
+}
+
+function sync(event: StorageEvent) {
+  if (event.key === key || event.key === null) void apply(event.newValue, false)
+}
+
+export function initLanguage() {
+  let saved = null
+  try { saved = localStorage.getItem(key) } catch { /* 首次访问及禁用存储时用中文 */ }
+  window.addEventListener("storage", sync)
+  return apply(saved, false)
+}
+
+export const setLanguage = (next: Language) => apply(next, true)
+
+// 只对本站定义的界面词条调用。参数按原样一次替换，不二次处理用户内容。
+export function formatPhrase(phrase: string, translation?: string, params?: Params) {
+  const template = translation || phrase
+  return params ? template.replace(/\{(\w+)\}/g, (match, name) => String(params[name] ?? match)) : template
+}
+
+export function translate<T extends Phrase>(phrase: T, ...args: Args<T>) {
+  return formatPhrase(phrase, language === "en" ? english?.[phrase] : undefined, args[0])
+}
+
+export function useT() {
+  useLanguage()
+  return translate
+}

@@ -1,7 +1,7 @@
 import { createContext, useContext, type RefObject } from "react"
 import type { useBalance } from "@/features/account/use-balance"
 
-export type SettingsCategory = "通用" | "账户" | "模型" | "对话" | "助手" | "数据" | "关于"
+export type SettingsCategory = "general" | "account" | "models" | "chat" | "assistants" | "data" | "about"
 export type SettingsRequest = {
   category: SettingsCategory
   customPrompt?: boolean

@@ -1,3 +1,4 @@
+import { useT } from "@/i18n"
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react"
 import {
   BookOpenIcon, CircleUserRoundIcon, KeyboardIcon, LifeBuoyIcon, LogOutIcon,
@@ -47,6 +48,7 @@ function AccountIdentity({ username, summary, collapsed, compact }: {
 }
 
 function SignedInMenu({ session, collapsed }: { session: Session; collapsed: boolean }) {
+  const t = useT()
   const settings = useSettings()
   const trigger = useRef<HTMLButtonElement>(null)
   const mobile = useIsMobile()
@@ -61,7 +63,7 @@ function SignedInMenu({ session, collapsed }: { session: Session; collapsed: boo
       <DropdownMenu>
         <DropdownMenuTrigger
           ref={trigger}
-          aria-label="账户菜单"
+          aria-label={t("账户菜单")}
           render={
             <Button
               variant="ghost"
@@ -75,7 +77,7 @@ function SignedInMenu({ session, collapsed }: { session: Session; collapsed: boo
           <AccountIdentity username={username} summary={summary} collapsed={collapsed} />
         </DropdownMenuTrigger>
         <DropdownMenuContent
-          aria-label="账户菜单"
+          aria-label={t("账户菜单")}
           side="top"
           align="start"
           sideOffset={4}
@@ -103,14 +105,14 @@ function SignedInMenu({ session, collapsed }: { session: Session; collapsed: boo
           </DropdownMenuSub>
           <DropdownMenuSeparator className="mx-2 my-2" />
           <DropdownMenuGroup>
-            <DropdownMenuItem onClick={() => settings.open({ category: "助手", finalFocus: trigger })}>
+            <DropdownMenuItem onClick={() => settings.open({ category: "assistants", finalFocus: trigger })}>
               <SmileIcon />个性化
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => setPanel("个人资料")}>
               <CircleUserRoundIcon />个人资料
             </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => settings.open({ category: "通用", finalFocus: trigger })}>
-              <SettingsIcon />设置
+            <DropdownMenuItem onClick={() => settings.open({ category: "general", finalFocus: trigger })}>
+              <SettingsIcon />{t("设置")}
             </DropdownMenuItem>
           </DropdownMenuGroup>
           <DropdownMenuSeparator className="mx-2 my-2" />

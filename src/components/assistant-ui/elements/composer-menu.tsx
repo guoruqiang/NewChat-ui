@@ -21,7 +21,7 @@ export function ComposerMenu({ signedIn }: { signedIn: boolean }) {
   const trigger = useRef<HTMLButtonElement>(null)
   const settings = useSettings()
 
-  function show(category: "对话" | "助手", customPrompt = false) {
+  function show(category: "chat" | "assistants", customPrompt = false) {
     if (signedIn && settings) settings.open({ category, customPrompt, finalFocus: trigger })
     else login()
   }
@@ -56,14 +56,14 @@ export function ComposerMenu({ signedIn }: { signedIn: boolean }) {
         </DropdownMenuGroup>
         {signedIn && <ToolItems />}
         <DropdownMenuGroup>
-          <DropdownMenuItem onClick={() => show("助手")}>
+          <DropdownMenuItem onClick={() => show("assistants")}>
             <BotIcon />选择助手
             {signedIn && <CurrentAssistant />}
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => show("助手", true)}>
+          <DropdownMenuItem onClick={() => show("assistants", true)}>
             <PencilIcon />自定义提示词
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => show("对话")}>
+          <DropdownMenuItem onClick={() => show("chat")}>
             <SlidersHorizontalIcon />对话设置
           </DropdownMenuItem>
         </DropdownMenuGroup>

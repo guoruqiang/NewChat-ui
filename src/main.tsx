@@ -1,6 +1,7 @@
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 import "./index.css"
+import { initLanguage, translate } from "./i18n"
 import App from "./app/App"
 import { unregisterLegacyWorker } from "./app/legacy-worker"
 import { configureSite, site } from "./config/site"
@@ -9,16 +10,16 @@ import { handlePresetFrame, takeOAuthCallback } from "./features/auth/oauth"
 import { parseHash } from "./features/auth/parse-hash"
 
 const root = createRoot(document.getElementById("root")!)
-const authorizing = <p role="status" className="grid min-h-dvh place-items-center">正在完成授权登录…</p>
+const authorizing = () => <p role="status" className="grid min-h-dvh place-items-center">{translate("正在完成授权登录…")}</p>
 function start(hash: string, autoLogin = false) {
   const login = authStore.bootstrap(hash)
-  if (isAuthorizingPreset() || autoLogin) root.render(authorizing)
+  if (isAuthorizingPreset() || autoLogin) root.render(authorizing())
   void login.then(
     async (session) => {
       if (autoLogin && !session && await redirectToOAuth("replace")) return
       if (!isAuthorizingPreset()) root.render(<StrictMode><App /></StrictMode>)
     },
-    () => root.render(<p role="alert">无法读取登录信息，请检查浏览器的本机存储权限后刷新。</p>),
+    () => root.render(<p role="alert">{translate("无法读取登录信息，请检查浏览器的本机存储权限后刷新。")}</p>),
   )
 }
 
@@ -33,6 +34,7 @@ async function init() {
   if (parseHash(hash, "").kind !== "none") {
     history.replaceState(history.state, "", location.pathname + location.search)
   }
+  await initLanguage()
   try {
     const response = await fetch("/config.json", {
       cache: "no-store", credentials: "omit", redirect: "error", mode: "same-origin",
@@ -41,11 +43,11 @@ async function init() {
     configureSite(await response.json(), location.origin)
     document.title = site.name
   } catch {
-    root.render(<p role="alert">无法加载站点配置，请检查 config.json 的内容和访问权限。</p>)
+    root.render(<p role="alert">{translate("无法加载站点配置，请检查 config.json 的内容和访问权限。")}</p>)
     return
   }
   if (callback) {
-    root.render(authorizing)
+    root.render(authorizing())
     await completeOAuth(callback)
     root.render(<StrictMode><App /></StrictMode>)
   } else {
