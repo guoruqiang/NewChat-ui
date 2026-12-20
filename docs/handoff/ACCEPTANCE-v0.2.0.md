@@ -36,3 +36,60 @@
 | AQ | 确认、继续、重试连续操作只生效一次 | 通过 | 单测重复决定与恢复，浏览器双击确认和“连续点击重试”核对请求次数 |
 | AQ | 取消后队列不自动运行，切会话不串线 | 通过 | 浏览器“排队提前移除”核对只发指定三问，“切换会话不串入等待决定”核对两条历史 |
 | AQ | 键盘与手机确认、停止，展开分工与公开子对话 | 通过 | `tests/e2e/interaction.spec.ts` 的 1280、390 确认和单独停止。`test-results/AQ/compare-{0,1}.png` |
+
+## 第二步　恢复与成果
+
+| 完成门槛 | 结果 | 证据 |
+|---|---|---|
+| 中断后可查看、可确认恢复 | 通过 | `tests/e2e/recovery.spec.ts` 中两个协议、两种宽度均保留最后片段。刷新后仍为 2 次主请求，双击继续后合计 4 次，已完成的检索合计仅 1 次。原消息与恢复消息是同一问题的两个分支 |
+| 工作模式示例 | 通过 | `tests/e2e/work-example.spec.ts` 4 个组合均交付报告与对比表，修改后重新打开第 2 版。见下表 |
+| 编程模式示例 | 通过 | `tests/e2e/coding.spec.ts` 4 个组合均核对只接受 CSS、静态预览、ZIP 下载和原件。见下表 |
+| `npm run check` | 通过 | 47 个文件、1,076 项全部通过，跳过 0。类型、lint、生产打包通过，首屏 JS gzip 406.08 kB |
+| `npm run test:browser` | 通过 | 257 项全部通过，跳过 0，耗时 4.8 分钟。输出见 `test-results/v02/stage2-{check,browser}.log` |
+
+### 工作模式示例
+
+`tests/e2e/work-example.spec.ts` 的“工作示例 · 附件分工、中途限制、修改下载和刷新”分别在 1280、390 下使用 Responses 浅色与 Chat Completions 深色。以下 `*` 代表 `{1280,390}-{light,dark}`，对照图在 `test-results/work/compare-{0,1,2,3,4}.png`。
+
+| 步骤 | 结果与实际核对 | 对应截图或文件 |
+|---|---|---|
+| 1. 上传两份资料，比较滴灌、微喷、沟灌 | 通过。首个主请求列出计划。两路分工同时在途，资料整理仅收到田间调研，数字核对收到调研和报价 | `test-results/work/delegation-*.png` |
+| 2. 追加“只采用附件，不再联网” | 通过。两个子任务下一轮和主任务后 4 轮都带上补充要求，撤掉联网工具。合计 5 次主请求、4 次子请求 | `test-results/work/delegation-*.png` |
+| 3. 汇总冲突和缺失项 | 通过。指出滴灌 120 与 125 元的差异、三项运费缺失和沟灌节水率空缺，交付报告和对比表 | `test-results/work/result-*.png` |
+| 4. 修改结论并下载报告 | 通过。将结论改成先核实滴灌单价与运费，保存为第 2 版。预览和 DOCX 正文均含新结论，文件没有强制分页。Office 的实际页数待核对 | `test-results/work/report-*.png`、`test-results/work/files/灌溉报告.docx` |
+| 5. 下载表格 | 通过。4 行含表头，120、125 为数字，运费为空，沟灌节水率为空 | `test-results/work/table-*.png`、`test-results/work/files/方案对比.xlsx` |
+| 6. 刷新重开 | 通过。原会话打开第 2 版，编辑内容逐字一致，主请求次数没有增加 | `test-results/work/restored-*.png` |
+
+### 编程模式示例
+
+`tests/e2e/coding.spec.ts` 的“编程示例 · HTML 保持不变、只接受 CSS、预览、下载和刷新”使用相同四组宽度、主题和协议。对照图在 `test-results/AU/compare-{0,1,2,3}.png`。
+
+| 步骤 | 结果与实际核对 | 对应截图或文件 |
+|---|---|---|
+| 1. 上传 index.html、layout.css，要求修复手机横向溢出 | 通过。主任务共 3 轮，两路子任务分别阅读 HTML 和 CSS，未向另一组发送文件正文，未开放写入或递归分工。界面注明代码和测试均未运行 | `test-results/AU/html-*.png` |
+| 2. 审查两个文件，放弃标题改动 | 通过。显示原有标题与建议标题。未接受修改前不能下载“已接受的修改” | `test-results/AU/html-*.png` |
+| 3. 接受 CSS，撤销后再接受 | 通过。撤销后回到待审查。预览实际测量原副本滚动宽度大于可见宽度，再接受后显示已接受 1/2 | `test-results/AU/accepted-*.png` |
+| 4. 预览 | 通过。保留原标题，采用 border-box 和自适应宽度，页面滚动宽度等于可见宽度，390 下内边距为 16 px | `test-results/AU/preview-*.png` |
+| 5. 下载并核对内容 | 通过。单文件为新 CSS，已接受包仅有 layout.css，全部副本包保留原始 HTML 和新 CSS | `test-results/AU/files/已接受的修改.zip`、`test-results/AU/files/代码副本.zip` |
+| 6. 刷新并核对原件 | 通过。保留编程模式与两份决定，资料库中 HTML 和 CSS 原件逐字节相同，未新增请求 | `test-results/AU/restored-*.png` |
+
+### AR 至 AU 验收项对照
+
+| 卡 | 验收项 | 结果 | 证据 |
+|---|---|---|---|
+| AR | 冻结后连接尚在、后台、节流保存片段 | 通过 | `src/runtime/tasks/recovery.test.ts` 的“冻结、进入后台和连续分片”验证同一消息从部分输出到完成 |
+| AR | 断网、主动停止、无结束事件、刷新、恢复按钮和请求次数 | 通过 | 同文件的“离线”“主动停止”。`tests/e2e/recovery.spec.ts` 的“无结束事件保留片段”验证搜索仅 1 次，`test-results/AR/resume-*.png` |
+| AR | 存储失败、临时会话、双标签页 | 通过 | 写入失败有标记且内存输出仍在，临时聊天不写入。浏览器“等待时刷新不自动重发”验证两页争用仅一次恢复 |
+| AR | OAuth 换密钥、绑定和分支、退出、删除及清空 | 通过 | 浏览器“OAuth 同账号切换同模型的另一密钥”仍可阅读，调用总数为 1。单测验证项目、资料、分支、账号和清理 |
+| AR | 生图等已完成操作复用，状态不明待核对，备份去凭据 | 通过 | 恢复单测“无结束事件后改用新编号重复生图”“断开时未完成的生图”“导入历史只重建可读内容”。旧备份可读，导入不恢复审批 |
+| AS | 原件、初稿、手改、指定版本修订、恢复、另存、刷新和导入 | 通过 | `tests/e2e/artifacts.spec.ts` 的“上传原件、指定版本修订”核对原件、四个版本、另存来源与资料库位置 |
+| AS | 版本冲突、重名、路径、跨项目权限和配额 | 通过 | `src/features/artifacts/store.test.ts` 验证事务、防越权和配额。浏览器“模型响应较晚”保留用户稿和模型稿 |
+| AS | 临时聊天关闭、草稿、阅读位置和移动端 | 通过 | `artifacts.spec.ts` 的“关闭临时聊天”“长对话”“编辑下载”。`test-results/AS/workspace-*.png` |
+| AT | DOCX、XLSX、PPTX 中英文、中文名、长标题、数字、日期、空值和文件结构 | 通过 | `src/features/artifacts/office/office.test.ts` 和 `tests/e2e/office.spec.ts` 检查内部关系、XML、名称、下载和图片。`test-results/AT/{docx,xlsx,pptx}-*.png` |
+| AT | 公式按普通文本、无宏和远程资源 | 通过 | 同一单测的“CSV 引号、空值、多行、公式”“纯文本和图片”。openpyxl 读回无公式单元格 |
+| AT | 失败重试、超限保留原稿、普通聊天不加载导出器 | 通过 | `office.spec.ts` 的“故障只提示重试”“办公导出单独停用”验证失败下载次数为 0，重试后为 1，停用后可下载原稿 |
+| AT | 真实 Office 打开与分页 | 未验证 | `test-results/AT/files/` 中的调查报告.docx、演示提纲.pptx、比较结果.xlsx 已用 python-docx、python-pptx、openpyxl 分别读回 7 段及 1 表 1 图、3 页及 1 表 1 图、5 行 6 列。仍需负责人用 Office 核对 |
+| AU | 两文件只接受一个、撤销、打包、刷新保留 | 通过 | 上述编程示例与 `coding.spec.ts` 的“关闭编程模式仍能重开和导入审查结果” |
+| AU | 基础版本变化、旧页决定、目录穿越与跨项目 | 通过 | `src/features/artifacts/code/changes.test.ts` 核对新版本未被覆盖，非法路径、未授权编号、其他项目文件均拒绝 |
+| AU | 静态预览禁脚本、外链、弹窗和跨域读取 | 通过 | `coding.spec.ts` 的 static、docker 两种 CSP 模拟，页面只保留白名单节点，监测外部请求、弹窗、CSP 错误均为 0 |
+| AU | 标明未运行代码与测试，记录未来接入条件 | 通过 | 四个编程示例校验界面提示。`docs/handoff/AU.md` 记录 code-runner、terminal-block 所需的隔离、超时、内存、终止、加载和输出约束 |
