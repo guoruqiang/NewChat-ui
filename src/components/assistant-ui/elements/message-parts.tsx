@@ -8,6 +8,7 @@ import { visibleText } from "./citations"
 import { MarkdownText } from "./deferred-markdown"
 import { ReasoningContent, ReasoningRoot, ReasoningText, ReasoningTrigger } from "./reasoning.aui"
 
+const TaskActivity = lazy(() => import("./task-activity"))
 const GeneratedImage = lazy(() => import("./generated-image"))
 const legacySearch = "正在搜索："
 
@@ -86,6 +87,8 @@ export function AssistantParts() {
               </TextMessagePartProvider>
             )
           }
+          if (part.type === "data" && part.name === "task")
+            return <Suspense><TaskActivity data={part.data} /></Suspense>
           if (part.type === "image") return <Suspense><GeneratedImage image={part.image} /></Suspense>
           if (part.type === "data" && part.name === "drawing" && part.status.type === "running")
             return <p role="status" className="text-muted-foreground mt-1 text-sm">{t("正在生成图像")}</p>

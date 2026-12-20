@@ -90,7 +90,18 @@ export function replayCall<T extends FunctionCall>(call: T) {
   return { ...rest, name: webRun.name }
 }
 
-type Result = { call_id: string; output: string }
+export type Result = { call_id: string; output: string }
+export type ToolRun = ReturnType<typeof createToolRun>
+
+// 工作模式按轮接管工具声明和执行。普通聊天不创建驱动，协议回放仍由各自的解析器负责。
+export interface TaskDriver {
+  rounds: number
+  final: boolean
+  before(round: number, input: object[], builtins: ToolRun): Promise<{ tools?: object[] }>
+  execute(calls: FunctionCall[], builtins: ToolRun): Promise<Result[]>
+  received(bytes: number): void
+  get pending(): boolean
+}
 
 // 给用户和模型看的失败原因。带上状态码和服务端说明，方便对照渠道配置。服务端说明已在 errors.ts 里隐藏密钥。
 function failure(error: unknown) {
@@ -121,6 +132,7 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
   const chat = options.protocol === "chat"
   const seen = new Set<string>()
   const completed = new Map<string, { name: string; result: Result }>()
+  const successful = new Set<string>()
   const invalidTools = new Set<string>()
   let roundFunctions: Set<string> | undefined
   let requiredHosted = false
@@ -292,13 +304,13 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
     }
     for (const { name, result, task } of tasks) {
       options.signal.throwIfAborted()
-      result.output = yield* invoke(task)
+      result.output = yield* invoke(task, result.call_id)
       completed.set(result.call_id, { name, result })
     }
     return results
   }
 
-  async function* invoke(task: ReturnType<typeof prepare>): AsyncGenerator<ChatDelta, string> {
+  async function* invoke(task: ReturnType<typeof prepare>, id: string): AsyncGenerator<ChatDelta, string> {
     if (task.draw) {
       pending.delete("image_generation")
       if (!task.draw.image) {
@@ -314,17 +326,18 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
         try {
           const result = await requestImage(task.draw, options, images)
           options.signal.throwIfAborted()
-          let id
+          let imageId
           if (result.image) {
-            id = "img" + (refs.size + 1)
-            refs.set(id, { image: result.image, role: "assistant" })
+            imageId = "img" + (refs.size + 1)
+            refs.set(imageId, { image: result.image, role: "assistant" })
           } else {
-            id = "临时图片" + (++previews) + "（仅可预览，未保存到本机）"
+            imageId = "临时图片" + (++previews) + "（仅可预览，未保存到本机）"
           }
           hasImage = true
           if (!task.draw.image) generated++
           const remaining = task.draw.image ? 0 : (imageLimit ?? 1) - generated
-          output = "已生成 " + id + (remaining
+          successful.add(id)
+          output = "已生成 " + imageId + (remaining
             ? "。还可生成 " + remaining + " 张，请按用户要求每张分别调用，使用不同编号。"
             : "。图片已展示，请用一两句话回应。")
           yield { drawing: false, ...result }
@@ -340,6 +353,7 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
     }
     if (!task.search) {
       pending.delete("local")
+      successful.add(id)
       yield { activity: task.label + " · " + task.output }
       return task.output
     }
@@ -355,6 +369,7 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
       const data = await readSearch(res)
       options.signal.throwIfAborted()
       searched()
+      successful.add(id)
       for (const link of data.sources) {
         const ref = source(link)
         if (ref) yield { source: ref }
@@ -398,6 +413,13 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
 
   return {
     parameters, execute, finish, source, replay, searched, failFallback, failHosted, interruptedSearch,
+    succeeded: (id: string) => successful.has(id),
+    disableSearch() {
+      enabled.delete("web_search")
+      pending.delete("web_search")
+      unavailable = true
+      fallback = undefined
+    },
     get hasImage() { return hasImage },
     get tryingFallback() { return !!fallback },
     get pendingAfterSearch() { return requiredHosted && !pending.has("web_search") && pending.size > 0 },

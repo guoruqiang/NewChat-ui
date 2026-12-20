@@ -3,7 +3,7 @@ import type { ChatModelAdapter, ThreadAssistantMessagePart, ThreadMessage } from
 import { modelParameters } from "@/config/models"
 import { getSession } from "@/lib/api/session"
 import { modelCatalog } from "@/lib/model-catalog"
-import { getImageModel, requiredTools, searchMode, toolOptions } from "@/lib/chat-options"
+import { getImageModel, requiredTools, searchMode, taskMode, toolOptions } from "@/lib/chat-options"
 import { readProjects } from "@/lib/projects"
 import { supportsImages } from "@/features/attachments/models"
 import type { DocumentMeta } from "@/features/attachments/limits"
@@ -74,7 +74,7 @@ export function createModelAdapter(projectId?: () => unknown): ChatModelAdapter 
       if (!supportsImages(model) && history.some(({ content }) => Array.isArray(content))) {
         throw new VisionRequiredError()
       }
-      const stream = apiClient.streamChat({
+      const request: ChatRequest = {
         model,
         protocol: enabled.protocol,
         enabledTools: enabled.enabledTools,
@@ -89,7 +89,19 @@ export function createModelAdapter(projectId?: () => unknown): ChatModelAdapter 
         signal: abortSignal,
         messages: history,
         temperature: sendTemperature ? settings.temperature : undefined,
-      })
+      }
+      const selectedMode = runConfig.custom?.mode ? taskMode(runConfig.custom.mode) : undefined
+      if (selectedMode && session) {
+        if (selected?.tools === false) throw new ApiError("server", "当前模型不支持任务工具，请切换模型或返回聊天。")
+        const { runTask } = await import("./tasks/engine")
+        yield* runTask({
+          mode: selectedMode, request, session, project, messages, temporary: !projectId,
+          threadId: unstable_threadId || messages[0]?.id || crypto.randomUUID(),
+          messageId: unstable_assistantMessageId || crypto.randomUUID(),
+        })
+        return
+      }
+      const stream = apiClient.streamChat(request)
       let text = ""
       let reasoning = ""
       let searching = ""

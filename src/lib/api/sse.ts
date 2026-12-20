@@ -27,7 +27,7 @@ export async function* parseSSE(
   }
 }
 
-export async function* readEvents(stream: ReadableStream<Uint8Array>, signal?: AbortSignal, status?: number) {
+export async function* readEvents(stream: ReadableStream<Uint8Array>, signal?: AbortSignal, status?: number, received?: (bytes: number) => void) {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -39,6 +39,7 @@ export async function* readEvents(stream: ReadableStream<Uint8Array>, signal?: A
   try {
     while (!signal?.aborted) {
       const { done, value } = await reader.read();
+      if (value?.length) received?.(value.length)
       // UTF-8 字符、单行 JSON 都可能跨包。读到 EOF 时处理没有换行的末行。
       buffer += decoder.decode(value, { stream: !done });
       const lines = buffer.split(/\r\n?|\n/);

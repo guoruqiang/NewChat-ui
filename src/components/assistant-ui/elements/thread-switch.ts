@@ -23,6 +23,11 @@ type PendingSwitch = {
   project?: string | null
 }
 
+function projectMetadata(custom: Record<string, unknown> | undefined, project?: string | null) {
+  const { projectId: _old, ...rest } = custom ?? {}
+  return project ? { ...rest, projectId: project } : rest
+}
+
 export function useSwitchInput(input: RefObject<HTMLTextAreaElement | null>) {
   const aui = useAui()
   const beginRef = useContext(ThreadSwitchContext)
@@ -51,7 +56,8 @@ export function useSwitchInput(input: RefObject<HTMLTextAreaElement | null>) {
         if (aui.thread.getState().speech) aui.thread.stopSpeaking()
       }
       if (from === to && project !== undefined) {
-        aui.threads.item({ id: from }).updateCustom(project ? { projectId: project } : {})
+        const item = aui.threads.item({ id: from })
+        item.updateCustom(projectMetadata(item.getState().custom, project))
         aui.composer.setRunConfig({})
       }
       pending.current = from === to ? null : { from, to, project }
@@ -70,7 +76,8 @@ export function useSwitchInput(input: RefObject<HTMLTextAreaElement | null>) {
     setBuffer(undefined)
     if (threadId !== (next.to ?? aui.threads.getState().newThreadId)) return
     if (next.project !== undefined) {
-      aui.threads.item({ id: threadId }).updateCustom(next.project ? { projectId: next.project } : {})
+      const item = aui.threads.item({ id: threadId })
+      item.updateCustom(projectMetadata(item.getState().custom, next.project))
       aui.composer.setRunConfig({})
     }
     if (next.text === undefined) return

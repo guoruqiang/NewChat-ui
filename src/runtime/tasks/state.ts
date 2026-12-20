@@ -1,0 +1,91 @@
+import type { ThreadAssistantMessagePart } from "@assistant-ui/react"
+import type { ChatRequest, Session, TaskMode } from "@/lib/types"
+import type { Project } from "@/lib/projects"
+import type { ThreadMessage } from "@assistant-ui/react"
+import { ApiError } from "@/lib/types"
+import { redactApiKey } from "@/lib/api/errors"
+
+export const limits = {
+  mainRounds: 24, requests: 60, parallel: 3, agents: 8, childRounds: 8, callsPerRound: 8,
+  idleMs: 120_000, taskMs: 30 * 60_000, artifactBytes: 2 * 1024 * 1024,
+  outputBytes: 4 * 1024 * 1024, streamBytes: 32 * 1024 * 1024,
+}
+
+export type Phase = "waiting" | "running" | "input" | "paused" | "interrupted" | "completed" | "failed" | "cancelled"
+export type Step = { id: string; title: string; phase: Phase; resultCallId?: string }
+export type Invocation = {
+  id: string; name: string; stepId?: string; started: number; ended?: number
+  phase: Phase; output?: string
+}
+export type TaskEvent = {
+  at: number; kind: "start" | "request" | "plan" | "call" | "result" | "note" | "end"
+  callId?: string; stepId?: string; text?: string
+}
+export type TaskInput = {
+  mode: TaskMode; session: Session; threadId: string; messageId: string; request: ChatRequest
+  messages: readonly ThreadMessage[]; project?: Project; temporary: boolean
+}
+export type TaskState = {
+  id: string; mode: TaskMode; account: string; keyId: string; threadId: string; messageId: string
+  parentId: string; projectId?: string; files: string[]; model: string; effort?: string; protocol: "chat" | "responses"
+  enabled: NonNullable<ChatRequest["enabledTools"]>; required: NonNullable<ChatRequest["requiredTools"]>
+  started: number; ended?: number; phase: Phase; requests: number; outputBytes: number
+  steps: Step[]; calls: Invocation[]; events: TaskEvent[]
+}
+
+// 只保留可公开的结果和绑定标识。密钥、协议回放、推理内容、原始参数和 AbortSignal 均留在执行栈。
+export function initialState(input: TaskInput): TaskState {
+  const { mode, request, project, messages, session, messageId, threadId } = input
+  const started = Date.now()
+  return {
+    id: crypto.randomUUID(), mode, messageId, threadId, started,
+    account: session.accountId, keyId: session.keyId ?? session.accountId, projectId: project?.id,
+    parentId: messages.at(-1)?.id ?? "",
+    files: [
+      ...(messages.at(-1)?.attachments ?? []).map(f => f.id),
+      ...(project?.review ? [] : project?.files ?? []).map(f => f.fileId ?? f.name),
+    ],
+    model: request.model, effort: request.effort, protocol: request.protocol ?? "responses",
+    enabled: [...request.enabledTools ?? []], required: [...request.requiredTools ?? []],
+    phase: "waiting", requests: 0, outputBytes: 0, steps: [], calls: [], events: [{ at: started, kind: "start" }],
+  }
+}
+
+export function clean(text: string, session: Session) {
+  return redactApiKey(session.apiKey ? text.replaceAll(session.apiKey, "[已隐藏]") : text)
+    .replace(/Bearer\s+[\w.+/=-]+/gi, "Bearer [已隐藏]")
+}
+
+export function budgetError() {
+  return new ApiError("server", "已达到任务上限，有步骤尚未完成。")
+}
+
+export function publicError(error: unknown, session: Session) {
+  if (!(error instanceof ApiError)) return "网络连接中断，请检查网络后重试。"
+  const detail = error.serverMessage && !error.message.includes(error.serverMessage) ? " " + error.serverMessage : ""
+  return clean((error.status ? "HTTP " + error.status + " " : "") + error.message + detail, session).slice(0, 600)
+}
+
+export function partFor(call: Invocation): ThreadAssistantMessagePart {
+  const args: Record<string, string> = call.stepId ? { stepId: call.stepId } : {}
+  return {
+    type: "tool-call", toolCallId: call.id, toolName: call.name, args, argsText: JSON.stringify(args),
+    result: call.output, isError: call.ended !== undefined && call.phase !== "completed",
+  }
+}
+
+export function finishState(state: TaskState, phase: Phase, detail?: string) {
+  const ended = Date.now()
+  state.phase = phase
+  state.ended = ended
+  for (const call of state.calls) {
+    if (call.ended !== undefined) continue
+    call.ended = ended
+    call.phase = phase === "completed" ? "cancelled" : phase
+    call.output = detail || "调用已取消。"
+  }
+  for (const step of state.steps) {
+    if (step.phase === "running") step.phase = phase === "completed" ? "interrupted" : phase
+  }
+  state.events.push({ at: ended, kind: "end", text: detail })
+}

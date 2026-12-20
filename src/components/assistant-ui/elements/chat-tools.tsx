@@ -1,11 +1,11 @@
 import { useT } from "@/i18n"
 import { lazy, Suspense, useState } from "react"
 import { useAuiEvent } from "@assistant-ui/react"
-import { CalculatorIcon, CheckIcon, GlobeIcon, ImageIcon, PencilIcon, XIcon } from "lucide-react"
+import { BriefcaseBusinessIcon, CalculatorIcon, CheckIcon, GlobeIcon, ImageIcon, PencilIcon, XIcon } from "lucide-react"
 import {
   DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu"
-import { useTools } from "@/lib/chat-options"
+import { useTaskMode, useTools } from "@/lib/chat-options"
 import { useProjects } from "@/lib/projects"
 
 const ProjectDialog = lazy(() => import("@/components/layout/project-dialog"))
@@ -15,6 +15,18 @@ const modes = {
   image_generation: { icon: ImageIcon, title: "创建图像" },
   local: { icon: CalculatorIcon, title: "本机工具" },
 } as const
+
+export function ModeItems() {
+  const t = useT()
+  const { work, selected, choose, running } = useTaskMode()
+  if (!work) return null
+  return <DropdownMenuGroup>
+    <DropdownMenuItem disabled={running} onClick={() => choose(selected ? undefined : "work")}>
+      <BriefcaseBusinessIcon />{t("工作")}{selected && <CheckIcon className="ml-auto" />}
+    </DropdownMenuItem>
+    {running && <DropdownMenuLabel className="px-3">{t("请先停止当前回复再切换模式。")}</DropdownMenuLabel>}
+  </DropdownMenuGroup>
+}
 
 export function ToolItems() {
   const t = useT()
@@ -45,13 +57,20 @@ export function ComposerMode() {
   useAuiEvent("composer.send", ({ messageId }) => { if (!messageId) reset() })
   const { current } = useProjects()
   const [editing, edit] = useState(false)
-  if (!required.length && !current) return null
+  const mode = useTaskMode()
+  if (!required.length && !current && !mode.selected) return null
   return (
     <div className="flex flex-wrap items-center gap-2 px-2 py-1 text-sm">
       {current && <button type="button" className="bg-muted flex max-w-full items-center gap-1 rounded-full px-3 py-1"
         onClick={() => edit(true)} title={t("项目设置")}>
         <span className="truncate">{current.name}{current.review ? t(" · 核对后启用资料") : ""}</span>
         <PencilIcon className="size-3.5 shrink-0" />
+      </button>}
+      {mode.selected && <button type="button" aria-label={mode.running ? t("请先停止当前回复再切换模式。") : t("返回聊天")}
+        title={mode.running ? t("请先停止当前回复再切换模式。") : t("返回聊天")} aria-disabled={mode.running}
+        onClick={() => mode.choose()}
+        className="flex items-center gap-1 rounded-full bg-blue-500/10 px-3 py-1 text-blue-600 dark:text-blue-300">
+        <BriefcaseBusinessIcon className="size-4" />{t("工作")}<XIcon className="size-3.5" />
       </button>}
       {required.map(key => {
         const { icon: Icon, title } = modes[key]

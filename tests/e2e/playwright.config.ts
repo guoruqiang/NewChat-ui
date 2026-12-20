@@ -6,7 +6,7 @@ const baseURL = `http://127.0.0.1:${port}`
 export default defineConfig({
   testDir: ".",
   projects: [
-    { name: "ui", testMatch: ["language.spec.ts", "layout.spec.ts", "messages.spec.ts", "workspace.spec.ts", "settings.spec.ts", "tools.spec.ts", "files.spec.ts", "images.spec.ts", "documents.spec.ts"], outputDir: "../../test-results/ui" },
+    { name: "ui", testMatch: ["tasks.spec.ts", "language.spec.ts", "layout.spec.ts", "messages.spec.ts", "workspace.spec.ts", "settings.spec.ts", "tools.spec.ts", "files.spec.ts", "images.spec.ts", "documents.spec.ts"], outputDir: "../../test-results/ui" },
     { name: "content", testMatch: "content.spec.ts", outputDir: "../../test-results/content" },
   ],
   workers: 2,

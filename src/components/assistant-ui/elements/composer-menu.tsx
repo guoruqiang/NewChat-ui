@@ -14,7 +14,7 @@ import { CurrentAssistant } from "@/features/assistants/assistant-picker"
 import { useSettings } from "@/components/layout/settings-context"
 import { useComposerFilePicker } from "./attachment.aui"
 import { TooltipIconButton } from "./tooltip-icon-button"
-import { ToolItems } from "./chat-tools"
+import { ModeItems, ToolItems } from "./chat-tools"
 
 export function ComposerMenu({ signedIn }: { signedIn: boolean }) {
   const t = useT()
@@ -56,7 +56,7 @@ export function ComposerMenu({ signedIn }: { signedIn: boolean }) {
             <PaperclipIcon />{upload.label}
           </DropdownMenuItem>
         </DropdownMenuGroup>
-        {signedIn && <ToolItems />}
+        {signedIn && <><ModeItems /><ToolItems /></>}
         <DropdownMenuGroup>
           <DropdownMenuItem onClick={() => show("assistants")}>
             <BotIcon />{t("选择助手")}

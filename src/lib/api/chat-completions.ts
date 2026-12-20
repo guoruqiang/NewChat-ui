@@ -2,7 +2,7 @@ import { ApiError, type ChatDelta, type ChatRequest } from "@/lib/types"
 import type { ImageEndpoints } from "./images"
 import { apiError, emptyResultError, isCallFailure, limitError, readJson, responseError, type FailureFields } from "./errors"
 import { parseDelta, readEvents } from "./sse"
-import { createToolRun, inOutputOrder, maxRounds, mergeArguments, replayCall, type FunctionCall, type Post } from "./tools"
+import { createToolRun, inOutputOrder, maxRounds as chatRounds, mergeArguments, replayCall, type FunctionCall, type Post } from "./tools"
 
 type ToolFragment = FailureFields & {
   index?: number; id?: string; type?: string; function?: FailureFields & { name?: string; arguments?: unknown }
@@ -62,14 +62,14 @@ function readChoice(chunk: Chunk, status: number, json = false) {
   return { choice, interrupted, chunk }
 }
 
-async function* choices(res: Response, signal: AbortSignal) {
+async function* choices(res: Response, signal: AbortSignal, received?: (bytes: number) => void) {
   if (!res.ok) throw await responseError(res)
   if (res.headers.get("content-type")?.includes("application/json")) {
     yield readChoice(await readJson(res), res.status, true)
     return
   }
   if (!res.body) throw new ApiError("server", "没有收到响应内容。", res.status)
-  for await (const chunk of readEvents(res.body, signal, res.status)) yield readChoice(chunk, res.status)
+  for await (const chunk of readEvents(res.body, signal, res.status, received)) yield readChoice(chunk, res.status)
 }
 
 function collect(calls: Map<number, FunctionCall>, fragments: ToolFragment[], status: number) {
@@ -88,13 +88,15 @@ function collect(calls: Map<number, FunctionCall>, fragments: ToolFragment[], st
 }
 
 export async function* streamChatCompletions(options: ChatRequest, post: Post, search: Post, images?: ImageEndpoints): AsyncGenerator<ChatDelta> {
-  const { model, signal, temperature, effort } = options
+  const { model, signal, temperature, effort, task } = options
+  const maxRounds = task?.rounds ?? chatRounds
   const tools = createToolRun(options, search, images)
   const messages: object[] = [...options.messages]
   for (let round = 1; round <= maxRounds; round++) {
     signal.throwIfAborted()
+    const params = task ? await task.before(round, messages, tools) : tools.parameters(round)
     const res = await post({
-      model, messages: tools.replay(messages), temperature, stream: true, store: false, reasoning_effort: effort, ...tools.parameters(round),
+      model, messages: tools.replay(messages), temperature, stream: true, store: false, reasoning_effort: effort, ...params,
     })
     const calls = new Map<number, FunctionCall>()
     let text = ""
@@ -103,7 +105,7 @@ export async function* streamChatCompletions(options: ChatRequest, post: Post, s
     let interruption: ApiError | undefined
     let emptyError: ApiError | undefined
     let usageError: ApiError | undefined
-    for await (const { choice, interrupted, chunk } of choices(res, signal)) {
+    for await (const { choice, interrupted, chunk } of choices(res, signal, task?.received)) {
       const message = choice?.delta ?? choice?.message
       // 纯文字仍沿用原来的结束方式。只要出现调用，先前截断或过滤的结果就不能被 stop 覆盖。
       interruption ??= interrupted
@@ -136,13 +138,20 @@ export async function* streamChatCompletions(options: ChatRequest, post: Post, s
     if (calls.size ? finish !== "tool_calls" && finish !== "stop" : finish === "tool_calls") {
       throw new ApiError("server", "工具调用未完整返回，请重试。", res.status)
     }
+    if (task && (!finish && !res.headers.get("content-type")?.includes("application/json") || interruption))
+      throw interruption ?? new ApiError("network", "对话未完整返回，请重试或检查模型的对话接口。", res.status)
     const batch = inOutputOrder(calls)
+    if (task && !calls.size && task.pending && !task.final) {
+      if (text) messages.push({ role: "assistant", content: text })
+      continue
+    }
+    if (task?.final && calls.size) throw new ApiError("server", "已达到任务上限，有步骤尚未完成。")
     if (!calls.size || round === maxRounds && text) {
       tools.finish(batch)
       if (empty) throw new ApiError("server", "模型未返回可显示的内容，请重试。", res.status)
       return
     }
-    const results = yield* tools.execute(batch, round)
+    const results = task ? await task.execute(batch, tools) : yield* tools.execute(batch, round)
     messages.push({
       role: "assistant", content: text || null, reasoning_content: reasoning || undefined,
       tool_calls: batch.map(call => {

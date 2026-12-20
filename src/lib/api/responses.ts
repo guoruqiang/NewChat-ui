@@ -3,7 +3,7 @@ import type { ImageEndpoints } from "./images"
 import { apiError, emptyResultError, isAbortError, isCallFailure, isFailure, limitError, networkError, readJson, ReportedNetworkError, responseError, toolError, type FailureFields } from "./errors"
 import { sourceLink } from "./search"
 import { readEvents } from "./sse"
-import { createToolRun, inOutputOrder, maxRounds, mergeArguments, replayCall, type Post } from "./tools"
+import { createToolRun, inOutputOrder, maxRounds as chatRounds, mergeArguments, replayCall, type Post } from "./tools"
 
 type Item = FailureFields & {
   type: string
@@ -45,7 +45,7 @@ export function responseBody(options: ChatRequest) {
   return { ...baseBody(options), ...createToolRun(options).parameters() }
 }
 
-async function* events(res: Response, signal: AbortSignal): AsyncGenerator<Event> {
+async function* events(res: Response, signal: AbortSignal, received?: (bytes: number) => void): AsyncGenerator<Event> {
   if (!res.ok) throw await responseError(res)
   if (res.headers.get("content-type")?.includes("application/json")) {
     const payload = await readJson(res)
@@ -58,7 +58,7 @@ async function* events(res: Response, signal: AbortSignal): AsyncGenerator<Event
     return
   }
   if (!res.body) throw new ApiError("server", "没有收到响应内容。", res.status)
-  yield* readEvents(res.body, signal, res.status)
+  yield* readEvents(res.body, signal, res.status, received)
 }
 
 // 有的渠道只在 added 中给出函数名和调用编号，done 或 completed 仅给出其余字段。
@@ -347,6 +347,8 @@ function trackSearch(tools: ReturnType<typeof createToolRun>) {
 
 export async function* streamResponses(options: ChatRequest, post: Post, search?: Post, images?: ImageEndpoints): AsyncGenerator<ChatDelta> {
   const tools = createToolRun(options, search, images)
+  const task = options.task
+  const maxRounds = task?.rounds ?? chatRounds
   const base = baseBody(options)
   const signal = options.signal
   for (let round = 1; round <= maxRounds; round++) {
@@ -364,12 +366,13 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
     let searching = false
     let res: Response | undefined
     const searchRound = trackSearch(tools)
-    const body = { ...base, input: tools.replay(base.input), ...tools.parameters(round) }
+    const params = task ? await task.before(round, base.input, tools) : tools.parameters(round)
+    const body = { ...base, input: tools.replay(base.input), ...params }
     const offeredSearch = "tools" in body && Array.isArray(body.tools) && body.tools.some(tool => tool.type === "web_search")
     try {
       res = await post(body)
       const collected = trackOutput(res.status)
-      for await (const event of events(res, signal)) {
+      for await (const event of events(res, signal, task?.received)) {
         // 缺失类型可出现在元数据帧。类型损坏时先检查明确拒绝，再阻止关联工具使用旧参数。
         const invalidType = event.type !== undefined && typeof event.type !== "string"
         if (invalidType) delete event.type
@@ -521,7 +524,8 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
     }
     // 自带搜索没有本机函数结果。只有本轮专门要求联网且已处理完搜索时，
     // 才给其余必用工具单独一轮，并给最终答复保留一轮。
-    const resume = !calls.length && round + 1 < maxRounds && tools.pendingAfterSearch
+    if (task?.final && calls.length) throw new ApiError("server", "已达到任务上限，有步骤尚未完成。")
+    const resume = !calls.length && (round + 1 < maxRounds && tools.pendingAfterSearch || !!task?.pending && !task.final)
     if (!calls.length && !resume || round === maxRounds && hasAnswer) {
       tools.finish(calls)
       if (!hasAnswer && !tools.hasImage) throw new ApiError("server", "模型未返回可显示的内容，请重试。", res.status)
@@ -529,7 +533,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
     }
 
     // store:false，只回放本次提问里续答必需的输出项，保留调用编号和加密推理状态。
-    const results = calls.length ? yield* tools.execute(calls, round) : []
+    const results = !calls.length ? [] : task ? await task.execute(calls, tools) : yield* tools.execute(calls, round)
     for (const [index, { id, error: _error, ...item }] of output.entries()) {
       if (item.type === "function_call" || item.type === "web_search_call") {
         const { code: _code, message: _message, success: _success, ...call } = item

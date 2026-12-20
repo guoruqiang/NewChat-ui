@@ -2,6 +2,8 @@
 
 ## assistant-ui
 
+工作模式计划与运行活动改自本机只读版本 8c72a53f1 的 `packages/ui/src/components/react/assistant-ui/elements/agent-plan.tsx` 和 `run-activity.tsx`，放在同名组件和 `task-activity.tsx` 中，按真实步骤结果和双语显示调整。
+
 本项目的 `src/components/layout/clone-thread-shell.tsx` 改自 assistant-ui 的 `apps/docs/components/pages/examples/clone-thread-shell.tsx`。同目录的 `chatgpt.tsx` 提供了对话布局、`EmptyState`、`Composer`、语音按钮、`UserMessage`、`EditComposer`、`AssistantMessage`、错误块、`BranchPicker`、`ThreadScrollToBottom` 和 `ChatGPTAttachmentUI`。对应改动见 `src/components/assistant-ui/elements/` 下的 `thread.aui.tsx`、`composer-menu.tsx`、`attachment.shared.tsx` 以及 `src/components/layout/chat-error.tsx`。附件预览工具改自示例目录的 `use-attachment-src.ts`。
 
 [assistant-ui](https://github.com/assistant-ui/assistant-ui) 的 base-nova 注册表及源码（参考版本 8c72a53f）。对话区、会话列表、侧栏、模型选择、Markdown、附件、思考过程及其配套组件和工具放在 `src/components/assistant-ui/`、`src/components/icons/` 和 `src/hooks/`，按项目需要修改。

@@ -1,0 +1,50 @@
+import { expect, type Page } from "@playwright/test"
+import { home, site } from "./mock-api"
+import { checkWidth, openComposerMenu } from "./controls"
+
+export function call(name: string, call_id: string, args: object) {
+  return { type: "function_call", name, call_id, arguments: JSON.stringify(args) }
+}
+
+export function plan(done = false) {
+  return call("update_plan", done ? "end-plan" : "begin-plan", {
+    steps: [{ id: "s1", title: "核对方案费用", status: done ? "completed" : "in_progress", resultCallId: done ? "sum" : "" }],
+  })
+}
+
+export const calculate = call("calculate", "sum", { operation: "add", a: 10, b: 15 })
+
+export function turn(protocol: "responses" | "chat", value: string | ReturnType<typeof call>[]) {
+  if (protocol === "responses") return { json: { output: typeof value === "string"
+    ? [{ type: "message", role: "assistant", content: [{ type: "output_text", text: value }] }] : value } }
+  const message = typeof value === "string" ? { content: value }
+    : { tool_calls: value.map(({ name, call_id, arguments: args }) => ({ id: call_id, type: "function", function: { name, arguments: args } })) }
+  return { json: { choices: [{ finish_reason: typeof value === "string" ? "stop" : "tool_calls", message }] } }
+}
+
+export const responses = site.apiBase + "/v1/responses"
+export const completions = site.apiBase + "/v1/chat/completions"
+
+export async function selectMode(page: Page, name = "工作") {
+  await (await openComposerMenu(page)).getByRole("menuitem", { name, exact: true }).click()
+  await expect(page.getByRole("button", { name: "返回聊天" })).toBeVisible()
+}
+
+export async function setup(page: Page, width = 1280, colorScheme: "light" | "dark" = "light", name = "工作") {
+  await page.setViewportSize({ width, height: width === 390 ? 844 : 800 })
+  await page.emulateMedia({ colorScheme })
+  await page.goto(home)
+  await expect(page.getByRole("combobox")).toBeVisible()
+  if (name) await selectMode(page, name)
+}
+
+export async function ask(page: Page, prompt: string) {
+  const input = page.locator("[data-chat-input]")
+  await input.fill(prompt)
+  await input.press("Enter")
+}
+
+export async function shot(page: Page, path: string) {
+  await checkWidth(page)
+  await page.screenshot({ path: "test-results/" + path + ".png", animations: "disabled" })
+}

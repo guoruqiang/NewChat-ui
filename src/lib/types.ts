@@ -73,7 +73,11 @@ export interface WireMessage {
   content: WireContent
 }
 
+export type TaskMode = "work"
+
 export interface ChatRequest {
+  /** 仅任务运行传入，不参与协议序列化。 */
+  task?: import("./api/tools").TaskDriver
   model: string
   messages: WireMessage[]
   temperature?: number

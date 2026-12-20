@@ -16,6 +16,7 @@ import type { useBalance } from "@/features/account/use-balance"
 import { AssistantPicker } from "@/features/assistants/assistant-picker"
 import { ApiKeyForm } from "@/features/auth/api-key-dialog"
 import { OAuthKeyPicker } from "@/features/auth/oauth-key-picker"
+import { useFeature } from "@/lib/chat-options"
 import type { Session } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { useChatHistory } from "@/runtime/use-chat-history"
@@ -63,6 +64,7 @@ function Choice({ label, value, choices, onChange }: {
 
 function GeneralSettings() {
   const theme = useThemePreference()
+  const [work, setWork] = useFeature("work")
   const language = useLanguage()
   const t = useT()
   const [failed, setFailed] = useState(false)
@@ -74,6 +76,9 @@ function GeneralSettings() {
         choices={{ "zh-CN": "简体中文", en: "English" }}
         onChange={value => void setLanguage(value as Language).then(ok => setFailed(!ok))} />
       {failed && <p role="alert">{t("无法加载英文，请稍后重试。")}</p>}
+      <Choice label={t("工作模式")} value={work ? "on" : "off"} choices={{ on: t("开启"), off: t("停用") }}
+        onChange={value => setWork(value === "on")} />
+      <p className="text-muted-foreground py-3 text-sm">{t("工作模式可多次调用模型，会额外消耗额度。关闭后，后续消息使用普通聊天。")}</p>
     </div>
   )
 }
