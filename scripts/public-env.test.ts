@@ -81,6 +81,7 @@ test.each([
 test("容器启动时只导出公开设置，授权、接口和嵌入源分别生效", () => {
   const config = generatedConfig({
     CHAT_SITE_NAME: "站点 A", CHAT_API_BASE: "https://api.example.test/gateway",
+    CHAT_LOGIN_LABEL: " 使用校园账号登录 ",
     CHAT_OAUTH_ENABLED: "true", CHAT_OAUTH_ON_PRESET: "true", CHAT_OAUTH_CLIENT_ID: "web",
     CHAT_OAUTH_BASE: "https://auth.example.test/account", CHAT_API_KEY: "sk-local",
     CHAT_OAUTH_CLIENT_SECRET: "never-publish", CHAT_DICTATION: "true", CHAT_MAX_FILE_MB: "32",
@@ -89,6 +90,7 @@ test("容器启动时只导出公开设置，授权、接口和嵌入源分别�
   })
   expect(config.web).toMatchObject({
     siteName: "站点 A", oauthEnabled: true, oauthOnPreset: true, oauthClientId: "web",
+    loginLabel: "使用校园账号登录",
     oauthBase: "https://auth.example.test/account", apiBase: "https://api.example.test/gateway",
     features: { dictation: true, readAloud: true }, maxFileMB: 32, pdfModels: ["a", "b"],
   })

@@ -50,14 +50,14 @@ test("默认选站点模型，按厂商分组，支持搜索厂商和选择模�
   expect(screen.getByTestId("registered").textContent).toBe("deepseek-reasoner")
 })
 
-test("旧缓存按新规则分组过滤，保留手动关闭的图片能力和自定义名称", async () => {
+test("旧缓存按新规则分组过滤，渠道名归到 OpenAI，保留手动关闭的图片能力和自定义名称", async () => {
   const session = await login("sk-old-models")
   const key = `new-api-chat:${session.accountId}`
   localStorage.setItem(key + ":model", "gpt-5.5")
   localStorage.setItem(key + ":models", JSON.stringify([
     { id: "gpt-5.5", vendor: "openai", label: "旧版", enabled: true, vision: false },
     { id: "gpt-5.6", vendor: "openai", label: "gpt-5.6", enabled: true, vision: false },
-    { id: "gpt-6", vendor: "openai", label: "gpt-6", enabled: true, vision: false },
+    { id: "gpt-6", vendor: "newapi", label: "gpt-6", enabled: true, vision: false },
     { id: "gpt-6.2-sol", vendor: "OpenAI", label: "我的模型", enabled: true, vision: false, edited: true },
     { id: "gpt-reserve", vendor: "OpenAI", label: "预留", enabled: true, vision: true },
   ]))
@@ -67,6 +67,7 @@ test("旧缓存按新规则分组过滤，保留手动关闭的图片能力和�
   await user.click(await screen.findByRole("combobox", { name: /gpt-6/ }))
   const group = screen.getByRole("group", { name: "OpenAI" })
   expect(screen.getAllByRole("group", { name: /^openai$/i })).toHaveLength(1)
+  expect(screen.queryByRole("group", { name: "newapi" })).toBeNull()
   expect(screen.getAllByRole("option")).toHaveLength(2)
   expect(within(group).getAllByRole("option").map(item => item.textContent)).toEqual(["gpt-6", "我的模型"])
   expect(modelCatalog(session).snapshot().models.map(item => item.vision)).toEqual([true, true, true, false, false])

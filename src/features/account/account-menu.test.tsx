@@ -82,6 +82,22 @@ test("严格模式只在加载时查一次余额，手动刷新遇到 429 静默
   expect(request).toHaveBeenCalledTimes(2)
 })
 
+test("账户设置默认收起密钥表单，点击才展开，空密钥拒绝提交，取消后收起", async () => {
+  const { user, settings } = await start("sk-collapsed")
+  await settings("账户")
+  const dialog = within(screen.getByRole("dialog", { name: "设置" }))
+  expect(dialog.queryByLabelText("新 API 密钥")).toBeNull()
+  await user.click(dialog.getByRole("button", { name: "更换 API 密钥" }))
+  const field = dialog.getByLabelText("新 API 密钥")
+  expect(document.activeElement).toBe(field)
+  await user.click(dialog.getByRole("button", { name: "验证并更换" }))
+  expect(dialog.getByRole("alert").textContent).toBe("请输入 API 密钥。")
+  expect(getSession()?.apiKey).toBe("sk-collapsed")
+  await user.click(dialog.getByRole("button", { name: "取消" }))
+  expect(dialog.queryByLabelText("新 API 密钥")).toBeNull()
+  expect(document.activeElement).toBe(dialog.getByRole("button", { name: "更换 API 密钥" }))
+})
+
 test("账户菜单没有独立主题和订阅入口，设置可切换并记住主题，空会话禁用导出", async () => {
   const { user, menu, settings } = await start("sk-theme")
   await menu()

@@ -14,11 +14,10 @@ import { TooltipIconButton } from "@/components/assistant-ui/elements/tooltip-ic
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
 import { AccountMenu } from "@/features/account/account-menu"
-import { ApiKeyDialog } from "@/features/auth/api-key-dialog"
-import { authStore } from "@/features/auth/auth-store"
+import { LoginDialog } from "@/features/auth/api-key-dialog"
 import { site } from "@/config/site"
 import { cn } from "@/lib/utils"
-import { ApiKeyDialogContext, LoginContext } from "./login-context"
+import { LoginContext } from "./login-context"
 import { useTheme } from "./theme"
 
 type CloneThreadShellProps = {
@@ -43,8 +42,7 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
   const [search, setSearch] = useState("")
   const hasThreads = useAuiState((s) => s.threads.threadIds.length > 0)
   const busy = useAuiState(s => s.thread.isRunning || !!s.composer.submission || !!s.composer.dictation || !!s.thread.speech)
-  const [keyOpen, setKeyOpen] = useState(false)
-  const hasLogin = site.hasLoginRedirect
+  const [loginOpen, setLoginOpen] = useState(false)
 
   // 跨过 md 时整套抽屉直接卸载，原触发器已不可见。若设置等弹窗仍在，保留其焦点。
   function drawerFinalFocus() {
@@ -52,13 +50,9 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
     return sidebarToggle.current?.offsetWidth ? sidebarToggle.current : true
   }
 
+  // 所有登录入口都先打开登录弹窗，由用户选择 New API 登录或手动填写密钥。
   function login() {
-    if (hasLogin) authStore.redirectToLogin(aui.composer.getState().text)
-    else setKeyOpen(true)
-  }
-
-  function openKeyDialog() {
-    setKeyOpen(true)
+    setLoginOpen(true)
   }
 
   function toggleSidebar() {
@@ -168,15 +162,13 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
           </Button>
         )}
         {!signedIn && (
-          <Button className="absolute top-2 right-3 z-10 rounded-full px-4" onClick={login} aria-haspopup={hasLogin ? undefined : "dialog"}>
+          <Button className="absolute top-2 right-3 z-10 rounded-full px-4" onClick={login} aria-haspopup="dialog">
             登录
           </Button>
         )}
-        <LoginContext.Provider value={login}>
-          <ApiKeyDialogContext.Provider value={openKeyDialog}>{children}</ApiKeyDialogContext.Provider>
-        </LoginContext.Provider>
+        <LoginContext.Provider value={login}>{children}</LoginContext.Provider>
       </main>
-      {keyOpen && <ApiKeyDialog draft={aui.composer.getState().text} onClose={() => setKeyOpen(false)} />}
+      {loginOpen && <LoginDialog draft={aui.composer.getState().text} onClose={() => setLoginOpen(false)} />}
     </div>
   )
 }

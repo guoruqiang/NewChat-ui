@@ -28,7 +28,8 @@ The welcome screen and automated tests work without a token. To send messages, c
 
 1. Copy [config.example.yml](config.example.yml) to `config.yml` for local development. For a deployed static site, edit `config.json` at its root. Set `apiBase` to the New API root without `/v1`. Leave it empty for a same-origin API.
 2. The New API homepage (`loginUrl`) and OAuth server (`oauthBase`) each default to `apiBase`. Override either address independently. To enable OAuth, set `oauthEnabled` and `oauthClientId`. See the [deployment guide](docs/DEPLOY.md). Set `consoleUrl` to add a billing link.
-3. To enter a key manually, open **选择模型** on the right side of the input box and select **手动输入 API 密钥**. When OAuth is off and the homepage points to the chat page itself, **登录** opens the key dialog directly. Open **设置** from the account menu at the bottom of the sidebar and choose **账户** to change API keys, **模型** to manage models, or **数据** to import and export conversations. Set `allowApiBaseEdit` to `true` to allow users to change the API root. Chat presets using `#key={key}&url={address}` are also supported.
+3. Click **登录** or **选择模型** to open the sign-in dialog. Guests also see it when they try to send a message. The first button opens OAuth when enabled or the New API homepage otherwise. Customize **使用 New API 登录** with `loginLabel` or `CHAT_LOGIN_LABEL` in Docker. When OAuth is off and the homepage points back to the chat page, only API key sign-in appears.
+4. Enter an API key in the dialog or use a `#key={key}&url={address}` chat preset. Enable `allowApiBaseEdit` to let users change the API root. To replace a key later, open **设置 → 账户 → 更换 API 密钥** from the sidebar account menu. **模型** manages models and **数据** handles conversation import and export.
 
 To test a preset locally, set `apiBase` and the optional `apiKey` in `config.yml`, restart `npm run dev` and open the printed `/dev-login` link on the same machine. With OAuth configured, set `oauthOnPreset: true` to try it first. The key is excluded from `/config.json`. Git and Docker exclude `config.yml`. Only Docker Compose uses `.env`.
 
@@ -95,7 +96,8 @@ npm run dev
 
 1. 本机开发时将 [config.example.yml](config.example.yml) 复制为 `config.yml` 并编辑，部署后可直接修改站点根目录的 `config.json`。将 `apiBase` 设为 New API 根地址，末尾不加 `/v1`。留空时使用同源接口。
 2. New API 主页 `loginUrl` 和授权服务地址 `oauthBase` 默认使用 `apiBase`，可分别指定。启用 OAuth 时按[部署指南](docs/DEPLOY.md)配置 `oauthEnabled` 和 `oauthClientId`。`consoleUrl` 可选填充值页。
-3. 点击输入框右侧的「选择模型」，选择「手动输入 API 密钥」。未启用 OAuth 且登录地址指向聊天首页时，点击「登录」直接打开密钥弹窗。从侧栏底部的账户菜单打开「设置」。在「账户」更换 API 密钥并查看账户余额和令牌额度，在「模型」管理模型，在「数据」导入导出对话。将 `allowApiBaseEdit` 设为 `true`，即可允许用户修改接口根地址。仍支持通过 `#key={key}&url={address}` 聊天预设登录。
+3. 访客点击「登录」「选择模型」或发送问题时，都会打开登录弹窗。上方的「使用 New API 登录」在启用 OAuth 后进入授权页，否则打开 New API 主页。可用 `loginLabel` 修改按钮文字，Docker 对应 `CHAT_LOGIN_LABEL`。未启用 OAuth 且主页指向聊天首页时，弹窗只显示密钥登录。
+4. 可以在弹窗里填写 API 密钥，也可以通过 `#key={key}&url={address}` 聊天预设登录。将 `allowApiBaseEdit` 设为 `true` 可允许修改接口根地址。登录后从侧栏账户菜单打开「设置 → 账户」，点击「更换 API 密钥」展开输入框。也可在「账户」查看余额和令牌额度，在「模型」管理模型，在「数据」导入导出对话。
 
 本机测试预设登录时，在 `config.yml` 填写 `apiBase` 和可选的 `apiKey`，重启 `npm run dev`，用本机浏览器打开终端输出的 `/dev-login` 链接。已配置 OAuth 时可加上 `oauthOnPreset: true` 优先尝试授权。密钥不会写入 `/config.json`。Git 和 Docker 构建均排除 `config.yml`。`.env` 仅供 Docker Compose 使用。
 

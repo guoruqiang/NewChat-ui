@@ -1,11 +1,11 @@
 import { expect, test, vi } from "vitest"
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import App from "@/app/App"
 import { authStore } from "@/features/auth/auth-store"
 import { login, mockChat } from "@/test/chat"
 
-test("欢迎页只保留标题和输入框，访客回车或点击发送均携带草稿去登录", async () => {
+test("欢迎页只保留标题和输入框，访客回车或点击发送先打开登录弹窗，再携带草稿去登录", async () => {
   await authStore.bootstrap()
   const redirect = vi.spyOn(authStore, "redirectToLogin").mockImplementation(() => {})
   const fetch = vi.fn()
@@ -28,13 +28,19 @@ test("欢迎页只保留标题和输入框，访客回车或点击发送均携�
   await user.clear(box)
   await user.type(box, "请说明复利的含义")
   await user.click(send)
+  const dialog = await screen.findByRole("dialog", { name: "登录" })
+  expect(redirect).not.toHaveBeenCalled()
+  await user.click(within(dialog).getByRole("button", { name: "使用 New API 登录" }))
   expect(redirect).toHaveBeenCalledWith("请说明复利的含义")
+  expect(screen.queryByRole("dialog")).toBeNull()
   await user.clear(box)
   await user.type(box, "我的问题")
   fireEvent.keyDown(box, { key: "Enter", isComposing: true, keyCode: 229 })
-  expect(redirect).toHaveBeenCalledTimes(1)
+  expect(screen.queryByRole("dialog")).toBeNull()
   await user.keyboard("{Enter}")
+  await user.click(within(await screen.findByRole("dialog", { name: "登录" })).getByRole("button", { name: "使用 New API 登录" }))
   expect(redirect).toHaveBeenLastCalledWith("我的问题")
+  expect(redirect).toHaveBeenCalledTimes(2)
   expect(fetch).not.toHaveBeenCalled()
 })
 

@@ -57,6 +57,7 @@ F 通用化（1 个 AI）  站点配置、独立部署、界面和文档
 | AD | 附件超限提示写明文件名并及时清除 | AC | Claude | 待合并 |
 | AF | 聊天预设优先尝试 OAuth 与 Docker 部署 | G I J N O U AB | Codex | 待合并 |
 | AG | 简化 Compose 配置与镜像发布流程 | AF | Codex | 待合并 |
+| AH | 合并 alpha 登录弹窗与模型分组 | AD AF AG | Codex | 待合并 |
 
 T0 到 Q 已合并进 `main`。
 
@@ -240,6 +241,12 @@ T0 到 Q 已合并进 `main`。
 - **独占路径**　`docker-compose.yml`、`.github/workflows/`、`scripts/public-env.test.ts`、`package.json` 和锁文件的版本号、README、部署指南、本任务卡和 `docs/handoff/AG.md`。
 - **目标**　在同一份 Compose 文件中提供引用部署环境文件和直接填写必要变量两种用法。完整变量见 `.env.example`。GitHub Actions 仅保留 Docker 发布工作流。
 - **验收**　用模拟配置分别验证两种写法，不读取本机 `.env`。确认仅保留原有的镜像构建和推送工作流，发布 `v0.1.1`。
+
+### AH 合并 alpha 登录弹窗与模型分组
+
+- **独占路径**　`alpha` 登录弹窗、设置、模型选择、模型分组及其单元和浏览器测试，`src/config/site.ts`、`public/config.json`、`scripts/public-env.ts` 及测试、配置示例、README、项目书、部署指南、本任务卡和 `docs/handoff/AH.md`。
+- **目标**　合入登录弹窗、可配置的 New API 登录按钮、按需展开的密钥表单和 GPT 模型分组。保留聊天预设的静默授权和失败回退、本机 YAML 与 Docker 部署配置。
+- **验收**　运行 `npm run check` 和浏览器测试。使用模拟接口验证登录、草稿恢复、预设授权与回退、空输入和更换密钥。核对桌面与手机弹窗。
 
 ## 5. 发布前核对
 

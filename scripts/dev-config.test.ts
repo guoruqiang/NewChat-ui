@@ -16,12 +16,14 @@ apiKey: " sk-a+b/c= "
 oauthEnabled: true
 oauthOnPreset: true
 oauthClientId: web
+loginLabel: 使用校园账号登录
 features:
   readAloud: true`)
   expect(apiKey).toBe("sk-a+b/c=")
   expect(mergePublicConfig({ features: { dictation: true } }, overrides)).toEqual({
     apiBase: "https://api.example.test", loginUrl: "", oauthBase: "",
     oauthEnabled: true, oauthOnPreset: true, oauthClientId: "web",
+    loginLabel: "使用校园账号登录",
     features: { dictation: true, readAloud: true },
   })
 })

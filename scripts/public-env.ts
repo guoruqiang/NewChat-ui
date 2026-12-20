@@ -3,6 +3,7 @@ const texts = {
   CHAT_SITE_NAME: "siteName",
   CHAT_API_BASE: "apiBase",
   CHAT_LOGIN_URL: "loginUrl",
+  CHAT_LOGIN_LABEL: "loginLabel",
   CHAT_OAUTH_BASE: "oauthBase",
   CHAT_OAUTH_CLIENT_ID: "oauthClientId",
   CHAT_CONSOLE_URL: "consoleUrl",

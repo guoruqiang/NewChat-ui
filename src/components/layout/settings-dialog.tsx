@@ -73,9 +73,31 @@ function AccountSettings({ session, balance, onClose, busy }: Omit<SettingsProps
         <QuotaSetting account {...balance} />
         <QuotaSetting {...balance} />
       </div>
+      <KeySetting session={session} busy={busy} onClose={onClose} />
+    </div>
+  )
+}
+
+// 默认收起，点「更换 API 密钥」才展开输入框，避免 OAuth 用户误改。
+function KeySetting({ session, busy, onClose }: { session: Session; busy: boolean; onClose(): void }) {
+  const [editing, setEditing] = useState(false)
+  // 取消后焦点回到展开按钮，键盘用户不会丢失位置。
+  const [cancelled, setCancelled] = useState(false)
+  if (editing) {
+    return (
       <div className="py-4">
-        <ApiKeyForm currentBase={session.apiBase} busy={busy} onClose={onClose} />
+        <ApiKeyForm currentBase={session.apiBase} busy={busy} onClose={onClose}
+          onCancel={() => { setEditing(false); setCancelled(true) }} />
       </div>
+    )
+  }
+  return (
+    <div className="flex items-center justify-between gap-2 py-4">
+      <span className="font-medium">API 密钥</span>
+      <Button variant="outline" size="lg" className="rounded-full px-4" disabled={busy} autoFocus={cancelled}
+        onClick={() => setEditing(true)}>
+        更换 API 密钥
+      </Button>
     </div>
   )
 }

@@ -3,6 +3,7 @@
   "apiBase": "",
   "allowApiBaseEdit": false,
   "loginUrl": "",
+  "loginLabel": "",
   "oauthEnabled": false,
   "oauthOnPreset": false,
   "oauthBase": "",

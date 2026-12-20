@@ -22,6 +22,8 @@ oauthClientId: ""
 # Empty values for oauthBase and loginUrl follow apiBase.
 oauthBase: ""
 loginUrl: ""
+# Leave blank to use the default label for the OAuth or New API sign-in button.
+loginLabel: ""
 
 # --- Site and links --------------------------------------------------------
 siteName: "NwafuChat"

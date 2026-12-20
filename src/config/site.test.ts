@@ -20,6 +20,13 @@ test("站点名称默认为 NwafuChat，可由配置修改", () => {
   expect(() => parseSite({ siteName: 1 }, origin)).toThrow("siteName")
 })
 
+test("登录按钮名称默认为「使用 New API 登录」，可由配置修改", () => {
+  expect(parseSite({}, origin).loginLabel).toBe("使用 New API 登录")
+  expect(parseSite({ loginLabel: " " }, origin).loginLabel).toBe("使用 New API 登录")
+  expect(parseSite({ loginLabel: " 使用校园账号登录 " }, origin).loginLabel).toBe("使用校园账号登录")
+  expect(() => parseSite({ loginLabel: false }, origin)).toThrow("loginLabel")
+})
+
 test("语音开关可以分别启用，旧配置和未指定的开关默认关闭", () => {
   expect(parseSite({}, origin).features).toEqual({ dictation: false, voiceMode: false, readAloud: false })
   expect(parseSite({ features: { readAloud: true } }, origin).features)
