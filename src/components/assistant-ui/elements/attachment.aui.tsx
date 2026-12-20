@@ -11,7 +11,7 @@ import { documentTypes, imageTypes, registerComposer, scanOverflow } from "@/fea
 import { FileNotice } from "@/features/attachments/file-notice"
 import { historyErrors, onHistoryRemoval } from "@/lib/storage"
 import { getAccountId } from "@/lib/api/session"
-import { ThreadSwitchContext } from "./thread-switch"
+import { composerResets, ThreadSwitchContext } from "./thread-switch"
 import { ComposerAttachments as AttachmentList } from "./attachment.shared"
 
 export { UserMessageAttachments } from "./attachment.shared"
@@ -19,6 +19,8 @@ export { UserMessageAttachments } from "./attachment.shared"
 function AttachmentNotice({ vision }: { vision: boolean }) {
   const aui = useAui()
   const [problem, setProblem] = useState("")
+  // 超限时输入框里已有的附件编号。之后加入的附件不在其中，说明用户重新选了文件。
+  const limitBatch = useRef<Set<string>>(undefined)
   const rejected = useAuiState(s => s.composer.attachments.find(a =>
     a.status.type === "incomplete" && a.status.message?.includes("上限")))
   // 等待 assistant-ui 发布附件列表后再按编号移除，避免多选时读到上一帧的列表。
@@ -29,9 +31,16 @@ function AttachmentNotice({ vision }: { vision: boolean }) {
   useAuiEvent("composer.send", () => setProblem(""))
   useEffect(() => {
     const show = () => setProblem("本机记录保存失败，请检查浏览器存储权限和剩余空间。")
+    const clear = () => setProblem("")
     historyErrors.addEventListener("error", show)
-    return () => historyErrors.removeEventListener("error", show)
+    composerResets.addEventListener("reset", clear)
+    return () => {
+      historyErrors.removeEventListener("error", show)
+      composerResets.removeEventListener("reset", clear)
+    }
   }, [])
+  // 并行多选时客户端列表要到下一次渲染才更新，直接从运行时读取。
+  const queued = () => (aui.composer.__internal_getRuntime?.() ?? aui.composer).getState().attachments
   const failed = useAuiState((s) => {
     const attachment = s.composer.attachments.find((a) => a.status.type === "incomplete")
     if (attachment?.status.type !== "incomplete") return
@@ -42,7 +51,13 @@ function AttachmentNotice({ vision }: { vision: boolean }) {
     a.type === "document" && ((a as DocumentMeta).info?.scanned || a.content?.some(p => p.type === "image"))))
   useAuiEvent("composer.attachmentAddError", (event) => {
     if (event.attachmentId) {
-      if (event.message.includes("上限")) setProblem(event.message)
+      if (event.message.includes("上限")) {
+        // 超限的附件随即被移除，提示里要写明是哪个文件。
+        const list = queued()
+        const name = list.find(a => a.id === event.attachmentId)?.name
+        limitBatch.current = new Set(list.map(a => a.id))
+        setProblem(name ? `${name}：${event.message}` : event.message)
+      }
       return
     }
     if (event.contentType?.startsWith("image/") && !vision) {
@@ -54,7 +69,11 @@ function AttachmentNotice({ vision }: { vision: boolean }) {
         (vision ? "图片可用 PNG、JPEG、WebP、GIF 或 AVIF。" : ""),
     )
   })
-  useAuiEvent("composer.attachmentAdd", () => setProblem(previous => previous.includes("上限") ? previous : ""))
+  // 同一批多选里的其他文件加入时保留超限提示，之后再选的文件加入时清除。
+  useAuiEvent("composer.attachmentAdd", () => {
+    const later = queued().some(a => !limitBatch.current?.has(a.id))
+    setProblem(previous => previous.includes("上限") && !later ? previous : "")
+  })
 
   const overflow = useAuiState(s => scanOverflow(s.composer.attachments))
   const error = failed || overflow || (!vision && hasScan ? emptyPdf : hasImage && !vision ? noImages : problem)

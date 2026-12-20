@@ -181,6 +181,31 @@ test("单文件超限在解析前拦截，聊天和项目提示当前大小与 a
   expect((await stored(page)).blobs).toEqual([])
 })
 
+test("超限提示写明文件名，切换对话或改选文件后不再残留", async ({ page }) => {
+  await start(page, { maxFileMB: 1 })
+  const big = { ...file("整本扫描教材.pdf", 2 * 1024 * 1024), mimeType: "application/pdf" }
+  const alert = page.getByRole("alert")
+  await upload(page, big)
+  await expect(alert).toContainText("整本扫描教材.pdf：单个文件上限为 1 MB，当前文件大小为 2 MB")
+  // 切到新对话后再加入合规文件，提示不能再指向已被拒绝的文件。
+  await page.getByRole("button", { name: "新对话" }).click()
+  await expect(alert).toHaveCount(0)
+  await upload(page, file("节选.txt", 600))
+  await expect(page.locator(".aui-attachment-root")).toHaveCount(1)
+  await expect(alert).toHaveCount(0)
+  // 同一对话里先超限、再选合规文件，新文件加入后旧提示也要清除。
+  await upload(page, big)
+  await expect(alert).toContainText("整本扫描教材.pdf：")
+  await upload(page, file("第二份节选.txt", 600))
+  await expect(page.locator(".aui-attachment-root")).toHaveCount(2)
+  await expect(alert).toHaveCount(0)
+  await send(page, "只发送两份节选")
+  // 一次多选里混有超限文件，同批其他文件加入后仍要保留提示。
+  await upload(page, file("同批甲.txt", 600), big, file("同批乙.txt", 600))
+  await expect(page.locator(".aui-attachment-root").filter({ hasText: "同批" })).toHaveCount(2)
+  await expect(alert).toContainText("整本扫描教材.pdf：单个文件上限")
+})
+
 test("并行多选按本次提问的原始大小合计，未配置 app 时隐藏链接", async ({ page }) => {
   await start(page, { maxQuestionMB: kb })
   await upload(page, file("a.txt", 600), file("b.txt", 600))

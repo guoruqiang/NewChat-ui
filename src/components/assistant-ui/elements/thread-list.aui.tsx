@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
-import { useBeginThreadSwitch } from "./thread-switch"
+import { composerResets, useBeginThreadSwitch } from "./thread-switch"
 import { getAccountId } from "@/lib/api/session"
 import { useProjects, type Project } from "@/lib/projects"
 import { useTools } from "@/lib/chat-options"
@@ -259,7 +259,10 @@ export const ThreadListNew = forwardRef<
     <ThreadListPrimitive.New
       onClick={() => {
         beginSwitch(aui.threads.getState().newThreadId, getAccountId() ? null : undefined)
-        if (isNew) void aui.composer.reset()
+        if (isNew) {
+          composerResets.dispatchEvent(new Event("reset"))
+          void aui.composer.reset()
+        }
       }}
       render={
         <Button

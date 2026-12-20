@@ -4,6 +4,8 @@ import { sameDraft } from "@/runtime/context"
 
 export type BeginThreadSwitch = (target: string | null, project?: string | null) => void
 export const ThreadSwitchContext = createContext<RefObject<BeginThreadSwitch | null> | null>(null)
+// 已在新对话时再点「新对话」只清空输入框，不切换会话，附件提示要靠这个事件清除。
+export const composerResets = new EventTarget()
 
 export function useBeginThreadSwitch(): BeginThreadSwitch {
   const beginRef = useContext(ThreadSwitchContext)
