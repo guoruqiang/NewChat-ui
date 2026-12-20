@@ -1,3 +1,5 @@
+import { getSession } from "@/lib/api/session"
+import { readTask } from "./task-record"
 import { getMany, promisifyRequest } from "idb-keyval"
 import { chatStore, createChatStorage, prefixFor } from "@/lib/storage"
 import { projectKey, readProjects, refreshProjects, type Project } from "@/lib/projects"
@@ -44,6 +46,16 @@ function parts(value: unknown, role: string) {
     check((part.type === "text" || part.type === "reasoning" && role === "assistant") && typeof part.text === "string")
     return { type: part.type, text: part.text }
   })
+}
+
+function messageContent(value: unknown, role: string) {
+  if (role !== "assistant" || !Array.isArray(value)) return parts(value, role)
+  const tasks = value.filter(p => p?.type === "data" && p.name === "task")
+  if (!tasks.length) return parts(value, role)
+  check(tasks.length === 1)
+  const safe = readTask(tasks[0].data)
+  const visible = value.filter(p => p?.type !== "tool-call" && p !== tasks[0] && p?.type !== "reasoning")
+  return [...safe, ...parts(visible, role)]
 }
 
 function documentInfo(value: unknown): DocumentInfo | undefined {
@@ -99,7 +111,7 @@ function conversation(value: unknown) {
     check(typeof createdAt === "string" && Number.isFinite(Date.parse(createdAt)))
     check(attachments === undefined || Array.isArray(attachments))
     return { parentId, message: {
-      id, role, createdAt, content: parts(message.content, role), metadata: { custom: {} },
+      id, role, createdAt, content: messageContent(message.content, role), metadata: { custom: {} },
       attachments: role === "user" ? attachments?.map(attachment) ?? [] : undefined,
     } }
   })
@@ -132,6 +144,7 @@ function encode(blob: Blob) {
 
 export async function exportConversations(accountId: string, include = fileOptions(accountId)?.include ?? false) {
   fileOptions(accountId)?.report("")
+  const session = getSession()
   const projects = await readProjects(accountId)
   const { threads } = await createChatStorage(accountId).list()
   const repositories = await getMany<string>(
@@ -161,7 +174,13 @@ export async function exportConversations(accountId: string, include = fileOptio
   }
   // 已手动删除的原件不留下悬空引用。
   return JSON.stringify({ format, conversations, projects: projects.map(projectFields),
-    originals: include ? originals : undefined }, (key, value) => key === "fileId" && !ids.has(value) ? undefined : value)
+    originals: include ? originals : undefined }, (key, value) => {
+    if (key === "fileId" && !ids.has(value)) return undefined
+    if ((key === "account" || key === "keyId") && value === "") return undefined
+    if (typeof value !== "string") return value
+    const safe = session?.apiKey && session.accountId === accountId ? value.replaceAll(session.apiKey, "[已隐藏]") : value
+    return safe.replace(/\b(?:sk-[A-Za-z0-9._-]+|Bearer\s+[\w.+/=-]+)/gi, "[已隐藏]")
+  })
 }
 
 export async function importConversations(accountId: string, text: string) {

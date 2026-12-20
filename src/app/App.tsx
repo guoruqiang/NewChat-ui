@@ -63,7 +63,10 @@ function Chat({ session, onExpired }: { session: Session; onExpired: (draft: str
       const aui = useAui()
       const active = useSyncExternalStore(authStore.subscribe, authStore.getSession)
       const model = useMemo(() => withChatErrors(
-        createModelAdapter(() => aui.threadListItem.getState().custom?.projectId),
+        createModelAdapter(() => aui.threadListItem.getState().custom?.projectId, () => {
+          const item = aui.threadListItem.getState()
+          return item.remoteId ?? item.id
+        }),
         () => { if (active) expireSession(active) },
       ), [aui, active])
       const context = useRuntimeAdapters()?.modelContext

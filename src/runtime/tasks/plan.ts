@@ -33,9 +33,9 @@ export function record(value: unknown): value is Values {
   return !!value && typeof value === "object" && !Array.isArray(value)
 }
 
-export function parse(raw?: string | null) {
+export function parse(raw?: string | null, sanitize?: (text: string) => string) {
   try {
-    const args: unknown = JSON.parse(raw ?? "")
+    const args: unknown = JSON.parse(raw ?? "", sanitize ? (_key, value: unknown) => typeof value === "string" ? sanitize(value) : value : undefined)
     if (record(args)) return args
   } catch { /* 返回参数错误给模型，保留调用编号 */ }
 }

@@ -1,3 +1,4 @@
+import { IncompleteResponse } from "./errors"
 import { ApiError, type ChatDelta, type ChatRequest } from "@/lib/types"
 import type { ImageEndpoints } from "./images"
 import { apiError, emptyResultError, isAbortError, isCallFailure, isFailure, limitError, networkError, readJson, ReportedNetworkError, responseError, toolError, type FailureFields } from "./errors"
@@ -238,7 +239,7 @@ function checkCall(item: Item | undefined, status: number, event: Event, final =
   if (!unfinished && phase !== "error" && !isCallFailure({ status: phase }) && ![item, event, event.response].some(isCallFailure)) return
   const error = toolError(status, item, event.response, event)
   if (error.serverMessage) throw error
-  throw new ApiError("server", "工具调用未完整返回，请重试。", status)
+  throw new IncompleteResponse("server", "工具调用未完整返回，请重试。", status)
 }
 
 // 渠道可能只在中途提供来源。逐条收集，以同一编号的失败状态覆盖先前的搜索进度。
@@ -454,7 +455,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
         }
       }
       if (signal.aborted) return
-      if (!completed) throw new ApiError("server", "对话未完整返回，请重试或检查模型的对话接口。", res.status)
+      if (!completed) throw new IncompleteResponse("server", "对话未完整返回，请重试或检查模型的对话接口。", res.status)
       for (const item of output) {
         if (item.type === "function_call") checkCall(item, res.status, completed, true)
         if (item.type === "message" && isCallFailure(item)) throw apiError(item, res.status, completed.response, completed)

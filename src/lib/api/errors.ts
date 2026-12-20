@@ -11,6 +11,9 @@ export function networkError(error: unknown, status?: number): ApiError {
   return new ApiError("network", "网络连接中断，请检查网络后重试。", status);
 }
 
+// 协议缺少结束信号时维持原错误分类，任务层据此区分断流和上游明确拒绝。
+export class IncompleteResponse extends ApiError {}
+
 // 搜索记录已显示完整断线详情，仍保留原分类与状态，供界面提供重试操作。
 export class ReportedNetworkError extends ApiError {
   constructor(error: ApiError) {

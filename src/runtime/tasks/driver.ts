@@ -1,6 +1,7 @@
 import { ApiError, type ChatDelta, type ChatRequest, type Session } from "@/lib/types"
 import { replayCall, type FunctionCall, type Result, type TaskDriver, type ToolRun } from "@/lib/api/tools"
 import { invalid, parse, type Outcome, type Values } from "./plan"
+import { signatureOf } from "./recovery"
 import { budgetError, clean, limits, type Invocation, type TaskState } from "./state"
 
 type Declaration = { name: string; description: string; parameters: object }
@@ -43,7 +44,7 @@ export class Driver implements TaskDriver {
     this.hooks = hooks
     this.child = childCalls !== undefined
     this.calls = childCalls ?? state.calls
-    this.rounds = this.child ? limits.childRounds : limits.mainRounds
+    this.rounds = this.child ? limits.childRounds : Math.max(1, limits.mainRounds - state.events.filter(e => e.kind === "request").length)
     this.signal = AbortSignal.any([options.signal, this.timeout.signal])
   }
 
@@ -137,18 +138,33 @@ export class Driver implements TaskDriver {
       this.seen.set(id, entry)
       return { original, id, name, entry }
     })
+    const signed = await Promise.all(calls.map(async item => ({
+      ...item, signature: await signatureOf(item.name, item.original.arguments),
+    })))
     const results: Result[] = []
-    for (const { original, id, name, entry } of calls) {
+    for (const { original, id, name, entry, signature } of signed) {
       await this.hooks.check()
       this.signal.throwIfAborted()
       if (entry.output === undefined) {
         const stepId = this.state.steps.find(step => step.phase === "running")?.id
-        const call: Invocation = { id, name, stepId, phase: "running", started: Date.now() }
+        const cached = this.calls.find(c => c.id === id)
+        if (cached) {
+          if (cached.signature !== signature || cached.phase !== "completed" || name === "request_user_input") {
+            throw new ApiError("server", "不同工具使用了同一调用编号，已停止。")
+          }
+          entry.output = JSON.stringify({ call_id: id, ok: true, output: cached.output })
+          results.push({ call_id: id, output: entry.output })
+          continue
+        }
+        const call: Invocation = { id, name, signature, stepId, phase: "running", started: Date.now() }
+        const reused = this.state.resumedFrom && this.calls.find(c => c.signature === signature &&
+          c.phase === "completed" && ["web_run", "generate_image", "edit_image", "calculate", "count_text", "write_file"].includes(name))
+        if (reused) call.reusedFrom = reused.id
         this.calls.push(call)
         this.hooks.changed(call)
-        const args = typeof original.arguments === "string" ? parse(clean(original.arguments, this.session)) : undefined
+        const args = typeof original.arguments === "string" ? parse(original.arguments, text => clean(text, this.session)) : undefined
         const custom = this.hooks.declarations.some(t => t.name === name)
-        const outcome = !this.hooks.allowed(name) ? invalid("用户已禁止该操作，未执行。") : !args ? invalid() : custom
+        const outcome = reused ? { ok: true, output: reused.output! } : !this.hooks.allowed(name) ? invalid("用户已禁止该操作，未执行。") : !args ? invalid() : custom
           ? await this.hooks.invoke(name, args, call)
           : await this.builtin(original, tools, id)
         this.signal.throwIfAborted()

@@ -1,3 +1,4 @@
+import { IncompleteResponse } from "./errors"
 import { ApiError, type ChatDelta, type ChatRequest } from "@/lib/types"
 import type { ImageEndpoints } from "./images"
 import { apiError, emptyResultError, isCallFailure, limitError, readJson, responseError, type FailureFields } from "./errors"
@@ -111,7 +112,7 @@ export async function* streamChatCompletions(options: ChatRequest, post: Post, s
       interruption ??= interrupted
       if (interruption && (calls.size || message?.tool_calls?.length)) {
         if (interruption.serverMessage) throw interruption
-        throw new ApiError("server", "工具调用未完整返回，请重试。", res.status)
+        throw new IncompleteResponse("server", "工具调用未完整返回，请重试。", res.status)
       }
       if (choice?.finish_reason) finish = choice.finish_reason
       if (message?.tool_calls) collect(calls, message.tool_calls, res.status)
@@ -136,7 +137,7 @@ export async function* streamChatCompletions(options: ChatRequest, post: Post, s
     const detail = emptyError ?? usageError
     if (empty && !calls.size && detail) throw detail
     if (calls.size ? finish !== "tool_calls" && finish !== "stop" : finish === "tool_calls") {
-      throw new ApiError("server", "工具调用未完整返回，请重试。", res.status)
+      throw new IncompleteResponse("server", "工具调用未完整返回，请重试。", res.status)
     }
     if (task && (!finish && !res.headers.get("content-type")?.includes("application/json") || interruption))
       throw interruption ?? new ApiError("network", "对话未完整返回，请重试或检查模型的对话接口。", res.status)

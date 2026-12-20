@@ -72,7 +72,7 @@ export class Scheduler {
   }
 
   private spawn(args: Values, call: Invocation): Outcome {
-    if (this.closed || this.jobs.size >= limits.agents) return invalid(badId)
+    if (this.closed || this.state.agents.length >= limits.agents) return invalid(badId)
     const sources = args.source_ids ?? []
     if (!strings(sources) || sources.some(id => !this.materials.some(m => m.id === id))) return invalid("未授权的资料编号。")
     if (!this.hooks.allowed("project") && sources.some(id => Number(id.slice(1)) > (this.input.messages.at(-1)?.attachments?.length ?? 0))) return invalid("未授权的资料编号。")

@@ -46,6 +46,8 @@ function MessageErrorDetail() {
   const t = useT()
   const login = useLogin()
   const status = useAuiState((s) => s.message.status)
+  const interruptedTask = useAuiState(s => s.message.parts.some(p => p.type === "data" && p.name === "task" &&
+    (p.data as { phase?: string })?.phase === "interrupted"))
   const failed = status?.type === "incomplete" && status.reason === "error"
   const error = failed && isAssistantError(status.error) ? status.error : undefined
   const code = error?.code
@@ -81,7 +83,7 @@ function MessageErrorDetail() {
         >
           {t("重新登录")}
         </button>
-      ) : (
+      ) : interruptedTask ? null : (
         <ActionBarPrimitive.Reload onClick={retry} className={action}>
           {code === "context" ? t("只保留最近几轮后重新发送") : t("重试")}
         </ActionBarPrimitive.Reload>

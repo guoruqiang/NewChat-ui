@@ -46,6 +46,8 @@ export function ChatState({ thread, onExpired }: { thread: ThreadRuntime; onExpi
       }
       if (previous?.threadId !== threadId || previous.messageId !== last.id ||
           last.status.type !== "incomplete" || last.status.reason !== "error") return
+      if (last.content.some(p => p.type === "data" && p.name === "task" &&
+          (p.data as { phase?: string })?.phase === "interrupted")) return
       const text = userText(messages)
       const draft = thread.composer.getState()
       if (!text || draft.text || !draft.isEmpty) return

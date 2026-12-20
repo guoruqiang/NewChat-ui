@@ -9,6 +9,7 @@ import { AgentStatus } from "./agent-status.aui"
 import { ApprovalCard } from "./approval-card"
 import { activeTask } from "@/runtime/tasks/active"
 import { getSession } from "@/lib/api/session"
+import TaskRecovery from "./task-recovery"
 import { stopCurrentTask } from "./task-controls"
 
 const labels = {
@@ -50,6 +51,7 @@ export default function TaskActivity({ data }: { data: unknown }) {
     entries.push({ id, kind: "tool", label: "", content:
       <div className="flex min-w-0 flex-col gap-1">
         <span>{name} · {t(phases[call.phase])}</span>
+        {call.reusedFrom && <span className="text-xs">{t("已使用保存的结果")}</span>}
         {call.output && call.name !== "wait_agent" && <p className="text-muted-foreground max-h-44 overflow-auto whitespace-pre-wrap text-xs">{activity(call.output)}</p>}
       </div>,
     })
@@ -63,6 +65,7 @@ export default function TaskActivity({ data }: { data: unknown }) {
     durationLabel={duration} entries={entries}
     attention={<>
       {task.ended && steps.length > completed && <p className="text-muted-foreground text-sm">{t("还有 {n} 步未完成", { n: steps.length - completed })}</p>}
+      <TaskRecovery task={task} />
       {live && task.question && <ApprovalCard key={task.question.id} taskId={task.id} question={task.question} />}
       {live && !task.ended && <div className="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">
         {!task.question && <button type="button" className="hover:bg-muted rounded-full border px-3 py-2"

@@ -21,6 +21,7 @@ export class Interaction {
   private decision?: (outcome: Outcome) => void
   private barrier?: { promise: Promise<void>; release(): void }
   private inbox: string[] = []
+  private readonly renew = new Set<string>()
   private readonly abort = () => {
     this.barrier?.release()
     this.decision?.(invalid("调用已取消。"))
@@ -34,6 +35,9 @@ export class Interaction {
     this.signal = signal
     this.changed = changed
     this.scheduler = scheduler
+    if (input.recovery) for (const event of state.events) {
+      if (event.kind === "question" && event.scope && event.scope !== "question") this.renew.add(event.scope)
+    }
     signal.addEventListener("abort", this.abort, { once: true })
   }
 
@@ -70,8 +74,9 @@ export class Interaction {
   }
 
   allowed(name: string) {
-    const denied = this.state.denied
+    const denied = [...this.state.denied, ...this.renew]
     if (denied.includes("operation") && !["update_plan", "wait_agent", "close_agent", "request_user_input"].includes(name)) return false
+    if (this.state.uncertain?.includes(name) && ["web_run", "generate_image", "edit_image", "write_file"].includes(name)) return false
     if (name === "web_run") return !denied.includes("web_search")
     if (name === "generate_image" || name === "edit_image") return !denied.includes("image_generation")
     if (name === "spawn_agent" || name === "send_input") return !denied.includes("delegate")
@@ -109,7 +114,7 @@ export class Interaction {
     this.signal.throwIfAborted()
     this.state.question = { id: call.id, question, options, scope }
     this.state.phase = "input"
-    this.state.events.push({ kind: "question", at: Date.now(), text: question, callId: call.id })
+    this.state.events.push({ kind: "question", scope, at: Date.now(), text: question, callId: call.id })
     const waiting = new Promise<Outcome>(resolve => { this.decision = resolve })
     this.changed()
     return waiting
@@ -125,8 +130,9 @@ export class Interaction {
     this.state.question = undefined
     this.state.phase = "running"
     if (!approved && question.scope !== "question") this.deny(question.scope)
+    if (approved) this.renew.delete(question.scope)
     const reply = approved ? text || "已确认。" : "用户已拒绝，禁止执行该操作。" + text
-    this.state.events.push({ kind: "answer", at: Date.now(), callId: id, text: reply })
+    this.state.events.push({ kind: "answer", scope: question.scope, at: Date.now(), callId: id, text: reply })
     settle(approved ? success(reply) : invalid(reply))
     this.changed()
     return true

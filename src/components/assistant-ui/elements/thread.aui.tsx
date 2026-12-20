@@ -392,6 +392,9 @@ const AssistantMessage: FC = () => (
 function Regenerate() {
   const t = useT()
   const check = useContextCheck("reload")
+  const interrupted = useAuiState(s => s.message.parts.some(p => p.type === "data" && p.name === "task" &&
+    ["cancelled", "interrupted"].includes((p.data as { phase: string }).phase)))
+  if (interrupted) return null
   return (
     <ActionBarPrimitive.Reload asChild onClick={check}>
       <TooltipIconButton tooltip={t("重新生成")} side="top" className={assistantActionClassName}>

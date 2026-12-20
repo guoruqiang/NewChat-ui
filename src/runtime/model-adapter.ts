@@ -47,11 +47,13 @@ function editableImages(messages: readonly ThreadMessage[]) {
   return images
 }
 
-export function createModelAdapter(projectId?: () => unknown): ChatModelAdapter {
+export function createModelAdapter(projectId?: () => unknown, getThreadId?: () => string): ChatModelAdapter {
   const run: ChatModelAdapter["run"] = async function* ({
     messages, abortSignal, context, runConfig, unstable_threadId, unstable_assistantMessageId,
   }) {
     const model = context.config?.modelName
+    const recovery = runConfig.custom?.resumeTask === true
+      ? (await import("./tasks/recovery")).takeRecovery(runConfig) : undefined
     const mode = searchMode(model)
     const builtinSearch = mode.read() === "builtin"
     const snapshot = takeContext(runConfig)
@@ -91,12 +93,13 @@ export function createModelAdapter(projectId?: () => unknown): ChatModelAdapter 
         temperature: sendTemperature ? settings.temperature : undefined,
       }
       const selectedMode = runConfig.custom?.mode ? taskMode(runConfig.custom.mode) : undefined
+      if (runConfig.custom?.resumeTask === true && (!recovery || !selectedMode || !session)) throw new ApiError("server", "无法读取已保存的任务。")
       if (selectedMode && session) {
         if (selected?.tools === false) throw new ApiError("server", "当前模型不支持任务工具，请切换模型或返回聊天。")
         const { runTask } = await import("./tasks/engine")
         yield* runTask({
-          mode: selectedMode, request, session, project, messages, temporary: !projectId,
-          threadId: unstable_threadId || messages[0]?.id || crypto.randomUUID(),
+          mode: selectedMode, request, session, project, messages, temporary: !projectId, persistent: !!getThreadId, recovery,
+          threadId: unstable_threadId || getThreadId?.() || messages[0]?.id || crypto.randomUUID(),
           messageId: unstable_assistantMessageId || crypto.randomUUID(),
         })
         return
@@ -139,7 +142,7 @@ export function createModelAdapter(projectId?: () => unknown): ChatModelAdapter 
       if (isAbortError(error)) return
       // 界面层捕获 ApiError，负责恢复草稿并提供相应操作。
       throw error
-    }
+    } finally { recovery?.release() }
   }
   return { run }
 }

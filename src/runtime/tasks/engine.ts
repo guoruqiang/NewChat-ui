@@ -2,11 +2,14 @@ import type { ChatModelRunResult, ThreadAssistantMessagePart } from "@assistant-
 import { ApiError, type ChatDelta } from "@/lib/types"
 import { apiClient } from "@/lib/api/client"
 import { getSession } from "@/lib/api/session"
-import { isAbortError } from "@/lib/api/errors"
+import { authStore } from "@/features/auth/auth-store"
+import { IncompleteResponse, isAbortError } from "@/lib/api/errors"
 import { previewNotice, rememberPreview } from "@/lib/api/image-preview"
 import { featureEnabled } from "@/lib/chat-options"
 import { agentTools, delegation, taskCallPart } from "./agent-tools"
 import { Scheduler } from "./scheduler"
+import { Checkpoint } from "./checkpoint"
+import { holdTask, recoveryPrompt, restoreState, scopeError, scopeOf } from "./recovery"
 import { register } from "./active"
 import { askUser, Interaction } from "./interaction"
 import { Driver } from "./driver"
@@ -30,7 +33,8 @@ export class Task {
 
   constructor(input: TaskInput, changed: () => void) {
     this.input = input
-    this.state = initialState(input)
+    this.state = input.recovery ? restoreState(initialState(input), input.recovery) : initialState(input)
+    if (input.recovery) this.extra.push(...input.recovery.content.filter(p => p.type === "image" || p.type === "source"))
     this.changed = changed
     this.signal = AbortSignal.any([input.request.signal, this.controller.signal])
     this.scheduler = new Scheduler(input, this.state, {
@@ -38,6 +42,12 @@ export class Task {
       fatal: error => this.controller.abort(error),
     })
     this.interaction = new Interaction(input, this.state, this.scheduler, this.signal, changed)
+  }
+
+  warnStorage() {
+    if (this.state.storageFailed) return
+    this.state.storageFailed = true
+    this.changed()
   }
 
   stop() {
@@ -82,8 +92,14 @@ export class Task {
   async run() {
     const state = this.state
     const { session, request } = this.input
+    const unsubscribe = authStore.subscribe(() => {
+      if (getSession() !== session) this.stop()
+    })
     const deadline = setTimeout(() => this.controller.abort(budgetError()), limits.taskMs)
-    const options = { ...request, signal: this.signal }
+    const options = {
+      ...request, signal: this.signal, enabledTools: state.enabled,
+      effort: state.effort, requiredTools: this.input.recovery ? [] : request.requiredTools,
+    }
     const driver = new Driver(state, session, options, {
       declarations: [updatePlan, askUser, ...(this.agents ? agentTools : [])],
       invoke: async (name, args, call) => name === updatePlan.name ? applyPlan(state, args)
@@ -114,11 +130,16 @@ export class Task {
     let failure: unknown
     try {
       await this.check()
+      const scope = await scopeOf(this.input)
+      if (this.input.recovery && scope !== state.scope) throw new ApiError("server", scopeError)
+      state.scope = scope
+      await this.check()
       state.phase = "running"
       const prompt = this.agents ? [workPrompt, delegation, "可分配资料编号 " + JSON.stringify(this.scheduler.catalog())].join("\n") : workPrompt
       const stream = apiClient.streamChat({
         ...options, signal: driver.signal, task: driver, searchId: state.id,
-        messages: [{ role: "system", content: prompt }, ...request.messages],
+        messages: [{ role: "system", content: prompt }, ...request.messages,
+          ...(this.input.recovery ? [{ role: "user" as const, content: recoveryPrompt(state, this.input.recovery) }] : [])],
       })
       for await (const delta of stream) {
         driver.signal.throwIfAborted()
@@ -132,14 +153,21 @@ export class Task {
       }
       if (state.steps.some(s => s.phase !== "completed")) phase = "failed"
     } catch (cause) {
-      const error = driver.signal.aborted ? driver.signal.reason : cause
-      if (isAbortError(error)) phase = "cancelled"
+      const error = cause instanceof ApiError && cause.status === 401 ? cause :
+        driver.signal.aborted ? driver.signal.reason : cause
+      if (driver.signal.aborted && !(error instanceof ApiError) || isAbortError(error)) phase = getSession() === session ? "cancelled" : "interrupted"
       else {
         phase = error instanceof TypeError || error instanceof ApiError &&
-          (error.kind === "network" || error.message.includes("未完整返回")) ? "interrupted" : "failed"
+          (error.kind === "network" || error instanceof IncompleteResponse) ? "interrupted" : "failed"
         failure = error
       }
     } finally {
+      if (phase === "interrupted" || phase === "cancelled") {
+        state.uncertain = [...new Set([...(state.uncertain ?? []),
+          ...state.calls.filter(c => !c.ended && c.name !== "request_user_input").map(c => c.name),
+          ...(state.inFlight ? ["model"] : [])])]
+      }
+      unsubscribe()
       this.interaction.dispose()
       this.scheduler.closeAll()
       driver.stopTimer()
@@ -157,9 +185,16 @@ export async function* runTask(input: TaskInput): AsyncGenerator<ChatModelRunRes
   let done = false
   let error: unknown
   let wake: (() => void) | undefined
-  const task = new Task(input, () => { dirty = true; wake?.() })
+  let checkpoint: Checkpoint | undefined
+  const task = new Task(input, () => { dirty = true; checkpoint?.update(); wake?.() })
+  const release = input.recovery?.release ?? (input.temporary ? () => {} : await holdTask(task.state.id))
   const unregister = register(task)
-  const pending = task.run().catch(reason => { error = reason }).finally(() => { done = true; wake?.() })
+  if (input.persistent && !input.temporary) checkpoint = new Checkpoint(task)
+  const pending = task.run().catch(reason => { error = reason }).finally(async () => {
+    await checkpoint?.finish()
+    done = true
+    wake?.()
+  })
   try {
     while (!done || dirty) {
       if (!dirty) await new Promise<void>(resolve => { wake = resolve })
@@ -174,5 +209,6 @@ export async function* runTask(input: TaskInput): AsyncGenerator<ChatModelRunRes
     unregister()
     task.stop()
     await pending
+    release()
   }
 }

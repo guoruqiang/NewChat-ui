@@ -3,7 +3,6 @@ import type { ChatRequest, Session, TaskMode } from "@/lib/types"
 import type { Project } from "@/lib/projects"
 import type { ThreadMessage } from "@assistant-ui/react"
 import { ApiError } from "@/lib/types"
-import { redactApiKey } from "@/lib/api/errors"
 
 export const limits = {
   mainRounds: 24, requests: 60, parallel: 3, agents: 8, childRounds: 8, callsPerRound: 8,
@@ -15,7 +14,7 @@ export type Phase = "waiting" | "running" | "input" | "paused" | "interrupted" |
 export type Step = { id: string; title: string; phase: Phase; resultCallId?: string }
 export type Invocation = {
   id: string; name: string; stepId?: string; started: number; ended?: number
-  phase: Phase; output?: string
+  phase: Phase; output?: string; signature?: string; reusedFrom?: string
 }
 export type Agent = {
   id: string; callId: string; task: string; inputs: string[]; sourceIds: string[]
@@ -24,9 +23,11 @@ export type Agent = {
 }
 export type TaskEvent = {
   at: number; kind: "start" | "request" | "plan" | "call" | "result" | "note" | "end" | "supplement" | "answer" | "question"
-  callId?: string; stepId?: string; text?: string
+  callId?: string; stepId?: string; text?: string; scope?: string
 }
 export type TaskInput = {
+  persistent?: boolean
+  recovery?: import("./recovery").Recovery
   mode: TaskMode; session: Session; threadId: string; messageId: string; request: ChatRequest
   messages: readonly ThreadMessage[]; project?: Project; temporary: boolean
 }
@@ -35,6 +36,7 @@ export type TaskState = {
   parentId: string; projectId?: string; files: string[]; model: string; effort?: string; protocol: "chat" | "responses"
   enabled: NonNullable<ChatRequest["enabledTools"]>; required: NonNullable<ChatRequest["requiredTools"]>
   started: number; ended?: number; phase: Phase; requests: number; outputBytes: number
+  temporary?: boolean; storageFailed?: boolean; readOnly?: boolean; resumedFrom?: string; scope?: string; uncertain?: string[]
   question?: import("./interaction").Decision; denied: string[]; inFlight: number; finalRound?: boolean
   steps: Step[]; calls: Invocation[]; events: TaskEvent[]; agents: Agent[]
 }
@@ -44,7 +46,7 @@ export function initialState(input: TaskInput): TaskState {
   const { mode, request, project, messages, session, messageId, threadId } = input
   const started = Date.now()
   return {
-    id: crypto.randomUUID(), mode, messageId, threadId, started,
+    id: crypto.randomUUID(), mode, temporary: input.temporary, messageId, threadId, started,
     account: session.accountId, keyId: session.keyId ?? session.accountId, projectId: project?.id,
     parentId: messages.at(-1)?.id ?? "",
     files: [
@@ -58,7 +60,8 @@ export function initialState(input: TaskInput): TaskState {
 }
 
 export function clean(text: string, session: Session) {
-  return redactApiKey(session.apiKey ? text.replaceAll(session.apiKey, "[已隐藏]") : text)
+  return (session.apiKey ? text.replaceAll(session.apiKey, "[已隐藏]") : text)
+    .replace(/\bsk-[A-Za-z0-9._/+=-]+/gi, "[已隐藏]")
     .replace(/Bearer\s+[\w.+/=-]+/gi, "Bearer [已隐藏]")
 }
 
