@@ -60,7 +60,7 @@ F 通用化（1 个 AI）  站点配置、独立部署、界面和文档
 | AH | 合并 alpha 登录弹窗与模型分组 | AD AF AG | Codex | 待合并 |
 | AI | Compose 直接部署已发布镜像 | AF AG | Codex | 待合并 |
 | AJ | OAuth 自动登录链接 | I AF AH | Codex | 待合并 |
-| AK | OAuth 多密钥选择与对话共享 | J O AF AJ | Codex | 待合并 |
+| AK | OAuth 多密钥选择与对话共享 | J O AF AJ | Codex | 已合并 |
 
 T0 到 Q 已合并进 `main`。
 

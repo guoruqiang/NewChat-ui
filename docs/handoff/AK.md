@@ -1,6 +1,6 @@
 # AK OAuth 多密钥选择与对话共享
 
-从 `alpha` 的 `19fb438` 开出 `task/AK-oauth-key-picker`，待合并。
+从 `alpha` 的 `19fb438` 开出 `task/AK-oauth-key-picker`。提交 `7804077` 已合入 `main`，随 `v0.1.3` 发布。
 
 ## 做了什么
 
