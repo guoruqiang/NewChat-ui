@@ -1,6 +1,6 @@
 import { ApiError, type ChatDelta, type ChatRequest } from "@/lib/types"
 import type { ImageEndpoints } from "./images"
-import { apiError, emptyResultError, isCallFailure, readJson, responseError, type FailureFields } from "./errors"
+import { apiError, emptyResultError, isCallFailure, limitError, readJson, responseError, type FailureFields } from "./errors"
 import { parseDelta, readEvents } from "./sse"
 import { createToolRun, inOutputOrder, maxRounds, mergeArguments, replayCall, type FunctionCall, type Post } from "./tools"
 
@@ -29,7 +29,9 @@ function validFragment(call: ToolFragment) {
 function readChoice(chunk: Chunk, status: number, json = false) {
   const choice = chunk?.choices?.[0]
   const messages = [choice?.delta, choice?.message]
+  const layers: unknown[] = [choice, chunk, ...messages]
   let malformed: unknown[] | undefined
+  let failure: ApiError | undefined
   for (const message of messages) {
     if (message?.tool_calls == null) continue
     if (!Array.isArray(message.tool_calls)) {
@@ -38,11 +40,15 @@ function readChoice(chunk: Chunk, status: number, json = false) {
     }
     for (const call of message.tool_calls) {
       if (isCallFailure(call) || isCallFailure(call?.function)) {
-        throw apiError(call, status, call?.function, message, choice, chunk)
+        failure ??= apiError(call, status, call?.function, message, choice, chunk)
       }
+      layers.push(call, call?.function)
       if (!validFragment(call)) malformed ??= [call, call?.function]
     }
   }
+  const denied = limitError(status, layers)
+  if (denied) throw denied
+  if (failure) throw failure
   if (malformed || isCallFailure(choice) || isCallFailure(chunk) || messages.some(isCallFailure) || chunk?.type === "error" ||
       json && (!choice?.message || typeof choice.message !== "object")) {
     // 损坏的字符串或数组本身不是服务端说明。
@@ -109,10 +115,8 @@ export async function* streamChatCompletions(options: ChatRequest, post: Post, s
       if (message?.tool_calls) collect(calls, message.tool_calls, res.status)
       const delta = parseDelta({ choices: [{ delta: message }] })
       if (!delta?.text?.trim() && !delta?.reasoning?.trim() && !message?.tool_calls?.length) {
-        // 空帧中的上下文或余额错误不能被用量帧覆盖，也不能继续执行已收到的工具。
-        // 其他说明可能来自正常的元数据帧，等到整轮无内容时再采用。
+        // 限额错误已在 readChoice 中处理。其他说明可能来自正常的元数据帧，等到整轮无内容时再采用。
         const detail = emptyResultError(res.status, choice, chunk, message)
-        if (detail?.kind === "context" || detail?.kind === "quota") throw detail
         if (detail && !text.trim() && !reasoning.trim() && !calls.size) {
           // 只有用量帧含说明时保留它，否则优先显示对话本身的原因，与到达顺序无关。
           if (chunk.usage != null) usageError ??= detail

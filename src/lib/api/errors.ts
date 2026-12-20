@@ -112,6 +112,26 @@ export function isCallFailure(value?: Pick<FailureFields, "error" | "status" | "
   return isFailure(value) || value?.status === "incomplete" || value?.status === "cancelled" || value?.status === "canceled";
 }
 
+// 即使同帧还有可用的调用，也不能执行已被明确拒绝的请求。只看协议字段，不扫描回答和参数。
+export function limitError(status: number, parts: unknown[]) {
+  const fields = parts.filter(part => part && typeof part === "object" &&
+    ("code" in part || "error" in part || "message" in part && typeof part.message === "string")).map(errorFields);
+  if (!fields.length) return;
+  const nested = fields.map(({ errorCode: code, errorMessage: message }) => ({ code, message }));
+  const all = [...nested, ...fields];
+  const limit = all.find(field => limitKind(field.code, field.message));
+  if (!limit) return;
+  // 单凭 P5 原句识别的拒绝，不能再把原句当成附带的成功或用量说明排除。
+  if (!limitKind(limit.code)) return apiError(limit, status);
+  // 优先对应限额的说明，显式 error 可与平铺错误码互补。保留另一层的服务端原因，排除用量和成功标记。
+  const hasDetail = (field: { code: string; message: string }) => field.message && !/^(?:info|ok|200|success)$/i.test(field.code) &&
+    !/^(?:ok|success|成功)[。.!！]?$/i.test(field.message);
+  const explicit = nested.find(field => hasDetail(field) && (!field.code || field.code === limit.code));
+  const detail = explicit ?? (hasDetail(limit) ? limit : undefined) ??
+    all.find(field => !field.code && hasDetail(field)) ?? all.find(hasDetail);
+  return apiError({ code: limit.code, message: detail?.message }, status);
+}
+
 // code 和 message 也可能出现在成功结果或用量帧中。仅在缺少有效结果时采用这份说明。
 export function emptyResultError(status: number, ...parts: unknown[]) {
   // 成功标记可能与另一层的拒绝同时出现。逐项排除它们，避免把限额错误覆盖为“成功”。

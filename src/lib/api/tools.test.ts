@@ -693,6 +693,352 @@ const terminalStatuses = ["failed", "incomplete", "cancelled", "canceled"]
 const quotaDetail = { code: "insufficient_user_quota", message: "free quota exceeded sk-dummy" }
 const quotaReason = { kind: "quota", serverMessage: "free quota exceeded [已隐藏]" }
 
+const drawStart = { type: "response.output_item.added", output_index: 0, item: { ...drawCall, arguments: "" } }
+const drawDelta = { type: "response.function_call_arguments.delta", output_index: 0, delta: drawCall.arguments }
+const drawDone = { type: "response.function_call_arguments.done", output_index: 0, arguments: drawCall.arguments }
+const prefix = { type: "response.output_text.delta", delta: "前文" }
+
+test("Responses 参数完成事件明确给出空串时回传参数错误，不复用生图增量", async () => {
+  for (const terminal of [complete(), complete({ ...drawCall, arguments: "" }), complete(drawCall)]) {
+    const post = vi.fn().mockResolvedValueOnce(new Response(sse([
+      drawStart, drawDelta, { ...drawDone, arguments: "" }, terminal,
+    ]))).mockResolvedValueOnce(responses(answer))
+    const images = { generate: vi.fn(), edit: vi.fn() }
+    const chunks = await collect(streamResponses(options(), post, vi.fn(), images))
+    expect(images.generate).not.toHaveBeenCalled()
+    expect(chunks).toEqual([{ text: "回答" }])
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(post.mock.calls[1][0].input.at(-1)).toEqual({
+      type: "function_call_output", call_id: drawCall.call_id, output: expect.stringContaining("参数无效"),
+    })
+  }
+})
+
+test.each(terminalStatuses)("Responses 参数事件名声明 %s，保留前文和失败说明，不恢复已收到的生图参数", async phase => {
+  const failed = { type: "response.function_call_arguments." + phase, output_index: 0, message: refused.message }
+  for (const terminal of [complete(), complete(drawCall)]) {
+    await expectRejectedTurn("responses", new Response(sse([prefix, drawStart, drawDelta, failed, terminal])),
+      { kind: "server", serverMessage: "渠道拒绝 [已隐藏]" }, true)
+  }
+})
+
+const callLinks = [{ output_index: 0 }, { item_id: "fc" }, { output_index: 0, item_id: "fc" }]
+test.each(callLinks)("Responses 缺少 added 时，%j 关联的明确无效参数不能被完整调用覆盖", async link => {
+  const item = { ...drawCall, id: "fc" }
+  for (const value of ["", "  ", "{", null, {}, [], [item.arguments]]) {
+    const events = [
+      { type: drawDelta.type, ...link, delta: item.arguments },
+      { type: drawDone.type, ...link, arguments: value },
+      complete(item),
+    ]
+    const post = vi.fn().mockResolvedValueOnce(new Response(sse(events))).mockResolvedValueOnce(responses(answer))
+    const images = { generate: vi.fn(), edit: vi.fn() }
+    await collect(streamResponses(options(), post, vi.fn(), images))
+    expect(images.generate).not.toHaveBeenCalled()
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(post.mock.calls[1][0].input.at(-1)).toEqual({
+      type: "function_call_output", call_id: item.call_id, output: expect.stringContaining("参数无效"),
+    })
+  }
+})
+
+test.each(callLinks)("Responses 缺少 added 时，%j 关联的合法增量或参数完成事件能补齐空占位", async link => {
+  const item = { ...count, id: "fc", arguments: "" }
+  const deltas = [count.arguments.slice(0, 3), count.arguments.slice(3)].map(delta => ({ type: drawDelta.type, ...link, delta }))
+  const done = { type: drawDone.type, ...link, arguments: count.arguments }
+  for (const fragments of [deltas, [done], [...deltas, done]]) {
+    const post = vi.fn().mockResolvedValueOnce(new Response(sse([...fragments, complete(item)]))).mockResolvedValueOnce(responses(answer))
+    const chunks = await collect(streamResponses(options(), post))
+    expect(chunks).toContainEqual({ activity: "字数统计 · 共 3 个字符，去除空白后 2 个字符" })
+    expect(post.mock.calls[1][0].input[1].arguments).toBe(count.arguments)
+  }
+})
+
+test("Responses 先用索引后用编号的参数属于同一调用，明确无效的完成事件优先于先前的增量", async () => {
+  const item = { ...drawCall, id: "fc" }
+  for (const [delta, done] of [[callLinks[0], callLinks[1]], [callLinks[1], callLinks[0]]]) {
+    const post = vi.fn().mockResolvedValueOnce(new Response(sse([
+      { type: drawDelta.type, ...delta, delta: drawCall.arguments },
+      { type: drawDone.type, ...done, arguments: "" }, complete(item),
+    ]))).mockResolvedValueOnce(responses(answer))
+    const images = { generate: vi.fn(), edit: vi.fn() }
+    await collect(streamResponses(options(), post, vi.fn(), images))
+    expect(images.generate).not.toHaveBeenCalled()
+    expect(post.mock.calls[1][0].input.at(-1).output).toContain("参数无效")
+  }
+})
+
+test("Responses 缺少 added 时，后续函数项仍能关联先前明确拒绝的编号或索引", async () => {
+  const item = { ...drawCall, id: "fc" }
+  for (const link of callLinks) {
+    const failed = { type: "response.output_item.failed", ...link, message: refused.message }
+    await expectRejectedTurn("responses", new Response(sse([failed, complete(item)])),
+      { kind: "server", serverMessage: "渠道拒绝 [已隐藏]" })
+  }
+})
+
+test("Responses 省略类型的 done 项通过编号关联函数，已报告的失败不会被完成帧覆盖", async () => {
+  const item = { ...drawCall, id: "fc" }
+  for (const info of [{ error: quotaDetail }, { message: refused.message }]) {
+    const failed = { type: "response.output_item.done", item: { id: "fc", status: "failed", ...info } }
+    const reason = "error" in info ? quotaReason : { kind: "server", serverMessage: "渠道拒绝 [已隐藏]" }
+    await expectRejectedTurn("responses", new Response(sse([{ ...drawStart, item }, failed, complete(item)])), reason)
+  }
+})
+
+test("Responses 未提供参数或无效参数属于其他调用时，仍能执行完整函数", async () => {
+  const item = { ...count, id: "fc" }
+  for (const fields of [...callLinks, { item_id: "other", arguments: null }, { output_index: 1, arguments: "" }]) {
+    const events = [{ type: drawDone.type, ...fields }, complete(item)]
+    const post = vi.fn().mockResolvedValueOnce(new Response(sse(events))).mockResolvedValueOnce(responses(answer))
+    const chunks = await collect(streamResponses(options(), post))
+    expect(chunks).toContainEqual({ activity: "字数统计 · 共 3 个字符，去除空白后 2 个字符" })
+    expect(post).toHaveBeenCalledTimes(2)
+  }
+})
+
+const itemTerminations = [...terminalStatuses, "error"].map(phase => "response.output_item." + phase)
+test.each(["response.function_call_arguments.error", ...itemTerminations])(
+  "Responses %s 拒绝的函数通过调用项、编号或索引关联，后续完成帧不能恢复执行", async type => {
+    const item = { ...drawCall, id: "fc" }
+    const start = { ...drawStart, item }
+    for (const link of [{ item }, { item_id: "fc" }, { output_index: 0 }, { item_id: "fc", output_index: 0 }]) {
+      const failed = { type, ...link, message: refused.message }
+      await expectRejectedTurn("responses", new Response(sse([prefix, start, failed, complete(item)])),
+        { kind: "server", serverMessage: "渠道拒绝 [已隐藏]" }, true)
+    }
+  })
+
+test("Responses 其他输出项的失败事件不影响正常完成的函数", async () => {
+  const item = { ...count, id: "fc" }
+  for (const type of itemTerminations) {
+    for (const other of [{ item_id: "无关编号" }, { output_index: 1 }, { item: answer }, { item: hostedCall }]) {
+      const events = [
+        { ...drawStart, item: { ...item, arguments: "" } },
+        { type, ...other, message: "其他输出不可用" },
+        { ...drawDelta, delta: item.arguments }, { ...drawDone, arguments: item.arguments }, complete(item),
+      ]
+      const post = vi.fn().mockResolvedValueOnce(new Response(sse(events))).mockResolvedValueOnce(responses(answer))
+      const chunks = await collect(streamResponses(options(), post))
+      expect(post).toHaveBeenCalledTimes(2)
+      expect(chunks).toContainEqual({ activity: "字数统计 · 共 3 个字符，去除空白后 2 个字符" })
+      expect(chunks.at(-1)).toEqual({ text: "回答" })
+    }
+  }
+})
+
+const p5Message = "Your input exceeds the context window of this model. Please adjust your input and try again."
+const limits = [
+  { code: "context_length_exceeded", kind: "context" },
+  { code: "insufficient_user_quota", kind: "quota" },
+  { code: "pre_consume_token_quota_failed", kind: "quota" },
+  { code: undefined, kind: "context" },
+].map(({ code, kind }) => ({
+  code: code ?? "P5 原文", detail: { code, message: code ? "超出限制 sk-fake" : p5Message },
+  reason: { kind, serverMessage: code ? "超出限制 [已隐藏]" : p5Message },
+}))
+const metadata = [{ code: "ok", message: "成功" }, { code: "info", message: "计费用量" }]
+
+test.each([{ ...quotaDetail }, { error: quotaDetail }, { status: "failed", ...quotaDetail }])(
+  "Responses 消息项明确拒绝时，优先保留脱敏说明，不执行同批函数（%j）", async info => {
+    const item = { ...answer, ...info }
+    await expectRejectedTurn("responses", responses(item, drawCall), quotaReason)
+    await expectRejectedTurn("responses", new Response(sse([prefix, complete(item, drawCall)])), quotaReason, true)
+    await expectRejectedTurn("responses", new Response(sse([
+      prefix, { type: "response.output_item.done", item, output_index: 0 }, complete(answer, drawCall),
+    ])), quotaReason, true)
+  })
+
+test.each(protocols)("%s 明确限额优先于另一层的普通失败及用量说明", async protocol => {
+  const secondary = { status: "failed", code: "info", message: "计费用量" }
+  for (const [outer, inner] of [[secondary, quotaDetail], [quotaDetail, secondary]]) {
+    const payload = await turn(protocol, drawCall).json()
+    Object.assign(payload, outer)
+    const call = protocol === "chat" ? payload.choices[0].message.tool_calls[0].function : payload.output[0]
+    Object.assign(call, inner)
+    await expectRejectedTurn(protocol, Response.json(payload), quotaReason)
+    const event = protocol === "chat" ? payload : { type: "response.completed", response: payload }
+    await expectRejectedTurn(protocol, new Response(sse([event])), quotaReason)
+  }
+})
+
+test.each(["完成帧", "函数项"])("独立搜索回退时%s的限额优先于其他失败状态，保留搜索原因、不续答", async layer => {
+  for (const hosted of [true, false]) {
+    const output: object[] = hosted ? [{ ...hostedCall, status: "failed", error: { message: "搜索被拒绝 sk-fake" } }] : []
+    if (layer === "函数项") output.push({ ...drawCall, error: quotaDetail })
+    const event = {
+      type: "response.completed", ...layer === "完成帧" ? quotaDetail : {},
+      response: { success: false, code: "ok", message: "成功", output },
+    }
+    const post = vi.fn().mockResolvedValueOnce(responses(searchCall)).mockResolvedValueOnce(new Response(sse([event])))
+      .mockResolvedValueOnce(responses(answer))
+    const search = vi.fn(async () => Response.json({ message: "独立搜索未开放 sk-fake" }, { status: 404 }))
+    const images = { generate: vi.fn(), edit: vi.fn() }
+    const chunks: ChatDelta[] = []
+    await expect(async () => {
+      for await (const chunk of streamResponses(options(), post, search, images)) chunks.push(chunk)
+    }).rejects.toMatchObject({ ...quotaReason, status: 200 })
+    const notice = chunks.map(c => c.activity).join("")
+    expect(notice).toContain("HTTP 404 独立搜索未开放 [已隐藏]")
+    if (hosted) expect(notice).toContain("HTTP 200 搜索被拒绝 [已隐藏]")
+    expect(notice).not.toMatch(/sk-|成功/)
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(search).toHaveBeenCalledOnce()
+    expect(images.generate).not.toHaveBeenCalled()
+  }
+})
+
+test.each(limits)("兼容接口同帧平铺限额 $code 优先于正常工具和其他元数据，不执行整批调用", async ({ detail, reason }) => {
+  for (const streaming of [false, true]) for (const meta of metadata) {
+    for (const layer of ["chunk", "choice", "message", "tool_call", "function", "跨层"]) {
+      const payload = await turn("chat", searchCall, drawCall).json()
+      const choice = payload.choices[0]
+      const message = choice.message
+      const call = message.tool_calls[1]
+      if (streaming) {
+        choice.delta = message
+        delete choice.message
+      }
+      Object.assign(layer === "chunk" ? call.function : payload, meta)
+      if (layer === "choice" || layer === "跨层") {
+        // choice.message 是候选对象，错误说明由对象内或函数内补全。
+        choice.code = detail.code
+        Object.assign(layer === "choice" ? message : call.function, { message: detail.message })
+      } else {
+        Object.assign(layer === "chunk" ? payload : layer === "message" ? message : layer === "tool_call" ? call : call.function, detail)
+      }
+      const events = [{ choices: [{ delta: { content: "前文" } }] }, payload]
+      await expectRejectedTurn("chat", streaming ? new Response(sse(events)) : Response.json(payload), reason, streaming)
+    }
+  }
+})
+
+test.each(limits)("Responses 完成帧平铺限额 $code 优先于正常工具和其他元数据，不执行整批调用", async ({ detail, reason }) => {
+  for (const meta of metadata) {
+    for (const [outer, inner, item] of [
+      [detail, meta, {}], [meta, detail, {}], [meta, {}, detail],
+      [meta, { code: detail.code }, { message: detail.message }],
+      [meta, { message: detail.message }, { code: detail.code }],
+    ]) {
+      const response = { ...inner, output: [searchCall, { ...drawCall, ...item }] }
+      await expectRejectedTurn("responses", new Response(sse([prefix, { type: "response.completed", ...outer, response }])), reason, true)
+      if (outer !== detail) await expectRejectedTurn("responses", Response.json(response), reason)
+    }
+  }
+})
+
+test.each(limits)("Responses 调用项或参数分片平铺限额 $code，后续正常结束也不执行", async ({ detail, reason }) => {
+  for (const fragment of [drawStart, drawDelta, drawDone, { ...drawStart, type: "response.output_item.done", item: drawCall }]) {
+    const fields: object[] = [detail, { response: detail }, { code: detail.code, response: { message: detail.message } }]
+    if ("item" in fragment) fields.push({ item: { ...fragment.item, ...detail } })
+    for (const info of fields) {
+      const events = [prefix, drawStart, { ...fragment, ...info }, complete(drawCall)]
+      await expectRejectedTurn("responses", new Response(sse(events)), reason, true)
+    }
+  }
+})
+
+test.each([9, false, {}, []].map(type => ({ type })))("Responses 非字符串事件类型 $type 不掩盖明确错误和限额", async ({ type }) => {
+  for (const fields of [{ error: quotaDetail }, { response: { error: quotaDetail } }, quotaDetail, { response: quotaDetail }]) {
+    const events = [prefix, drawStart, drawDelta, { type, ...fields }, complete(drawCall)]
+    await expectRejectedTurn("responses", new Response(sse(events)), quotaReason, true)
+  }
+})
+
+test("Responses 已关联的调用不会因事件类型损坏而忽略错误项或无效参数", async () => {
+  const item = { ...drawCall, id: "fc" }
+  const added = { ...drawStart, item: { ...item, arguments: "" } }
+  const failure = { type: false, output_index: 0, item: { id: "fc", status: "failed", error: quotaDetail } }
+  await expectRejectedTurn("responses", new Response(sse([added, drawDelta, failure, complete(item)])), quotaReason)
+  const invalid = { type: 9, output_index: 0, arguments: "" }
+  const post = vi.fn().mockResolvedValueOnce(new Response(sse([added, drawDelta, invalid, complete(item)])))
+    .mockResolvedValueOnce(responses(answer))
+  const images = { generate: vi.fn(), edit: vi.fn() }
+  await collect(streamResponses(options(), post, vi.fn(), images))
+  expect(images.generate).not.toHaveBeenCalled()
+  expect(post.mock.calls[1][0].input.at(-1).output).toContain("参数无效")
+})
+
+test.each([9, false, {}, []].map(type => ({ type })))("Responses 事件类型 $type 损坏时不恢复调用项中的无效参数", async ({ type }) => {
+  const item = { ...drawCall, id: "fc" }
+  const added = { ...drawStart, item: { ...item, arguments: "" } }
+  for (const value of [null, [], {}, false, ""]) for (const before of [[added, drawDelta], []]) {
+    const invalid = { type, output_index: 0, item: { type: "function_call", id: "fc", arguments: value } }
+    const post = vi.fn().mockResolvedValueOnce(new Response(sse([prefix, ...before, invalid, complete(item)])))
+      .mockResolvedValueOnce(responses(answer))
+    const images = { generate: vi.fn(), edit: vi.fn() }
+    const chunks = await collect(streamResponses(options(), post, vi.fn(), images))
+    expect(images.generate).not.toHaveBeenCalled()
+    expect(chunks).toEqual([{ text: "前文" }, { text: "回答" }])
+    expect(post.mock.calls[1][0].input.at(-1).output).toContain("参数无效")
+  }
+})
+
+test("Responses 其他事件携带明确失败的函数项仍应保留错误说明，普通元数据不影响执行", async () => {
+  for (const type of ["response.in_progress", "response.completed", undefined, false]) {
+    const failed = { type, item: { ...drawCall, status: "failed", message: refused.message } }
+    const events = [prefix, { ...failed, response: { output: [drawCall] } }, complete(drawCall)]
+    await expectRejectedTurn("responses", new Response(sse(events)), { kind: "server", serverMessage: "渠道拒绝 [已隐藏]" }, true)
+  }
+  for (const type of [undefined, 9, false, {}, []]) {
+    const note = { type, output_index: 0, ...metadata[1] }
+    const post = vi.fn().mockResolvedValueOnce(new Response(sse([{ ...drawStart, item: count }, note, complete(count)])))
+      .mockResolvedValueOnce(responses(answer))
+    const chunks = await collect(streamResponses(options(), post))
+    expect(chunks).toContainEqual({ activity: "字数统计 · 共 3 个字符，去除空白后 2 个字符" })
+    expect(chunks.at(-1)).toEqual({ text: "回答" })
+  }
+})
+
+test("Responses 参数纠错回放只保留调用信息，剔除原始诊断字段", async () => {
+  const item = { ...drawCall, success: true, code: "debug", message: "原始诊断 sk-dummy", arguments: {} }
+  const post = vi.fn().mockResolvedValueOnce(responses(item)).mockResolvedValueOnce(responses(answer))
+  const images = { generate: vi.fn(), edit: vi.fn() }
+  await collect(streamResponses(options(), post, vi.fn(), images))
+  expect(images.generate).not.toHaveBeenCalled()
+  const retry = post.mock.calls[1][0].input
+  expect(retry[1]).toEqual({ ...drawCall, arguments: "{}" })
+  expect(retry.at(-1).output).toContain("参数无效")
+  expect(JSON.stringify(retry)).not.toMatch(/原始诊断|sk-dummy/)
+})
+
+test.each(protocols)("%s 成功元数据同层出现 P5 拒绝原句时保留原分类与说明", async protocol => {
+  for (const code of ["info", "ok", 200]) {
+    const payload = await turn(protocol, drawCall).json()
+    await expectRejectedTurn(protocol, Response.json({ ...payload, code, message: p5Message }),
+      { kind: "context", serverMessage: p5Message })
+  }
+})
+
+test("两协议限额码允许由另一层错误码补充说明，不误丢服务端原文", async () => {
+  const info = { code: "invalid_request_error", message: "拒绝请求 sk-hidden" }
+  const reason = { kind: "context", serverMessage: "拒绝请求 [已隐藏]" }
+  const code = "context_length_exceeded"
+  const event = { type: "response.failed", response: { status: "failed", code }, ...info }
+  await expectRejectedTurn("responses", new Response(sse([event])), reason)
+  await expectRejectedTurn("chat", Response.json({ code, choices: [{ status: "failed", message: info }] }), reason)
+})
+
+test.each(protocols)("%s 普通元数据、正文和函数参数中的限额示例不会阻止有效搜索", async protocol => {
+  const stream = protocol === "chat" ? streamChatCompletions : streamResponses
+  const text = p5Message + " insufficient_user_quota context_length_exceeded"
+  const query = { ...searchCall, arguments: JSON.stringify({ search_query: [{ q: text }] }) }
+  for (const meta of metadata) {
+    const payload = await turn(protocol, query).json()
+    const event = protocol === "chat" ? payload : complete({ ...query, ...meta })
+    const before = protocol === "chat" ? { choices: [{ delta: { content: text } }] } : { ...prefix, delta: text }
+    const post = vi.fn().mockResolvedValueOnce(new Response(sse([
+      before, { ...event, ...meta, usage: { total_tokens: 30 } },
+    ]))).mockResolvedValueOnce(turn(protocol))
+    const search = vi.fn(async () => Response.json({ output: "结果" }))
+    const chunks = await collect(stream(options({ protocol }), post, search))
+    expect(search).toHaveBeenCalledOnce()
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(chunks).toContainEqual({ text })
+    expect(chunks.at(-1)).toEqual({ text: "回答" })
+  }
+})
+
 test.each(["chunk", "choice", "message", "tool_call", "function"])(
   "兼容接口 %s 明确失败时保留原分类、脱敏说明和前文，整批不执行、不续答", async layer => {
     for (const mode of ["JSON", "流式消息", "流式分片", "正文后分片"]) {

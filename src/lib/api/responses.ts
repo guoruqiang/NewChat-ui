@@ -1,6 +1,6 @@
 import { ApiError, type ChatDelta, type ChatRequest } from "@/lib/types"
 import type { ImageEndpoints } from "./images"
-import { apiError, emptyResultError, isAbortError, isCallFailure, isFailure, networkError, readJson, ReportedNetworkError, responseError, type FailureFields } from "./errors"
+import { apiError, emptyResultError, isAbortError, isCallFailure, isFailure, limitError, networkError, readJson, ReportedNetworkError, responseError, type FailureFields } from "./errors"
 import { sourceLink } from "./search"
 import { readEvents } from "./sse"
 import { createToolRun, inOutputOrder, maxRounds, mergeArguments, replayCall, type Post } from "./tools"
@@ -71,26 +71,64 @@ function mergeItem(previous: Item | undefined, next: Item): Item {
   return { ...previous, ...next, arguments: mergeArguments(previous.arguments, next.arguments) }
 }
 
-function collect(items: Map<number, Item>, event: Event) {
-  const { item, type, output_index, item_id } = event
-  if (output_index !== undefined && (!Number.isSafeInteger(output_index) || output_index < 0) &&
-      (item?.type === "function_call" || type?.startsWith("response.function_call_arguments."))) {
-    throw new ApiError("server", "工具调用格式有误。")
+// 参数可以先于函数项到达，同一调用也可能交替使用索引和编号。待输出项齐全再按原顺序关联。
+function trackOutput(status: number) {
+  const items = new Map<number, Item>()
+  const pending: { event: Event; initial?: string | null; damaged: boolean }[] = []
+
+  function collect(event: Event, invalidType: boolean) {
+    const { item, type, output_index, item_id } = event
+    const args = type?.startsWith("response.function_call_arguments.")
+    if (type && !args && !type.startsWith("response.output_item.") && item?.type !== "function_call") return
+    const id = item?.id ?? item_id
+    const index = output_index ?? (id ? [...items].find(([, value]) => value.id === id)?.[0] : undefined)
+    const previous = index === undefined ? undefined : items.get(index)
+    const target = item?.type ?? previous?.type
+    if (args || target === "function_call") checkCall(item, status, event)
+    if (output_index !== undefined && (!Number.isSafeInteger(output_index) || output_index < 0) &&
+        (target === "function_call" || args)) throw new ApiError("server", "工具调用格式有误。", status)
+    const damaged = invalidType && (event.arguments !== undefined || item?.arguments !== undefined || item?.type === "function_call")
+    if (!target || args || damaged) pending.push({ event, initial: previous?.arguments, damaged })
+    if (item && (type === "response.output_item.added" || type === "response.output_item.done")) {
+      items.set(index ?? items.size, mergeItem(previous, item))
+    }
   }
-  const id = item?.id ?? item_id
-  const index = output_index ?? (id ? [...items].find(([, value]) => value.id === id)?.[0] : undefined)
-  if (item && (type === "response.output_item.added" || type === "response.output_item.done")) {
-    const position = index ?? items.size
-    items.set(position, mergeItem(items.get(position), item))
-    return
+
+  function finish(final?: Item[]) {
+    // 损坏项保留位置，禁止恢复该位置的旧调用。
+    const output = final?.length ? new Map<number, Item>(final.map((item, index) => [
+      index, typeof item?.type === "string" ? mergeItem(items.get(index), item) : { type: "" },
+    ])) : items
+    const byId = new Map([...output.values()].map(item => [item.id, item]))
+    const fragments = new Map<Item, { initial?: string | null; value?: string | null; done?: boolean }>()
+    for (const { event, initial, damaged } of pending) {
+      const { type, output_index } = event
+      const id = event.item?.id ?? event.item_id
+      const item = output_index !== undefined ? output.get(output_index) : id ? byId.get(id) : undefined
+      if (item?.type !== "function_call") continue
+      if (id && item.id && id !== item.id) throw new ApiError("server", "工具调用信息不一致，已停止。", status)
+      checkCall(event.item, status, event)
+      if (!damaged && type !== "response.function_call_arguments.delta" && type !== "response.function_call_arguments.done") continue
+      const fragment = fragments.get(item) ?? { initial, value: initial }
+      // done 明确给出的参数优先，空串和损坏的 JSON 也必须按原值校验，不能被后续占位或旧调用恢复。
+      if (damaged) fragment.value = null
+      else if (event.arguments !== undefined && type === "response.function_call_arguments.done") {
+        fragment.done = true
+        fragment.value = fragment.value !== null && typeof event.arguments === "string" ? event.arguments : null
+      } else if (!fragment.done) {
+        fragment.value = event.arguments !== undefined ? mergeArguments(fragment.value, event.arguments) :
+          mergeArguments(fragment.value, event.delta, true)
+      }
+      fragments.set(item, fragment)
+    }
+    for (const [item, fragment] of fragments) {
+      const original = item.arguments
+      item.arguments = (fragment.done || original === fragment.initial) && typeof original === "string"
+        ? fragment.value : mergeArguments(fragment.value, original)
+    }
+    return inOutputOrder(output)
   }
-  if (type !== "response.function_call_arguments.delta" && type !== "response.function_call_arguments.done") return
-  const call = index !== undefined ? items.get(index) : undefined
-  if (call?.type === "function_call") {
-    if (id && call.id && id !== call.id) throw new ApiError("server", "工具调用信息不一致，已停止。")
-    call.arguments = event.arguments !== undefined ? mergeArguments(call.arguments, event.arguments) :
-      mergeArguments(call.arguments, event.delta, true)
-  }
+  return { collect, finish }
 }
 
 function messageParts(item: Item) {
@@ -98,9 +136,9 @@ function messageParts(item: Item) {
 }
 
 function checkCall(item: Item | undefined, status: number, event: Event, final = false) {
-  if (item?.type !== "function_call" && !event.type?.startsWith("response.function_call_arguments.")) return
+  const phase = event.type?.split(".").at(-1)
   const unfinished = final && item?.status && item.status !== "completed"
-  if (!unfinished && !isCallFailure(item) && !isCallFailure(event) && !isCallFailure(event.response)) return
+  if (!unfinished && phase !== "error" && !isCallFailure({ status: phase }) && ![item, event, event.response].some(isCallFailure)) return
   const error = apiError(item, status, event.response, event)
   if (error.serverMessage) throw error
   throw new ApiError("server", "工具调用未完整返回，请重试。", status)
@@ -182,7 +220,6 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
       if (notice) yield notice
       signal.throwIfAborted()
     }
-    const items = new Map<number, Item>()
     let output: Item[] = []
     let text = ""
     let reasoning = false
@@ -194,12 +231,29 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
     const body = { ...base, input: tools.replay(base.input), ...tools.parameters(round) }
     try {
       res = await post(body)
+      const collected = trackOutput(res.status)
       for await (const event of events(res, signal)) {
+        // 缺失类型可出现在元数据帧。类型损坏时先检查明确拒绝，再阻止关联工具使用旧参数。
+        const invalidType = event.type !== undefined && typeof event.type !== "string"
+        if (invalidType) delete event.type
         const type = event.type
-        checkCall(event.item, res.status, event)
         const hosted = type?.startsWith("response.web_search_call.") ||
           type?.startsWith("response.output_item.") && event.item?.type === "web_search_call"
         const response = event.response
+        if (!hosted) {
+          // 先保留同帧自带搜索的失败，再检查整轮限额。两者不能互相掩盖或误触发重试。
+          const layers: unknown[] = [response, event, event.item]
+          if (Array.isArray(response?.output)) {
+            for (const [index, item] of response.output.entries()) {
+              if (item?.type !== "web_search_call") layers.push(item)
+              else if (type === "response.completed" || isCallFailure(item)) searchRound.record(res.status, item, undefined, index)
+            }
+          }
+          const denied = limitError(res.status, layers)
+          if (denied) throw denied
+          if (event.item?.type === "message" && isCallFailure(event.item)) throw apiError(event.item, res.status, response, event)
+        }
+        collected.collect(event, invalidType)
         if (isFailure(event) && !hosted || type === "error" || type === "response.failed" || isFailure(response)) {
           rejected = true
           const error = type === "response.failed" || isFailure(response)
@@ -242,7 +296,6 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
           searching = false
           yield { searching: "" }
         }
-        collect(items, event)
         if (type === "response.completed") {
           completed = event
           const final = event.response?.output
@@ -251,24 +304,17 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
             rejected = !!error
             throw error ?? new ApiError("server", "对话响应格式有误。", res.status)
           }
-          // 只有缺失或明确的空数组才沿用分片。损坏项保留位置，禁止恢复该位置的旧调用。
-          output = final?.length ? final.map((item, index) =>
-            typeof item?.type === "string" ? mergeItem(items.get(index), item) : { type: "" }
-          ) : inOutputOrder(items)
+          output = collected.finish(final)
           break
         }
       }
       if (signal.aborted) return
       if (!completed) throw new ApiError("server", "对话未完整返回，请重试或检查模型的对话接口。", res.status)
-      for (const [index, item] of output.entries()) {
-        if (item.type === "web_search_call") searchRound.record(res.status, item, undefined, index)
+      for (const item of output) {
+        if (item.type === "function_call") checkCall(item, res.status, completed, true)
+        if (item.type === "message" && isCallFailure(item)) throw apiError(item, res.status, completed.response, completed)
       }
-      for (const item of output) checkCall(item, res.status, completed, true)
-      // 空终态中的上下文或余额错误优先于旧工具分片。正常回放仍允许空数组恢复调用。
       const detail = emptyResultError(res.status, completed.response, completed)
-      if (detail && !completed.response?.output?.length && (detail.kind === "context" || detail.kind === "quota")) {
-        throw detail
-      }
       // 只有空消息、空白或失败搜索项时，完成帧和 response 可分别提供错误码与说明。
       if (detail && !text.trim() && !tools.hasImage && !searchRound.confirmed() && !output.some(item =>
         item.type === "function_call" || item.type === "message" && messageParts(item).some(part =>
@@ -343,8 +389,10 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
     // store:false，只回放本次提问里续答必需的输出项，保留调用编号和加密推理状态。
     const results = calls.length ? yield* tools.execute(calls, round) : []
     for (const [index, { id, error: _error, ...item }] of output.entries()) {
-      if (item.type === "function_call") base.input.push(replayCall(item))
-      else if (item.type === "message" && !resume || item.type === "reasoning" ||
+      if (item.type === "function_call") {
+        const { code: _code, message: _message, success: _success, ...call } = item
+        base.input.push(replayCall(call))
+      } else if (item.type === "message" && !resume || item.type === "reasoning" ||
                item.type === "web_search_call" && !searchRound.failed(id, index)) base.input.push(item)
     }
     if (resume && hasAnswer) base.input.push(searchRound.replay(answer))
