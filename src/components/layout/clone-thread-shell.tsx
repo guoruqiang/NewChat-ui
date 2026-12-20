@@ -1,5 +1,7 @@
-import { useEffect, useState, type MouseEvent, type ReactNode } from "react"
+import { useRef, useState, type MouseEvent, type ReactNode } from "react"
 import { useAui, useAuiState } from "@assistant-ui/react"
+import type { DialogRootActions } from "@base-ui/react/dialog"
+import { useMediaQuery } from "@base-ui/react/unstable-use-media-query"
 import { MenuIcon, MessageSquareDashedIcon, PanelLeftIcon, SearchIcon } from "lucide-react"
 import {
   ThreadList,
@@ -35,21 +37,20 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
     const saved = localStorage.getItem(sidebarKey)
     return saved ? saved !== "open" : !window.matchMedia("(min-width: 1024px)").matches
   })
-  const [mobileOpen, setMobileOpen] = useState(false)
+  const mobile = useMediaQuery("(width < 48rem)", {})
+  const drawer = useRef<DialogRootActions>(null)
+  const sidebarToggle = useRef<HTMLButtonElement>(null)
   const [search, setSearch] = useState("")
   const hasThreads = useAuiState((s) => s.threads.threadIds.length > 0)
   const busy = useAuiState(s => s.thread.isRunning || !!s.composer.submission || !!s.composer.dictation || !!s.thread.speech)
   const [keyOpen, setKeyOpen] = useState(false)
   const hasLogin = site.hasLoginRedirect
 
-  useEffect(() => {
-    const desktop = window.matchMedia("(min-width: 768px)")
-    const onChange = () => {
-      if (desktop.matches) setMobileOpen(false)
-    }
-    desktop.addEventListener("change", onChange)
-    return () => desktop.removeEventListener("change", onChange)
-  }, [])
+  // 跨过 md 时整套抽屉直接卸载，原触发器已不可见。若设置等弹窗仍在，保留其焦点。
+  function drawerFinalFocus() {
+    if (document.activeElement?.closest('[data-slot="dialog-content"]')) return false
+    return sidebarToggle.current?.offsetWidth ? sidebarToggle.current : true
+  }
 
   function login() {
     if (hasLogin) authStore.redirectToLogin(aui.composer.getState().text)
@@ -68,7 +69,7 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
   function closeMobileSidebarAfterNavigation(event: MouseEvent<HTMLDivElement>) {
     if (!(event.target instanceof Element)) return
     if (event.target.closest('[data-slot="aui_thread-list-item-trigger"], [data-slot="aui_thread-list-new"], [data-close-drawer]')) {
-      setMobileOpen(false)
+      drawer.current?.close()
     }
   }
 
@@ -89,6 +90,7 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
               <SearchIcon className="size-4" />
             </TooltipIconButton>}
             <TooltipIconButton
+              ref={sidebarToggle}
               variant="ghost"
               size="icon"
               tooltip={sidebarCollapsed ? "显示侧栏" : "隐藏侧栏"}
@@ -133,10 +135,10 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
               )}
             />
           </ThreadListRoot>
-          {signedIn && !mobileOpen && <AccountMenu collapsed={sidebarCollapsed} />}
+          {signedIn && !mobile && <AccountMenu collapsed={sidebarCollapsed} />}
         </aside>
 
-        <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
+        {mobile && <Sheet actionsRef={drawer}>
           <div className="absolute top-2 left-2 z-20 md:hidden">
             <SheetTrigger
               render={
@@ -147,14 +149,14 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
               }
             />
           </div>
-          <SheetContent side="left" className="flex flex-col p-0 dark:bg-sidebar">
+          <SheetContent side="left" finalFocus={drawerFinalFocus} className="flex flex-col p-0 dark:bg-sidebar">
             <SheetTitle className="flex h-12 shrink-0 items-center px-4 text-sm font-medium">{site.name}</SheetTitle>
             <div className="relative flex-1 overflow-y-auto p-3" onClick={closeMobileSidebarAfterNavigation}>
-              <ThreadList onNavigate={() => setMobileOpen(false)} />
+              <ThreadList onNavigate={() => drawer.current?.close()} />
             </div>
             {signedIn && <AccountMenu />}
           </SheetContent>
-        </Sheet>
+        </Sheet>}
       </>}
 
       <main className="relative min-w-0 flex-1 overflow-hidden">

@@ -204,6 +204,52 @@ for (const width of [1280, 768, 390]) {
   })
 }
 
+test("首条纯文字回答切换到 Markdown 后高度变化不超过 1 像素", async ({ page, api, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  const first = "今天杨凌晴转多云，气温 2 到 11 摄氏度，东北风 2 级，白天光照充足。"
+  const second = "土壤墒情适中，0 到 20 厘米土层含水量约 18%，适合播种冬小麦，建议抓紧时间整地。"
+  for (const text of [first + second, first + "\n\n" + second, "第一行\n第二行\r\n\r\n\r\n" + second]) {
+    api.reply = text
+    await page.goto(home)
+    await expect(page.getByRole("combobox")).toBeVisible()
+    // 暂停首个渲染器请求，分别测量已完成的同一条回答，避免依赖下载速度。
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    await page.route(baseURL + "/assets/markdown-text-*.js", async route => {
+      await gate
+      await route.continue()
+    }, { times: 1 })
+    const input = page.getByRole("textbox", { name: "输入问题" })
+    const answer = page.locator('[data-role="assistant"]')
+    let before: number
+    try {
+      await input.fill("今天适合播种冬小麦吗？")
+      await input.press("Enter")
+      await expect(answer).toContainText(second)
+      await expect(answer.getByRole("button", { name: "重新生成" })).toBeVisible()
+      await expect(answer.locator(".aui-md")).toHaveCount(0)
+      before = (await answer.boundingBox())!.height
+    } finally { release() }
+    await expect(answer.locator(".aui-md")).toContainText(second)
+    const after = (await answer.boundingBox())!.height
+    expect.soft(Math.abs(before - after), `切换前 ${before}px，切换后 ${after}px`).toBeLessThanOrEqual(1)
+    await page.goto("about:blank")
+  }
+})
+
+test("滚到底部按钮与官方示例同为 24 像素", async ({ page, api }) => {
+  api.reply = "这是一段很长的回答。".repeat(240)
+  await page.goto(home)
+  const input = page.getByRole("textbox", { name: "输入问题" })
+  await input.fill("长回答")
+  await input.press("Enter")
+  await expect(page.locator('[data-role="assistant"] .aui-md-p')).toBeVisible()
+  await page.locator(".chat-viewport").evaluate(el => { el.scrollTop = 0 })
+  const scroll = page.getByRole("button", { name: "滚到底部" })
+  await expect(scroll).toBeVisible()
+  expect(await scroll.boundingBox()).toMatchObject({ width: 24, height: 24 })
+})
+
 test("窄条可新建对话，刷新还原侧栏宽度，日期分组随新对话更新", async ({ page }) => {
   const rail = page.getByRole("complementary", { name: "侧栏" })
   const sidebar = rail.getByRole("navigation")
@@ -324,6 +370,36 @@ test("深色手机抽屉高亮当前会话，搜索和重命名时保持打开",
   await active.getByRole("button", { name: "试验记录汇总" }).click()
   await expect(drawer).not.toBeVisible()
   await expect(page.getByText(reply)).toBeVisible()
+})
+
+test("抽屉打开时跨过 768 像素，首帧只显示侧栏并将焦点移到侧栏按钮", async ({ page }) => {
+  await page.setViewportSize({ width: 767, height: 800 })
+  await page.goto(home)
+  await page.getByRole("button", { name: "打开对话列表" }).click()
+  const drawer = page.locator('[data-slot="sheet-content"]')
+  await expect(drawer).toHaveCSS("opacity", "1")
+  await expect(page.locator('[data-slot="sheet-overlay"]')).toBeVisible()
+  await drawer.getByRole("button", { name: "关闭" }).focus()
+  // 在改变视口前登记回调，避免等到退出动画结束才取样。
+  const frame = await page.evaluateHandle(() => ({
+    result: new Promise(resolve => {
+      window.addEventListener("resize", () => requestAnimationFrame(() => {
+        const visible = (selector: string) => !!document.querySelector(selector)?.checkVisibility()
+        resolve({
+          sidebar: visible("aside"),
+          drawer: visible('[data-slot="sheet-content"]'),
+          overlay: visible('[data-slot="sheet-overlay"]'),
+        })
+      }), { once: true })
+    }),
+  }))
+  await page.setViewportSize({ width: 768, height: 800 })
+  expect.soft(await frame.evaluate(f => f.result)).toEqual({ sidebar: true, drawer: false, overlay: false })
+  const toggle = page.getByRole("button", { name: "显示侧栏" })
+  await expect(toggle).toBeVisible()
+  await expect(toggle).toBeFocused()
+  await page.setViewportSize({ width: 767, height: 800 })
+  await expect(drawer).toBeHidden()
 })
 
 test("手机打开抽屉和账户菜单不重复查询余额，切回桌面恢复原侧栏", async ({ page }) => {
