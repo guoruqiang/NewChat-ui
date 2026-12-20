@@ -1,3 +1,5 @@
+import { activity } from "@/i18n/notices"
+import { countLabel, useT } from "@/i18n"
 import { MessagePrimitive, TextMessagePartProvider, useAuiState } from "@assistant-ui/react"
 import { lazy, Suspense } from "react"
 import { previewNotice } from "@/lib/api/image-preview"
@@ -7,10 +9,11 @@ import { MarkdownText } from "./deferred-markdown"
 import { ReasoningContent, ReasoningRoot, ReasoningText, ReasoningTrigger } from "./reasoning.aui"
 
 const GeneratedImage = lazy(() => import("./generated-image"))
-const searching = "正在搜索："
+const legacySearch = "正在搜索："
 
 // 历史消息里的来源在正文后面。按用途读取，避免依赖来源和思考块是否相邻。
 function SearchAndReasoning() {
+  const t = useT()
   const parts = useAuiState(s => s.message.parts)
   const running = useAuiState(s => s.message.status?.type === "running")
   const sources = new Map<string, string>()
@@ -31,14 +34,14 @@ function SearchAndReasoning() {
           <MarkdownText />
         </TextMessagePartProvider>,
       )
-    } else if (running && part.type === "data" && part.name === "activity" &&
-        typeof part.data === "string" && part.data.startsWith(searching)) {
-      progress = part.data
+    } else if (running && part.type === "data" && typeof part.data === "string") {
+      if (part.name === "searching") progress = part.data
+      else if (part.name === "activity" && part.data.startsWith(legacySearch)) progress = part.data.slice(legacySearch.length)
     }
   }
   if (!progress && !sources.size && !thoughts.length) return null
-  const label = progress ? "正在搜索" : thinking ? "思考中" :
-    sources.size ? "已搜索 · " + sources.size + " 个来源" : "思考过程"
+  const label = progress ? t("正在搜索") : thinking ? t("思考中") :
+    sources.size ? countLabel(sources.size, "已搜索 · 1 个来源", "已搜索 · {n} 个来源") : t("思考过程")
   const active = !!progress || thinking
   return (
     <ReasoningRoot variant="ghost" className="mb-2">
@@ -46,10 +49,10 @@ function SearchAndReasoning() {
         className="gap-1 whitespace-nowrap text-[#5d5d5d] hover:text-[#0d0d0d] dark:text-[#afafaf] dark:hover:text-[#ececec]" />
       <ReasoningContent aria-busy={active} className="text-[#5d5d5d] dark:text-[#afafaf]">
         <ReasoningText className="my-1 max-h-[min(16rem,35dvh)] overscroll-contain border-l-2 py-0 ps-4">
-          {progress && <p role="status">{progress}</p>}
+          {progress && <p role="status">{t("正在搜索：{query}", { query: progress })}</p>}
           {thoughts}
           {sources.size > 0 && (
-            <div role="group" aria-label="来源" className="flex flex-wrap gap-2">
+            <div role="group" aria-label={t("来源")} className="flex flex-wrap gap-2">
               {Array.from(sources, ([url, title]) => (
                 <a key={url} href={url} target="_blank" rel="noopener noreferrer" title={url}
                   className="bg-muted hover:bg-accent inline-flex max-w-full items-center gap-1 rounded-full px-3 py-1 text-xs">
@@ -65,6 +68,7 @@ function SearchAndReasoning() {
 }
 
 export function AssistantParts() {
+  const t = useT()
   return (
     <>
       <SearchAndReasoning />
@@ -72,7 +76,7 @@ export function AssistantParts() {
         {({ part }) => {
           if (part.type === "text") {
             if (!part.text && part.status.type === "running") {
-              return <span className="animate-pulse motion-reduce:animate-none" aria-label="正在回复">●</span>
+              return <span className="animate-pulse motion-reduce:animate-none" aria-label={t("正在回复")}>●</span>
             }
             const text = visibleText(part.text)
             if (text === part.text) return <MarkdownText />
@@ -83,10 +87,12 @@ export function AssistantParts() {
             )
           }
           if (part.type === "image") return <Suspense><GeneratedImage image={part.image} /></Suspense>
+          if (part.type === "data" && part.name === "drawing" && part.status.type === "running")
+            return <p role="status" className="text-muted-foreground mt-1 text-sm">{t("正在生成图像")}</p>
           if (part.type !== "data" || part.name !== "activity" || typeof part.data !== "string") return null
           if (part.data === previewNotice) return <Suspense><GeneratedImage /></Suspense>
-          if (part.data.startsWith(searching) || part.data === "正在生成图像" && part.status.type !== "running") return null
-          return <p role="status" className="text-muted-foreground mt-1 text-sm">{part.data}</p>
+          if (part.data.startsWith(legacySearch) || part.data === "正在生成图像" && part.status.type !== "running") return null
+          return <p role="status" className="text-muted-foreground mt-1 text-sm">{activity(part.data)}</p>
         }}
       </MessagePrimitive.Parts>
     </>

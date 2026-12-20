@@ -1,5 +1,6 @@
 "use client";
 
+import { useT } from "@/i18n"
 import {
   createContext,
   forwardRef,
@@ -173,7 +174,7 @@ function ReasoningFade({
 function ReasoningTrigger({
   active,
   duration,
-  label = "思考过程",
+  label: suppliedLabel,
   className,
   ...props
 }: Omit<React.ComponentProps<typeof CollapsibleTrigger>, "children"> & {
@@ -181,7 +182,9 @@ function ReasoningTrigger({
   duration?: number | undefined;
   label?: ReactNode;
 }) {
-  const durationText = duration ? `（${duration} 秒）` : "";
+  const t = useT()
+  const label = suppliedLabel ?? t("思考过程")
+  const durationText = duration ? t("（{n} 秒）", { n: duration }) : "";
 
   return (
     <CollapsibleTrigger

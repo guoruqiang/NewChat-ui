@@ -1,6 +1,6 @@
 import { isAssistantError } from "@assistant-ui/core"
 import type { ChatModelAdapter, ChatModelRunResult, ThreadMessage } from "@assistant-ui/react"
-import { ApiError, type ApiErrorKind } from "@/lib/types"
+import { ApiError, VisionRequiredError, type ApiErrorKind } from "@/lib/types"
 import { redactApiKey, ReportedNetworkError, serverDetail } from "@/lib/api/errors"
 import { requiredTools } from "@/lib/chat-options"
 
@@ -23,7 +23,7 @@ function asMessageError(error: unknown) {
   if (error instanceof ApiError) {
     const { kind, status, serverMessage } = error
     const detail = redactApiKey(error.message).trim()
-    const hint = kind === "server" || kind === "model" && !status && detail.includes("图片")
+    const hint = kind === "server" || error instanceof VisionRequiredError
       ? detail !== serverMessage ? detail : ""
       : errorHints[kind]
     const upstream = serverDetail(error)

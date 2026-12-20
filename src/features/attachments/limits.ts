@@ -1,3 +1,5 @@
+import { countLabel, translate as t } from "@/i18n"
+import type { FileLimit } from "@/i18n/files"
 import { site } from "@/config/site"
 
 // 提取文字的上限来自站点配置，默认 40 万字符，一般的论文和学位论文可以整篇发送。
@@ -18,7 +20,7 @@ export type DocumentInfo = {
   reason?: string
 }
 export type DocumentResult = { text: string; info: DocumentInfo; images?: string[] }
-export type DocumentMeta = { info?: DocumentInfo; fileId?: string; fileSize?: number }
+export type DocumentMeta = { limit?: FileLimit; info?: DocumentInfo; fileId?: string; fileSize?: number }
 
 export const base64Size = (size: number) => 4 * Math.ceil(size / 3)
 export const requestLimit = () => site.maxQuestionMB * 1024 * 1024
@@ -38,10 +40,14 @@ export function documentNotice({ info, fileSize }: DocumentMeta, direct: boolean
     ? (direct ? pdfLimitReason(fileSize, info.pages, info.scanned) : "") : info.reason
   let label = truncatedLabel(info)
   if (info.scanPages) label = composer
-    ? `这是扫描件，将按图片识别前 ${info.scanPages} 页`
-    : `扫描件 · 前 ${info.scanPages} 页已转为图片`
-  else if (info.scanned) label = "扫描件 · 无文字层"
-  return [label, reason].filter(Boolean).join(" · ")
+    ? countLabel(info.scanPages, "这是扫描件，将按图片识别前 1 页", "这是扫描件，将按图片识别前 {n} 页")
+    : countLabel(info.scanPages, "扫描件 · 前 1 页已转为图片", "扫描件 · 前 {n} 页已转为图片")
+  else if (info.scanned) label = t("扫描件 · 无文字层")
+  const match = reason?.match(/^(编码后)?超过 ([\d.]+) (MB|页)，(改用图片识别|改用提取的文字)$/)
+  const message = match ? t(match[1] ? "编码后超过 {max} MB，{mode}" : match[3] === "页" ? "超过 {max} 页，{mode}" : "超过 {max} MB，{mode}", {
+    max: match[2], mode: t(match[4] === "改用图片识别" ? "改用图片识别" : "改用提取的文字"),
+  }) : reason
+  return [label, message].filter(Boolean).join(" · ")
 }
 
 export function countCharacters(text: string) {
@@ -52,8 +58,8 @@ export function countCharacters(text: string) {
 
 export function truncatedLabel(info?: DocumentInfo) {
   if (info?.percent === undefined) return ""
-  const label = info.percent ? `已截取前 ${info.percent}%` : "已截取不足 0.01%"
-  return info.readPages ? `${label}（前 ${info.readPages}/${info.pages} 页）` : label
+  const label = info.percent ? t("已截取前 {percent}%", { percent: info.percent }) : t("已截取不足 0.01%")
+  return info.readPages ? t("{label}（前 {read}/{pages} 页）", { label, read: info.readPages, pages: info.pages ?? "" }) : label
 }
 
 // 按 Unicode 码点计数，避免把生僻字或表情截成半个字符。

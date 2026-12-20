@@ -1,3 +1,4 @@
+import { useT } from "@/i18n"
 import {
   ActionBarMorePrimitive,
   ActionBarPrimitive,
@@ -55,6 +56,7 @@ export function Thread(props: ThreadProps) {
 }
 
 function ThreadContent({ signedIn, expired, temporary }: ThreadProps) {
+  const t = useT()
   const empty = useAuiState((s) => !s.thread.messages.length && (!s.thread.isLoading || s.threads.isLoading))
   const mobile = useMediaQuery("(max-width: 767px), (hover: none), (any-pointer: coarse)", {})
   return (
@@ -69,7 +71,7 @@ function ThreadContent({ signedIn, expired, temporary }: ThreadProps) {
           <>
             <AuiIf condition={(s) => s.thread.isLoading && !s.threads.isLoading}>
               <p role="status" className="text-muted-foreground my-auto py-4 text-center text-sm">
-                正在加载对话…
+                {t("正在加载对话…")}
               </p>
             </AuiIf>
             <ThreadPrimitive.Messages>
@@ -90,7 +92,7 @@ function ThreadContent({ signedIn, expired, temporary }: ThreadProps) {
           <Composer signedIn={signedIn} />
           {!empty && (
             <p className="text-center text-xs text-[#5d5d5d] dark:text-[#afafaf]">
-              {temporary ? "临时消息不会写入本机历史。退出或刷新会清除这些消息。" : `${site.name} 也可能会犯错。请核查重要信息。`}
+              {temporary ? t("临时消息不会写入本机历史。退出或刷新会清除这些消息。") : t("{site} 也可能会犯错。请核查重要信息。", { site: site.name })}
             </p>
           )}
         </ThreadPrimitive.ViewportFooter>
@@ -100,14 +102,15 @@ function ThreadContent({ signedIn, expired, temporary }: ThreadProps) {
 }
 
 function EmptyState({ signedIn, expired, temporary }: ThreadProps) {
+  const t = useT()
   const { current } = useProjects()
   return (
     <>
       <h1 className="text-center text-2xl leading-7 font-normal text-[#0d0d0d] dark:text-[#ececec]">
-        {temporary ? "临时聊天" : current?.name ?? "我们从哪里开始？"}
+        {temporary ? t("临时聊天") : current?.name ?? t("我们从哪里开始？")}
       </h1>
       {temporary && <p className="text-muted-foreground text-center text-sm">
-        消息和附件仅在本页保留，退出或刷新后清除。提问仍会发送给所选服务。
+        {t("消息和附件仅在本页保留，退出或刷新后清除。提问仍会发送给所选服务。")}
       </p>}
       {!signedIn && <LoginExpired expired={expired} />}
     </>
@@ -115,6 +118,7 @@ function EmptyState({ signedIn, expired, temporary }: ThreadProps) {
 }
 
 function Composer({ signedIn }: { signedIn: boolean }) {
+  const t = useT()
   const aui = useAui()
   const check = useContextCheck("send")
   const login = useLogin()
@@ -148,8 +152,8 @@ function Composer({ signedIn }: { signedIn: boolean }) {
             ref={input}
             autoFocus
             data-chat-input
-            placeholder="输入问题"
-            aria-label="输入问题"
+            placeholder={t("输入问题")}
+            aria-label={t("输入问题")}
             rows={1}
             addAttachmentOnPaste
             enterKeyHint="send"
@@ -169,6 +173,7 @@ const primaryAction =
   "flex size-9 items-center justify-center rounded-full bg-[#0d0d0d] text-white transition-opacity disabled:opacity-30 dark:bg-white dark:text-black"
 
 function VoiceModeButton() {
+  const t = useT()
   // 后端支持实时语音后，在 useLocalRuntime 的 adapters.voice 接入，并在这里连接会话。
   return (
     <TooltipProvider>
@@ -176,15 +181,15 @@ function VoiceModeButton() {
         <TooltipTrigger render={<span tabIndex={0} className="rounded-full" />}>
           <button
             type="button"
-            aria-label="语音模式"
-            aria-description="暂未开放"
+            aria-label={t("语音模式")}
+            aria-description={t("暂未开放")}
             disabled
             className="pointer-events-none flex size-9 items-center justify-center rounded-full bg-[#0d0d0d] text-white opacity-30 hover:bg-[#0d0d0d] dark:bg-white dark:text-black dark:hover:bg-white"
           >
             <AudioLines className="size-5" />
           </button>
         </TooltipTrigger>
-        <TooltipContent role="tooltip" side="top">暂未开放</TooltipContent>
+        <TooltipContent role="tooltip" side="top">{t("暂未开放")}</TooltipContent>
       </Tooltip>
     </TooltipProvider>
   )
@@ -195,19 +200,20 @@ function ComposerPrimaryAction({ signedIn, modelReady, beforeSend }: {
   modelReady: boolean
   beforeSend(event: React.SyntheticEvent): void
 }) {
+  const t = useT()
   const running = useAuiState((s) => s.thread.isRunning || !!s.composer.submission)
   const empty = useAuiState((s) => !s.composer.text.trim() && s.composer.attachments.length === 0)
   const dictating = useAuiState((s) => s.composer.dictation != null)
   if (running) {
     return (
-      <ComposerPrimitive.Cancel className={primaryAction} aria-label="停止生成">
+      <ComposerPrimitive.Cancel className={primaryAction} aria-label={t("停止生成")}>
         <div className="size-2.5 rounded-[2px] bg-current" />
       </ComposerPrimitive.Cancel>
     )
   }
   if (dictating) {
     return (
-      <ComposerPrimitive.StopDictation className={primaryAction} aria-label="停止语音输入">
+      <ComposerPrimitive.StopDictation className={primaryAction} aria-label={t("停止语音输入")}>
         <div className="size-2.5 animate-pulse rounded-[2px] bg-current" />
       </ComposerPrimitive.StopDictation>
     )
@@ -218,9 +224,9 @@ function ComposerPrimaryAction({ signedIn, modelReady, beforeSend }: {
         <AuiIf condition={(s) => s.thread.capabilities.dictation}>
           <ComposerPrimitive.Dictate asChild>
             <TooltipIconButton
-              tooltip="语音输入"
+              tooltip={t("语音输入")}
               side="top"
-              aria-label="语音输入"
+              aria-label={t("语音输入")}
               className="flex size-9 items-center justify-center rounded-full text-[#5d5d5d] transition-colors hover:bg-black/[0.07] hover:text-[#5d5d5d] dark:text-[#cdcdcd] dark:hover:bg-white/15 dark:hover:text-[#cdcdcd]"
             >
               <Mic className="size-5" />
@@ -232,7 +238,7 @@ function ComposerPrimaryAction({ signedIn, modelReady, beforeSend }: {
         <VoiceModeButton />
       ) : signedIn ? (
         <ComposerPrimitive.Send
-          aria-label="发送"
+          aria-label={t("发送")}
           className={primaryAction}
           disabled={empty || !modelReady}
           onClick={beforeSend}
@@ -240,7 +246,7 @@ function ComposerPrimaryAction({ signedIn, modelReady, beforeSend }: {
           <ArrowUpIcon className="size-6" />
         </ComposerPrimitive.Send>
       ) : (
-        <button type="submit" className={primaryAction} disabled={empty} aria-label="发送" title="登录后发送">
+        <button type="submit" className={primaryAction} disabled={empty} aria-label={t("发送")} title={t("登录后发送")}>
           <ArrowUpIcon className="size-6" />
         </button>
       )}
@@ -249,10 +255,11 @@ function ComposerPrimaryAction({ signedIn, modelReady, beforeSend }: {
 }
 
 const ThreadScrollToBottom: FC = () => {
+  const t = useT()
   return (
     <ThreadPrimitive.ScrollToBottom asChild>
       <TooltipIconButton
-        tooltip="滚到底部"
+        tooltip={t("滚到底部")}
         className="bg-background absolute -top-10 z-10 self-center rounded-full border p-2 disabled:invisible dark:border-white/15 dark:bg-[#2a2a2a]"
       >
         <ChevronDownIcon className="size-5" />
@@ -265,12 +272,13 @@ const assistantActionClassName =
   "flex size-8 items-center justify-center rounded-lg text-[#5d5d5d] transition-colors hover:bg-black/[0.07] hover:text-[#5d5d5d] dark:text-[#cdcdcd] dark:hover:bg-white/15 dark:hover:text-[#cdcdcd]"
 
 function CopyButton() {
+  const t = useT()
   const assistant = useAuiState(s => s.message.role === "assistant")
   const { copy, disabled, isCopied } = useActionBarCopy({
     copyToClipboard: text => navigator.clipboard.writeText(assistant ? visibleText(text) : text),
   })
   return (
-    <TooltipIconButton tooltip={isCopied ? "已复制" : "复制"} side="top" className={assistantActionClassName}
+    <TooltipIconButton tooltip={isCopied ? t("已复制") : t("复制")} side="top" className={assistantActionClassName}
       onClick={copy} disabled={disabled}>
       {isCopied ? <CheckIcon className="size-5" /> : <CopyIcon className="size-5" />}
     </TooltipIconButton>
@@ -278,6 +286,7 @@ function CopyButton() {
 }
 
 function UserMessage({ mobile }: { mobile: boolean }) {
+  const t = useT()
   const [focused, setFocused] = useState(false)
   return (
     <MessagePrimitive.Root
@@ -302,7 +311,7 @@ function UserMessage({ mobile }: { mobile: boolean }) {
         >
           <CopyButton />
           <ActionBarPrimitive.Edit asChild>
-            <TooltipIconButton tooltip="编辑" side="top" className={assistantActionClassName}>
+            <TooltipIconButton tooltip={t("编辑")} side="top" className={assistantActionClassName}>
               <PencilIcon className="size-5" />
             </TooltipIconButton>
           </ActionBarPrimitive.Edit>
@@ -314,6 +323,7 @@ function UserMessage({ mobile }: { mobile: boolean }) {
 }
 
 const EditComposer: FC = () => {
+  const t = useT()
   const blocked = useAttachmentBlocked()
   const check = useContextCheck("edit")
   function beforeEdit(event: React.SyntheticEvent) {
@@ -328,20 +338,20 @@ const EditComposer: FC = () => {
       <ComposerAttachments className="mx-3 mt-3" />
       <ComposerPrimitive.Input
         autoFocus
-        aria-label="编辑问题"
+        aria-label={t("编辑问题")}
         className="text-foreground flex h-8 max-h-[min(40dvh,13rem)] w-full resize-none bg-transparent p-5 pb-0 outline-none dark:text-white"
       />
 
       <div className="m-3 mt-2 flex items-center justify-center gap-2 self-end">
         <ComposerPrimitive.Cancel className="bg-background text-foreground hover:bg-muted rounded-full px-3 py-2 text-sm font-semibold dark:bg-zinc-900 dark:text-white dark:hover:bg-zinc-800">
-          取消
+          {t("取消")}
         </ComposerPrimitive.Cancel>
         <ComposerPrimitive.Send
           onClick={beforeEdit}
           disabled={blocked}
           className="bg-primary text-primary-foreground hover:bg-primary/90 rounded-full px-3 py-2 text-sm font-semibold dark:bg-white dark:text-black dark:hover:bg-white/90"
         >
-          重新发送
+          {t("重新发送")}
         </ComposerPrimitive.Send>
       </div>
     </ComposerPrimitive.Root>
@@ -369,10 +379,11 @@ const AssistantMessage: FC = () => (
 )
 
 function Regenerate() {
+  const t = useT()
   const check = useContextCheck("reload")
   return (
     <ActionBarPrimitive.Reload asChild onClick={check}>
-      <TooltipIconButton tooltip="重新生成" side="top" className={assistantActionClassName}>
+      <TooltipIconButton tooltip={t("重新生成")} side="top" className={assistantActionClassName}>
         <RefreshCwIcon className="size-5" />
       </TooltipIconButton>
     </ActionBarPrimitive.Reload>
@@ -380,16 +391,17 @@ function Regenerate() {
 }
 
 function ReadAloud() {
+  const t = useT()
   const speaking = useAuiState(s => s.message.speech != null)
   return speaking ? (
     <ActionBarPrimitive.StopSpeaking asChild>
-      <TooltipIconButton tooltip="停止朗读" side="top" className={assistantActionClassName}>
+      <TooltipIconButton tooltip={t("停止朗读")} side="top" className={assistantActionClassName}>
         <SquareIcon className="size-4 fill-current" />
       </TooltipIconButton>
     </ActionBarPrimitive.StopSpeaking>
   ) : (
     <ActionBarPrimitive.Speak asChild>
-      <TooltipIconButton tooltip="朗读" side="top" className={assistantActionClassName}>
+      <TooltipIconButton tooltip={t("朗读")} side="top" className={assistantActionClassName}>
         <Volume2 className="size-5" />
       </TooltipIconButton>
     </ActionBarPrimitive.Speak>
@@ -397,13 +409,14 @@ function ReadAloud() {
 }
 
 function AssistantMore() {
+  const t = useT()
   const { canExport, exportMarkdown } = useExportMarkdown()
   return (
     <ActionBarMorePrimitive.Root>
       <ActionBarMorePrimitive.Trigger asChild>
         <button
           type="button"
-          aria-label="更多"
+          aria-label={t("更多")}
           className={cn(
             assistantActionClassName,
             "data-[state=open]:bg-black/[0.07] dark:data-[state=open]:bg-white/15",
@@ -424,7 +437,7 @@ function AssistantMore() {
           className="text-muted-foreground focus:bg-accent focus:text-accent-foreground flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-sm outline-none select-none"
         >
           <Download className="size-5" />
-          导出为 Markdown
+          {t("导出为 Markdown")}
         </ActionBarMorePrimitive.Item>
       </ActionBarMorePrimitive.Content>
     </ActionBarMorePrimitive.Root>
@@ -432,6 +445,7 @@ function AssistantMore() {
 }
 
 const BranchPicker: FC<{ className?: string }> = ({ className }) => {
+  const t = useT()
   return (
     <BranchPickerPrimitive.Root
       hideWhenSingleBranch
@@ -441,13 +455,13 @@ const BranchPicker: FC<{ className?: string }> = ({ className }) => {
       )}
     >
       <BranchPickerPrimitive.Previous asChild>
-        <TooltipIconButton tooltip="上一个版本" className="text-[#b4b4b4]">
+        <TooltipIconButton tooltip={t("上一个版本")} className="text-[#b4b4b4]">
           <ChevronLeftIcon className="size-5" />
         </TooltipIconButton>
       </BranchPickerPrimitive.Previous>
       <BranchPickerPrimitive.Number />/<BranchPickerPrimitive.Count />
       <BranchPickerPrimitive.Next asChild>
-        <TooltipIconButton tooltip="下一个版本" className="text-[#b4b4b4]">
+        <TooltipIconButton tooltip={t("下一个版本")} className="text-[#b4b4b4]">
           <ChevronRightIcon className="size-5" />
         </TooltipIconButton>
       </BranchPickerPrimitive.Next>

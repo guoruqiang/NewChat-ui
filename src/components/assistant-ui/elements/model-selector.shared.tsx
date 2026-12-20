@@ -1,5 +1,6 @@
 "use client";
 
+import { useT } from "@/i18n"
 import type {
   ComponentPropsWithoutRef,
   FC,
@@ -52,6 +53,7 @@ export function useModelSelectorTriggerProps<
   className: Parameters<typeof cn>[number],
   onKeyDown: ((event: E) => void) | undefined,
 ) {
+  const t = useT()
   const { setOpen, selectedModel, efforts, effort } = useModelSelectorContext();
   const effortName =
     effort !== undefined && effort !== "auto"
@@ -64,8 +66,8 @@ export function useModelSelectorTriggerProps<
     "data-size": size ?? "default",
     role: "combobox",
     "aria-label": selectedModel
-      ? `当前模型 ${selectedModel.name}${effortName ? ` ${effortName}` : ""}`
-      : "选择模型",
+      ? t("当前模型 {name}", { name: String(selectedModel.name) + (effortName ? " " + effortName : "") })
+      : t("选择模型"),
     "aria-haspopup": "listbox" as const,
     className: cn(modelSelectorTriggerVariants({ variant, size }), className),
     onKeyDown: (e: E) => {
@@ -108,19 +110,20 @@ function ModelIcon({
 }
 
 export function ModelSelectorValue({
-  placeholder = "选择模型",
+  placeholder,
   showEffort = true,
   className,
 }: ModelSelectorValueProps) {
   const { selectedModel, efforts, effort } = useModelSelectorContext();
 
+  const defaultLabel = useT()("选择模型")
   if (!selectedModel) {
     return (
       <span
         data-slot="model-selector-value"
         className={cn("text-muted-foreground", className)}
       >
-        {placeholder}
+        {placeholder ?? defaultLabel}
       </span>
     );
   }
@@ -241,9 +244,10 @@ export function ModelSelectorRoot({
 export function ModelSelectorFocusAnchor({
   commands: { CommandInput },
 }: CommandProps) {
+  const t = useT()
   return (
     <div className="sr-only">
-      <CommandInput readOnly aria-label="模型" />
+      <CommandInput readOnly aria-label={t("模型")} />
     </div>
   );
 }
@@ -258,6 +262,7 @@ export function ModelSelectorCommand({
   searchable?: boolean | undefined;
   children?: ReactNode;
 } & CommandProps) {
+  const t = useT()
   const { value } = useModelSelectorContext();
   const { Command } = commands;
   const unfiltered =
@@ -265,7 +270,7 @@ export function ModelSelectorCommand({
 
   return (
     <Command
-      label="选择模型"
+      label={t("选择模型")}
       className="bg-transparent"
       shouldFilter={!unfiltered}
       {...(value !== undefined ? { defaultValue: value } : {})}
@@ -284,13 +289,14 @@ export function ModelSelectorCommand({
 
 export function ModelSelectorSearch({
   commands: { CommandInput },
-  placeholder = "搜索模型或厂商",
+  placeholder,
   ...props
 }: ModelSelectorSearchProps & CommandProps) {
+  const searchHint = useT()("搜索模型或厂商")
   return (
     <CommandInput
       data-slot="model-selector-search"
-      placeholder={placeholder}
+      placeholder={placeholder ?? searchHint}
       {...props}
     />
   );
@@ -337,9 +343,10 @@ export function ModelSelectorEmpty({
   children,
   ...props
 }: ModelSelectorEmptyProps & CommandProps) {
+  const t = useT()
   return (
     <CommandEmpty data-slot="model-selector-empty" {...props}>
-      {children ?? "没有匹配的模型"}
+      {children ?? t("没有匹配的模型")}
     </CommandEmpty>
   );
 }

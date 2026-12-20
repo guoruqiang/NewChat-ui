@@ -1,5 +1,6 @@
 "use client"
 
+import { useT } from "@/i18n"
 import { renderMermaidSVG } from "beautiful-mermaid"
 import { Maximize2, Minus, Plus, RotateCcw, X } from "lucide-react"
 import {
@@ -48,13 +49,14 @@ const CSS_IMPORT = /@import\s*(?:url\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\s*\)|"[^"]*"|
 
 // SVG 只用作图片。不要让消息生成的标记、样式和链接进入聊天页的 DOM。
 function MermaidSvg({ svg, ...props }: ComponentProps<"div"> & { svg: string }) {
+  const t = useT()
   const src = useMemo(
     () => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg.replace(CSS_IMPORT, ""))}`,
     [svg],
   )
   return (
     <div {...props} data-aui-mermaid-svg="">
-      <img src={src} alt="Mermaid 图表" draggable={false} />
+      <img src={src} alt={t("Mermaid 图表")} draggable={false} />
     </div>
   )
 }
@@ -65,6 +67,7 @@ type MermaidZoomProps = {
 }
 
 function MermaidZoom({ svg, children }: MermaidZoomProps) {
+  const t = useT()
   const [isOpen, setIsOpen] = useState(false)
   const [transform, setTransform] = useState({ x: 0, y: 0, scale: 1 })
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -186,7 +189,7 @@ function MermaidZoom({ svg, children }: MermaidZoomProps) {
         ref={triggerRef}
         type="button"
         data-slot="mermaid-zoom-trigger"
-        aria-label="全屏查看图表"
+        aria-label={t("全屏查看图表")}
         onClick={() => setIsOpen(true)}
         className="aui-mermaid-zoom-trigger text-muted-foreground hover:text-foreground hover:border-muted-foreground/70 border-border bg-background absolute top-2 right-2 rounded-md border p-1.5 opacity-100 transition [@media(hover:hover)]:opacity-0 group-hover/mermaid:opacity-100 focus-visible:opacity-100"
       >
@@ -199,7 +202,7 @@ function MermaidZoom({ svg, children }: MermaidZoomProps) {
             data-slot="mermaid-zoom-overlay"
             role="dialog"
             aria-modal="true"
-            aria-label="图表"
+            aria-label={t("图表")}
             className="aui-mermaid-zoom-overlay fade-in animate-in bg-background fixed inset-0 z-50 duration-200"
           >
             <div
@@ -227,7 +230,7 @@ function MermaidZoom({ svg, children }: MermaidZoomProps) {
             >
               <button
                 type="button"
-                aria-label="放大"
+                aria-label={t("放大")}
                 onClick={() => zoomBy(1.25)}
                 className="text-muted-foreground hover:text-foreground rounded-sm p-1.5"
               >
@@ -235,7 +238,7 @@ function MermaidZoom({ svg, children }: MermaidZoomProps) {
               </button>
               <button
                 type="button"
-                aria-label="缩小"
+                aria-label={t("缩小")}
                 onClick={() => zoomBy(0.8)}
                 className="text-muted-foreground hover:text-foreground rounded-sm p-1.5"
               >
@@ -243,7 +246,7 @@ function MermaidZoom({ svg, children }: MermaidZoomProps) {
               </button>
               <button
                 type="button"
-                aria-label="重置缩放"
+                aria-label={t("重置缩放")}
                 onClick={() => setTransform({ x: 0, y: 0, scale: 1 })}
                 className="text-muted-foreground hover:text-foreground rounded-sm p-1.5"
               >
@@ -252,7 +255,7 @@ function MermaidZoom({ svg, children }: MermaidZoomProps) {
               <button
                 ref={closeRef}
                 type="button"
-                aria-label="关闭"
+                aria-label={t("关闭")}
                 onClick={handleClose}
                 className="text-muted-foreground hover:text-foreground rounded-sm p-1.5"
               >
@@ -267,6 +270,7 @@ function MermaidZoom({ svg, children }: MermaidZoomProps) {
 }
 
 const MermaidDiagramImpl: FC<MermaidDiagramProps> = ({ code, className, streaming = false }) => {
+  const t = useT()
   const { dark } = useTheme()
   const result = useMemo(() => {
     if (streaming) return null
@@ -294,7 +298,7 @@ const MermaidDiagramImpl: FC<MermaidDiagramProps> = ({ code, className, streamin
     return (
       <div
         data-slot="mermaid-skeleton"
-        aria-label="正在绘制图表"
+        aria-label={t("正在绘制图表")}
         className={cn(
           "aui-mermaid-skeleton bg-muted flex h-32 animate-pulse items-center justify-center gap-3 rounded-b-lg p-4",
           className,
@@ -317,7 +321,7 @@ const MermaidDiagramImpl: FC<MermaidDiagramProps> = ({ code, className, streamin
       >
         <pre className="overflow-x-auto p-4 text-sm">{code.trim()}</pre>
         <p className="text-muted-foreground border-border border-t px-4 py-1.5 text-xs">
-          无法绘制图表，已显示源代码。
+          {t("无法绘制图表，已显示源代码。")}
         </p>
       </div>
     )

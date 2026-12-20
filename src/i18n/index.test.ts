@@ -46,3 +46,29 @@ it("禁用存储时只在当前页切换", async () => {
   await initLanguage()
   expect(translate("语言")).toBe("语言")
 })
+
+it("同一运行时每次听写使用当时的语言，不重置适配器", async () => {
+  const { createSpeechAdapters } = await import("@/app/speech")
+  const languages: string[] = []
+  vi.stubGlobal("SpeechRecognition", class extends EventTarget {
+    lang = ""
+    start() { languages.push(this.lang) }
+    abort() {}
+  })
+  const speech = createSpeechAdapters({ dictation: true, readAloud: false, voiceMode: false })
+  speech.dictation!.listen().cancel()
+  await setLanguage("en")
+  speech.dictation!.listen().cancel()
+  expect(languages).toEqual(["zh-CN", "en-US"])
+})
+
+it("译文只作用于本地提示，保留服务端说明、旧活动和上传文件原参数", async () => {
+  const { activity, notice } = await import("./notices")
+  const { limitMessage } = await import("./files")
+  await setLanguage("en")
+  expect(notice("请求太频繁，请稍后再试。HTTP 429 取消")).toBe("Too many requests. Try again later. HTTP 429 取消")
+  expect(activity("计算器 · 12")).toBe("Calculator · 12")
+  expect(activity("自带搜索失败：HTTP 200 上游")).toBe("Built-in search failed: HTTP 200 上游")
+  expect(limitMessage({ code: "storage", max: "2 MB", size: "2 MB", used: "1 MB" })).toContain("1 MB is used")
+  expect(limitMessage({ code: "message", max: "2 MB", size: "2 MB", used: "1 MB" }, false)).toContain("已添加 1 MB")
+})

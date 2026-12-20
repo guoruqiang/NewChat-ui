@@ -63,3 +63,18 @@ export function useT() {
   useLanguage()
   return translate
 }
+
+export function number(value: number) {
+  return new Intl.NumberFormat(language).format(value)
+}
+
+type CountPhrase = Extract<Phrase, `${string}{n}${string}`>
+export function countLabel(n: number, one: Phrase, other: CountPhrase) {
+  const single = language === "en" && new Intl.PluralRules(language).select(n) === "one"
+  return single ? formatPhrase(one, english?.[one]) : translate(other, { n: number(n) })
+}
+
+// 只接受应用内部产生的标签或旧记录中的本地提示。用户内容和服务端说明在调用处单独显示。
+export function localLabel(value: string) {
+  return language === "en" && english && Object.hasOwn(english, value) ? english[value as Phrase] || value : value
+}

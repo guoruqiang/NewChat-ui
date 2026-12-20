@@ -1,3 +1,5 @@
+import { activity, notice } from "@/i18n/notices"
+import { useT } from "@/i18n"
 import {
   ActionBarPrimitive,
   ErrorPrimitive,
@@ -17,6 +19,7 @@ const action =
   "shrink-0 rounded-full border border-current/20 px-3 py-1 text-sm font-medium hover:bg-foreground/5"
 
 export function LoginExpired({ expired }: { expired?: boolean }) {
+  const t = useT()
   const login = useLogin()
   if (!expired) {
     return (
@@ -27,19 +30,20 @@ export function LoginExpired({ expired }: { expired?: boolean }) {
   }
   return (
     <div className="mb-4 flex flex-wrap items-center justify-center gap-2 text-sm wrap-anywhere" role="alert">
-      {getAuthNotice() ?? errorHints.auth}
+      {notice(getAuthNotice() ?? errorHints.auth)}
       <button
         className={action}
         type="button"
         onClick={login}
       >
-        重新登录
+        {t("重新登录")}
       </button>
     </div>
   )
 }
 
 function MessageErrorDetail() {
+  const t = useT()
   const login = useLogin()
   const status = useAuiState((s) => s.message.status)
   const failed = status?.type === "incomplete" && status.reason === "error"
@@ -50,12 +54,12 @@ function MessageErrorDetail() {
   return (
     <ErrorPrimitive.Root className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200">
       <span className="min-w-32 flex-1 wrap-anywhere">
-        {code === "server" && error?.message !== errorHints.server && "生成回复时出错。"}
-        {error?.message ?? errorHints.server}
+        {code === "server" && error?.message !== errorHints.server && t("生成回复时出错。")}
+        {activity(error?.message ?? errorHints.server)}
       </span>
       {code === "quota" && site.consoleUrl && getSession()?.apiBase === site.apiBase ? (
         <a className={action} target="_blank" rel="noopener noreferrer" href={site.consoleUrl}>
-          去充值
+          {t("去充值")}
         </a>
       ) : code === "model" ? (
         <button
@@ -67,7 +71,7 @@ function MessageErrorDetail() {
               ?.click()
           }
         >
-          切换模型
+          {t("切换模型")}
         </button>
       ) : code === "auth" ? (
         <button
@@ -75,11 +79,11 @@ function MessageErrorDetail() {
           className={action}
           onClick={login}
         >
-          重新登录
+          {t("重新登录")}
         </button>
       ) : (
         <ActionBarPrimitive.Reload onClick={retry} className={action}>
-          {code === "context" ? "只保留最近几轮后重新发送" : "重试"}
+          {code === "context" ? t("只保留最近几轮后重新发送") : t("重试")}
         </ActionBarPrimitive.Reload>
       )}
     </ErrorPrimitive.Root>

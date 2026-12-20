@@ -1,3 +1,4 @@
+import { useT } from "@/i18n"
 import * as React from "react"
 import { Dialog as SheetPrimitive } from "@base-ui/react/dialog"
 import { cn } from "cn"
@@ -44,6 +45,7 @@ function SheetContent({
   side?: "top" | "right" | "bottom" | "left"
   showCloseButton?: boolean
 }) {
+  const t = useT()
   return (
     <SheetPortal>
       <SheetOverlay />
@@ -70,7 +72,7 @@ function SheetContent({
           >
             <XIcon
             />
-            <span className="sr-only">关闭</span>
+            <span className="sr-only">{t("关闭")}</span>
           </SheetPrimitive.Close>
         )}
       </SheetPrimitive.Popup>

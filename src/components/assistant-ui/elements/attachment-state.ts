@@ -1,5 +1,7 @@
 "use client"
 
+import { useT } from "@/i18n"
+import { fileText } from "@/i18n/files"
 import { useAui, useAuiState } from "@assistant-ui/react"
 import { useAttachmentSrc } from "@/components/layout/use-attachment-src"
 import { useImageSupport, usePdfSupport } from "@/features/attachments/models"
@@ -21,6 +23,7 @@ export function useAttachmentBlocked() {
 }
 
 export function useAttachmentState() {
+  const t = useT()
   const aui = useAui()
   const isComposer = aui.attachment.source !== "message"
   const model = useAuiState(s => s.modelContext.modelName)
@@ -68,9 +71,9 @@ export function useAttachmentState() {
     src,
     isImage,
     name,
-    typeLabel,
+    typeLabel: t(typeLabel),
     isUploading,
     isError,
-    errorMessage,
+    errorMessage: errorMessage && fileText(errorMessage),
   }
 }

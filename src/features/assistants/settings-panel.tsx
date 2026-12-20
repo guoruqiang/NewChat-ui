@@ -1,3 +1,4 @@
+import { localLabel, useT } from "@/i18n"
 import { useId, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { DialogClose } from "@/components/ui/dialog"
@@ -38,6 +39,7 @@ export default function SettingsPanel(props: PanelProps) {
 }
 
 function AccountSettings({ session, accountId, section, initial, onSaved }: PanelProps & { session: Session }) {
+  const t = useT()
   const id = useId()
   const promptOnly = section === "自定义提示词"
   const fullSettings = section === "对话设置"
@@ -83,8 +85,8 @@ function AccountSettings({ session, accountId, section, initial, onSaved }: Pane
     <div data-slot="settings-panel" className="flex min-w-0 flex-col gap-4 pt-4">
       {!fullSettings && (
         <>
-          <h3 className="font-medium">内置助手与自定义提示词</h3>
-          <div role="group" aria-label="选择助手" className="grid grid-cols-3 gap-1 rounded-xl bg-muted p-1">
+          <h3 className="font-medium">{t("内置助手与自定义提示词")}</h3>
+          <div role="group" aria-label={t("选择助手")} className="grid grid-cols-3 gap-1 rounded-xl bg-muted p-1 [:lang(en)_&]:max-sm:grid-cols-2">
             {options.map((option) => (
               <Button
                 key={option.id}
@@ -92,9 +94,9 @@ function AccountSettings({ session, accountId, section, initial, onSaved }: Pane
                 variant="ghost"
                 aria-pressed={option.id === selectedId}
                 onClick={() => setSelectedId(option.id)}
-                className="h-9 min-w-0 px-1 text-xs text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm sm:text-sm"
+                className="min-h-9 h-auto min-w-0 px-1 text-xs whitespace-normal text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm sm:text-sm"
               >
-                {option.name}
+                {localLabel(option.name)}
               </Button>
             ))}
           </div>
@@ -102,7 +104,7 @@ function AccountSettings({ session, accountId, section, initial, onSaved }: Pane
       )}
 
       <div className="flex flex-col gap-2">
-        <Label htmlFor={id + "-prompt"}>系统提示词</Label>
+        <Label htmlFor={id + "-prompt"}>{t("系统提示词")}</Label>
         <Textarea
           id={id + "-prompt"}
           autoFocus={promptOnly && window.innerWidth >= 768}
@@ -111,19 +113,19 @@ function AccountSettings({ session, accountId, section, initial, onSaved }: Pane
             setCustom(event.target.value)
             setSelectedId("custom")
           }}
-          placeholder="例如，请先给出结论，再解释原因。"
+          placeholder={t("例如，请先给出结论，再解释原因。")}
           className={fullSettings ? "max-h-40 min-h-24 leading-relaxed" : "max-h-72 min-h-40 leading-relaxed"}
         />
-        {emptyPrompt && <p className="text-xs text-muted-foreground">请输入提示词，或恢复默认。</p>}
+        {emptyPrompt && <p className="text-xs text-muted-foreground">{t("请输入提示词，或恢复默认。")}</p>}
       </div>
 
       {fullSettings && (
         <>
           <div className="flex flex-col gap-2 border-t pt-4">
             <div className="flex items-center gap-2">
-              <Label id={id + "-temperature"} htmlFor={id + "-switch"}>自定义温度</Label>
+              <Label id={id + "-temperature"} htmlFor={id + "-switch"}>{t("自定义温度")}</Label>
               <span className="ml-auto text-xs text-muted-foreground tabular-nums">
-                {temperature?.toFixed(1) ?? "模型默认"}
+                {temperature?.toFixed(1) ?? t("模型默认")}
               </span>
               <Switch
                 id={id + "-switch"}
@@ -143,21 +145,21 @@ function AccountSettings({ session, accountId, section, initial, onSaved }: Pane
                   onValueChange={(value) => setTemperature(typeof value === "number" ? value : value[0])}
                   className="px-1.5 py-2"
                 />
-                <p className="text-xs text-muted-foreground">温度越低，回答越稳定。温度越高，表达越多样。</p>
+                <p className="text-xs text-muted-foreground">{t("温度越低，回答越稳定。温度越高，表达越多样。")}</p>
               </>
             )}
           </div>
 
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
-              <Label htmlFor={id + "-context"}>上下文条数</Label>
+              <Label htmlFor={id + "-context"}>{t("上下文条数")}</Label>
               <Input
                 id={id + "-context"}
                 type="number"
                 inputMode="numeric"
                 min={1}
                 step={1}
-                placeholder="全部"
+                placeholder={t("全部")}
                 aria-invalid={invalidCount}
                 aria-describedby={id + "-context-help"}
                 className="w-24"
@@ -166,21 +168,21 @@ function AccountSettings({ session, accountId, section, initial, onSaved }: Pane
               />
             </div>
             <p id={id + "-context-help"} className="text-xs text-muted-foreground">
-              {invalidCount ? "请填写大于或等于 1 的整数。" : "只发送最近几条消息，包含当前提问。留空发送全部。"}
+              {invalidCount ? t("请填写大于或等于 1 的整数。") : t("只发送最近几条消息，包含当前提问。留空发送全部。")}
             </p>
           </div>
           <div className="flex items-center justify-between gap-2">
-            <span className="font-medium">思考强度</span>
+            <span className="font-medium">{t("思考强度")}</span>
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="outline" className="min-w-24 justify-between" />}
-                aria-label={"默认思考强度，" + activeLevel.name}>
-                {activeLevel.name}<ChevronDownIcon />
+                aria-label={t("默认思考强度，{level}", { level: localLabel(activeLevel.name) })}>
+                {localLabel(activeLevel.name)}<ChevronDownIcon />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="rounded-xl">
                 <DropdownMenuRadioGroup value={activeLevel.id} onValueChange={setLevel}>
                   {efforts.map(item => (
                     <DropdownMenuRadioItem key={item.id} value={item.id} closeOnClick className="min-h-9">
-                      {item.name}
+                      {localLabel(item.name)}
                     </DropdownMenuRadioItem>
                   ))}
                 </DropdownMenuRadioGroup>
@@ -191,17 +193,17 @@ function AccountSettings({ session, accountId, section, initial, onSaved }: Pane
       )}
 
       <p className="text-muted-foreground text-xs leading-5">
-        {fullSettings ? "保存后从下一条消息起生效。思考强度仅用于支持推理的模型。" :
-          "保存后，此账号的所有对话从下一条消息起使用所选助手和提示词。"}
+        {fullSettings ? t("保存后从下一条消息起生效。思考强度仅用于支持推理的模型。") :
+          t("保存后，此账号的所有对话从下一条消息起使用所选助手和提示词。")}
       </p>
       {!fullSettings && invalidCount && (
-        <p role="alert" className="text-destructive text-sm">请在「对话」中修正上下文条数后再保存。</p>
+        <p role="alert" className="text-destructive text-sm">{t("请在「对话」中修正上下文条数后再保存。")}</p>
       )}
-      {error && <p role="alert" className="text-destructive text-sm">{error}</p>}
+      {error && <p role="alert" className="text-destructive text-sm">{localLabel(error)}</p>}
       <div className="flex flex-wrap items-center gap-2 border-t pt-4">
-        <Button type="button" variant="ghost" className="mr-auto" onClick={reset}>恢复默认</Button>
-        <DialogClose render={<Button type="button" variant="outline" />}>取消</DialogClose>
-        <Button type="button" disabled={invalidCount || emptyPrompt} onClick={save}>保存</Button>
+        <Button type="button" variant="ghost" className="mr-auto" onClick={reset}>{t("恢复默认")}</Button>
+        <DialogClose render={<Button type="button" variant="outline" />}>{t("取消")}</DialogClose>
+        <Button type="button" disabled={invalidCount || emptyPrompt} onClick={save}>{t("保存")}</Button>
       </div>
     </div>
   )

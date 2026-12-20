@@ -1,3 +1,5 @@
+import { notice } from "@/i18n/notices"
+import { useT } from "@/i18n"
 import { useEffect, useReducer, useRef, useState } from "react"
 import { ChevronDownIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -11,6 +13,7 @@ import { redirectToOAuth, switchOAuthKey } from "./auth-store"
 import { loadKeySummaries, oauthKeyOptions, rememberOAuthKeys } from "./oauth-keys"
 
 export function OAuthKeyPicker({ session, busy }: { session: Session; busy: boolean }) {
+  const t = useT()
   const [open, setOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
@@ -29,9 +32,9 @@ export function OAuthKeyPicker({ session, busy }: { session: Session; busy: bool
   if (options.items.length === 1) {
     return (
       <div className="flex items-center justify-between gap-2 py-4">
-        <span className="font-medium">其他授权密钥</span>
+        <span className="font-medium">{t("其他授权密钥")}</span>
         <Button variant="outline" size="lg" className="rounded-full px-4" disabled={busy}
-          onClick={() => void redirectToOAuth("assign")}>重新授权获取</Button>
+          onClick={() => void redirectToOAuth("assign")}>{t("重新授权获取")}</Button>
       </div>
     )
   }
@@ -66,11 +69,11 @@ export function OAuthKeyPicker({ session, busy }: { session: Session; busy: bool
   return (
     <div className="grid gap-3 py-4">
       <div className="flex items-center justify-between gap-2">
-        <span className="font-medium">当前密钥</span>
+        <span className="font-medium">{t("当前密钥")}</span>
         <DropdownMenu open={open} onOpenChange={setOpen}>
-          <DropdownMenuTrigger aria-label={`切换 API 密钥，${active.label}`}
+          <DropdownMenuTrigger aria-label={t("切换 API 密钥，{key}", { key: active.label })}
             disabled={busy || saving} render={<Button variant="outline" size="lg" className="rounded-full px-4" />}>
-            {saving ? "正在验证…" : active.label} <ChevronDownIcon />
+            {saving ? t("正在验证…") : active.label} <ChevronDownIcon />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-64 max-w-[calc(100vw-2rem)] rounded-xl">
             <DropdownMenuRadioGroup value={String(options.selected)} onValueChange={choose}>
@@ -78,7 +81,7 @@ export function OAuthKeyPicker({ session, busy }: { session: Session; busy: bool
                 <DropdownMenuRadioItem key={index} value={String(index)} closeOnClick className="min-h-12 px-3">
                   <span className="grid">
                     <span>{label}</span>
-                    <span className="text-muted-foreground text-xs">{summary ?? "正在检查模型…"}</span>
+                    <span className="text-muted-foreground text-xs">{summary ?? t("正在检查模型…")}</span>
                   </span>
                 </DropdownMenuRadioItem>
               ))}
@@ -86,16 +89,16 @@ export function OAuthKeyPicker({ session, busy }: { session: Session; busy: bool
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      {!options.shared && <p className="text-muted-foreground text-xs">未取得用户 ID，切换密钥会切换本机对话记录。</p>}
+      {!options.shared && <p className="text-muted-foreground text-xs">{t("未取得用户 ID，切换密钥会切换本机对话记录。")}</p>}
       <label className="flex items-center justify-between gap-2">
-        在此设备记住全部密钥
+        {t("在此设备记住全部密钥")}
         <Switch checked={options.remember} onCheckedChange={remember} disabled={saving} />
       </label>
       <p className="text-muted-foreground text-xs">
-        {options.remember ? "本浏览器将保存全部授权密钥，退出登录时移除。"
-          : "刷新后只保留当前密钥。请仅在私人设备上开启。"}
+        {options.remember ? t("本浏览器将保存全部授权密钥，退出登录时移除。")
+          : t("刷新后只保留当前密钥。请仅在私人设备上开启。")}
       </p>
-      {error && <p role="alert" className="text-destructive text-sm wrap-anywhere">{error}</p>}
+      {error && <p role="alert" className="text-destructive text-sm wrap-anywhere">{notice(error)}</p>}
     </div>
   )
 }

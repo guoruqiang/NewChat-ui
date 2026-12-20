@@ -1,3 +1,5 @@
+import { notice } from "@/i18n/notices"
+import { localLabel, useT } from "@/i18n"
 import { ChevronDownIcon } from "lucide-react"
 import { ModelSelector, type ModelOption } from "@/components/assistant-ui/elements/model-selector.aui"
 import { useModelSelectorContext } from "@/components/assistant-ui/elements/model-selector"
@@ -13,8 +15,9 @@ const trigger = "text-muted-foreground hover:bg-black/[0.07] hover:text-foregrou
 
 // 去掉 GPT- 前缀，和 ChatGPT 输入框里的「6.3 Astra」写法一致；思考强度非自动时紧跟在后面。
 function PickerValue() {
+  const t = useT()
   const { selectedModel, efforts, effort } = useModelSelectorContext()
-  if (!selectedModel) return <span>选择模型</span>
+  if (!selectedModel) return <span>{t("选择模型")}</span>
   const level = effort && effort !== "auto" ? efforts?.find(item => item.id === effort)?.name : undefined
   return (
     <span className="flex min-w-0 items-center gap-1">
@@ -25,13 +28,14 @@ function PickerValue() {
 }
 
 function AvailableModels({ models }: { models: ModelInfo[] }) {
+  const t = useT()
   const { effort, setEffort } = useEffort()
   const { selected, remember } = useModelPreference(models)
 
   const groups = new Map<string, ModelOption[]>()
   for (const model of models) {
     const { id, label, vendor } = model
-    const efforts = modelEfforts(model)
+    const efforts = modelEfforts(model).map(item => ({ ...item, name: localLabel(item.name) }))
     const option = { id, name: label, keywords: [vendor], efforts: efforts.length > 1 ? efforts : undefined }
     const group = groups.get(vendor)
     if (group) group.push(option)
@@ -57,7 +61,7 @@ function AvailableModels({ models }: { models: ModelInfo[] }) {
       <ModelSelector.List>
         <ModelSelector.Empty />
         {Array.from(groups, ([vendor, items]) => (
-          <ModelSelector.Group key={vendor} heading={vendor}>
+          <ModelSelector.Group key={vendor} heading={vendor === "其他" ? t("其他") : vendor}>
             {items.map((model) => (
               <ModelSelector.Item
                 key={model.id}
@@ -74,6 +78,7 @@ function AvailableModels({ models }: { models: ModelInfo[] }) {
 }
 
 function AccountModels({ session }: { session: Session }) {
+  const t = useT()
   const { models, visibleModels, setFilters, error, refresh, loading } = useModelCatalog(session)
   const enabled = visibleModels.filter(model => model.enabled)
   if (enabled.length) return <AvailableModels models={enabled} />
@@ -81,26 +86,27 @@ function AccountModels({ session }: { session: Session }) {
     return (
       <Button variant="ghost" size="sm" className="rounded-full px-2"
         onClick={() => setFilters({ minimumGpt: "", hideInternal: false })}>
-        显示已过滤的模型
+        {t("显示已过滤的模型")}
       </Button>
     )
   }
-  if (models.length) return <span role="status" className="text-muted-foreground text-xs">请在设置中添加模型</span>
-  if (!error || loading) return <span role="status" className="text-muted-foreground text-xs">正在加载模型…</span>
+  if (models.length) return <span role="status" className="text-muted-foreground text-xs">{t("请在设置中添加模型")}</span>
+  if (!error || loading) return <span role="status" className="text-muted-foreground text-xs">{t("正在加载模型…")}</span>
   return (
     <span role="status" className="text-destructive flex min-w-0 items-center gap-1 text-xs">
-      <span className="line-clamp-2 max-w-40 sm:max-w-56">{error}</span>
-      <Button type="button" variant="link" size="xs" onClick={refresh}>重试</Button>
+      <span className="line-clamp-2 max-w-40 sm:max-w-56">{notice(error)}</span>
+      <Button type="button" variant="link" size="xs" onClick={refresh}>{t("重试")}</Button>
     </span>
   )
 }
 
 // 访客点击直接打开登录弹窗，登录后再选择模型。
 function GuestModels() {
+  const t = useT()
   const login = useLogin()
   return (
-    <Button variant="ghost" className={trigger} aria-haspopup="dialog" title="登录后选择模型" onClick={login}>
-      选择模型 <ChevronDownIcon className="size-3.5 opacity-50" />
+    <Button variant="ghost" className={trigger} aria-haspopup="dialog" title={t("登录后选择模型")} onClick={login}>
+      {t("选择模型")} <ChevronDownIcon className="size-3.5 opacity-50" />
     </Button>
   )
 }

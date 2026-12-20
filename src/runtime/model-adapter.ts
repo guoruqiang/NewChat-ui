@@ -1,3 +1,4 @@
+import { VisionRequiredError } from "@/lib/types"
 import type { ChatModelAdapter, ThreadAssistantMessagePart, ThreadMessage } from "@assistant-ui/react"
 import { modelParameters } from "@/config/models"
 import { getSession } from "@/lib/api/session"
@@ -71,7 +72,7 @@ export function createModelAdapter(projectId?: () => unknown): ChatModelAdapter 
       if (session !== getSession() || abortSignal.aborted) return
       const history = contextHistory(messages, settings, project)
       if (!supportsImages(model) && history.some(({ content }) => Array.isArray(content))) {
-        throw new ApiError("model", "对话中包含图片，请切换到支持图片的模型。")
+        throw new VisionRequiredError()
       }
       const stream = apiClient.streamChat({
         model,
@@ -117,8 +118,8 @@ export function createModelAdapter(projectId?: () => unknown): ChatModelAdapter 
             ...(reasoning ? [{ type: "reasoning" as const, text: reasoning }] : []),
             ...(text ? [{ type: "text" as const, text }] : []),
             ...extra, ...sources,
-            ...(drawing ? [{ type: "data" as const, name: "activity", data: "正在生成图像" }] : []),
-            ...(searching ? [{ type: "data" as const, name: "activity", data: "正在搜索：" + searching }] : []),
+            ...(drawing ? [{ type: "data" as const, name: "drawing", data: "" }] : []),
+            ...(searching ? [{ type: "data" as const, name: "searching", data: searching }] : []),
           ],
         }
       }

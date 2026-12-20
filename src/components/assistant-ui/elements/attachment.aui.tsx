@@ -1,5 +1,6 @@
 "use client"
 
+import { useT } from "@/i18n"
 import { useContext, useEffect, useInsertionEffect, useLayoutEffect, useRef, useState, type FC } from "react"
 import { XIcon } from "lucide-react"
 import { useImageSupport, noImages } from "@/features/attachments/models"
@@ -8,7 +9,7 @@ import { useAui, useAuiEvent, useAuiState } from "@assistant-ui/react"
 import { useComposerAddAttachment } from "@assistant-ui/core/react"
 import { openComposerFilePicker } from "@assistant-ui/core/internal"
 import { documentTypes, imageTypes, registerComposer, scanOverflow } from "@/features/attachments/adapter"
-import { FileNotice } from "@/features/attachments/file-notice"
+import { FileNotice, type FileAlert } from "@/features/attachments/file-notice"
 import { historyErrors, onHistoryRemoval } from "@/lib/storage"
 import { getAccountId } from "@/lib/api/session"
 import { composerResets, ThreadSwitchContext } from "./thread-switch"
@@ -17,12 +18,13 @@ import { ComposerAttachments as AttachmentList } from "./attachment.shared"
 export { UserMessageAttachments } from "./attachment.shared"
 
 function AttachmentNotice({ vision }: { vision: boolean }) {
+  const t = useT()
   const aui = useAui()
-  const [problem, setProblem] = useState("")
+  const [problem, setProblem] = useState<FileAlert>("")
   // 超限时输入框里已有的附件编号。之后加入的附件不在其中，说明用户重新选了文件。
   const limitBatch = useRef<Set<string>>(undefined)
   const rejected = useAuiState(s => s.composer.attachments.find(a =>
-    a.status.type === "incomplete" && a.status.message?.includes("上限")))
+    a.status.type === "incomplete" && (a as DocumentMeta).limit))
   // 等待 assistant-ui 发布附件列表后再按编号移除，避免多选时读到上一帧的列表。
   useEffect(() => {
     if (rejected?.status.type !== "incomplete") return
@@ -44,19 +46,19 @@ function AttachmentNotice({ vision }: { vision: boolean }) {
   const failed = useAuiState((s) => {
     const attachment = s.composer.attachments.find((a) => a.status.type === "incomplete")
     if (attachment?.status.type !== "incomplete") return
-    return `${attachment.name}  ${attachment.status.message ?? "文件处理失败，请移除后重新选择。"}`
+    return attachment
   })
   const hasImage = useAuiState((s) => s.composer.attachments.some((a) => a.type === "image"))
   const hasScan = useAuiState(s => s.composer.attachments.some(a =>
     a.type === "document" && ((a as DocumentMeta).info?.scanned || a.content?.some(p => p.type === "image"))))
   useAuiEvent("composer.attachmentAddError", (event) => {
     if (event.attachmentId) {
-      if (event.message.includes("上限")) {
-        // 超限的附件随即被移除，提示里要写明是哪个文件。
-        const list = queued()
-        const name = list.find(a => a.id === event.attachmentId)?.name
+      const list = queued()
+      const item = list.find(a => a.id === event.attachmentId)
+      const limit = (item as DocumentMeta | undefined)?.limit
+      if (limit) {
         limitBatch.current = new Set(list.map(a => a.id))
-        setProblem(name ? `${name}：${event.message}` : event.message)
+        setProblem({ name: item?.name, limit })
       }
       return
     }
@@ -72,20 +74,22 @@ function AttachmentNotice({ vision }: { vision: boolean }) {
   // 同一批多选里的其他文件加入时保留超限提示，之后再选的文件加入时清除。
   useAuiEvent("composer.attachmentAdd", () => {
     const later = queued().some(a => !limitBatch.current?.has(a.id))
-    setProblem(previous => previous.includes("上限") && !later ? previous : "")
+    setProblem(previous => typeof previous === "object" && !later ? previous : "")
   })
 
   const overflow = useAuiState(s => scanOverflow(s.composer.attachments))
-  const error = failed || overflow || (!vision && hasScan ? emptyPdf : hasImage && !vision ? noImages : problem)
+  const error = failed?.status.type === "incomplete"
+    ? failed.status.message ?? "文件处理失败，请移除后重新选择。"
+    : overflow || (!vision && hasScan ? emptyPdf : hasImage && !vision ? noImages : problem)
   return (
     <>
       {error && (
         <div role="alert" className="text-destructive flex items-start gap-2 px-2 text-sm wrap-anywhere">
-          <FileNotice message={error} />
+          {failed && failed.name + "  "}<FileNotice message={error} overflow={!!overflow} />
           {error === problem && (
             <button
               type="button"
-              aria-label="关闭附件提示"
+              aria-label={t("关闭附件提示")}
               onClick={() => setProblem("")}
               className="ml-auto shrink-0 rounded-full p-1 hover:bg-muted"
             >
@@ -116,6 +120,7 @@ export const ComposerAttachments: FC<{ className?: string }> = ({ className }) =
 // 沿用原组件的文件选择行为，打开窗口时按当前模型传入可选类型。
 // 挂在输入框上，菜单在系统文件选择窗口返回前关闭也不会丢失这次选择。
 export function useComposerFilePicker() {
+  const t = useT()
   const aui = useAui()
   const persistent = useContext(ThreadSwitchContext) !== null
   useLayoutEffect(() => registerComposer({
@@ -141,7 +146,7 @@ export function useComposerFilePicker() {
   )
   return {
     disabled: disabled || !model,
-    label: !model || vision ? "上传图片和文件" : "上传文件（当前模型不支持图片）",
+    label: !model || vision ? t("上传图片和文件") : t("上传文件（当前模型不支持图片）"),
     open: () => openComposerFilePicker({
       accept: vision ? `${imageTypes},${documentTypes}` : documentTypes,
       multiple: true,

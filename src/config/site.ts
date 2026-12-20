@@ -102,6 +102,7 @@ export function parseSite(data: unknown, origin: string) {
     name: text("siteName") || "NwafuChat",
     // 登录弹窗第一个按钮的文字。开启 OAuth 时走授权，否则打开 loginUrl。
     loginLabel: text("loginLabel") || "使用 New API 登录",
+    customLoginLabel: !!text("loginLabel"),
     apiBase,
     allowApiBaseEdit,
     cleanupLegacyWorker: config.cleanupLegacyWorker === true,

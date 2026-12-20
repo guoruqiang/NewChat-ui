@@ -1,5 +1,6 @@
 "use client";
 
+import { useT } from "@/i18n"
 import {
   useEffect,
   useRef,
@@ -133,6 +134,7 @@ export function AudioPlayer({
   className,
   ...props
 }: AudioPlayerProps) {
+  const t = useT()
   const audioRef = useRef<HTMLAudioElement>(null);
   const source = useDeferredSource(audioRef, src, mediaOrigins);
   const [playback, setPlayback] = useState({
@@ -158,7 +160,7 @@ export function AudioPlayer({
         : { src, currentTime: 0, playing: false, hasError: false }),
       ...patch,
     }));
-  const displayTitle = title || "音频";
+  const displayTitle = title || t("音频");
   const durationLabel =
     duration === undefined ? "--:--" : formatDuration(duration);
 
@@ -211,7 +213,7 @@ export function AudioPlayer({
       ) : null}
       <button
         type="button"
-        aria-label={`${playing ? "暂停" : "播放"}${displayTitle}`}
+        aria-label={t(playing ? "暂停{title}" : "播放{title}", { title: displayTitle })}
         disabled={hasError}
         onClick={togglePlayback}
         className={cn(
@@ -235,8 +237,8 @@ export function AudioPlayer({
           max={duration ?? 0}
           step={0.1}
           value={Math.min(currentTime, duration ?? 0)}
-          aria-label="播放进度"
-          aria-valuetext={`已播放 ${formatDuration(currentTime)}，共 ${durationLabel}`}
+          aria-label={t("播放进度")}
+          aria-valuetext={t("已播放 {time}，共 {duration}", { time: formatDuration(currentTime), duration: durationLabel })}
           disabled={hasError}
           onChange={(event) => {
             const nextTime = Number(event.currentTarget.value);
@@ -268,7 +270,7 @@ export function AudioPlayer({
       />
       {hasError ? (
         <span role="alert" className="text-muted-foreground text-xs">
-          无法播放这段音频
+          {t("无法播放这段音频")}
         </span>
       ) : null}
     </div>
@@ -285,6 +287,7 @@ export function VideoPlayer({
   className,
   ...props
 }: VideoPlayerProps) {
+  const t = useT()
   const videoRef = useRef<HTMLVideoElement>(null);
   const source = useDeferredSource(videoRef, src, mediaOrigins);
   const { duration, setDurationFromMetadata } = useMediaDuration(
@@ -323,7 +326,7 @@ export function VideoPlayer({
           controls={source.armed}
           playsInline
           preload={source.preload ? "metadata" : "none"}
-          aria-label={title || "视频"}
+          aria-label={title || t("视频")}
           className={cn(
             "block max-w-full",
             ratio !== "auto" && "h-full w-full object-contain",
@@ -335,7 +338,7 @@ export function VideoPlayer({
         {source.armed ? null : (
           <button
             type="button"
-            aria-label={`播放${title || "视频"}`}
+            aria-label={t("播放{title}", { title: title || t("视频") })}
             onClick={() => {
               flushSync(() => source.arm());
               videoRef.current?.focus();

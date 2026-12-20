@@ -198,7 +198,8 @@ function prepareFiles(
             : base === images
               ? "无法读取图片，请换一张 PNG、JPEG 或 WebP 图片。"
               : "文件读取失败，请检查文件或刷新后再试。"
-        yield { ...pending, status: { type: "incomplete", reason: "error", message } }
+        const limit = files && error instanceof files.FileProblem ? error.limit : undefined
+        yield { ...pending, ...limit && { limit }, status: { type: "incomplete", reason: "error", message } }
       } finally {
         if (stopWatching) stopWatching()
         operations.delete(pending.id)

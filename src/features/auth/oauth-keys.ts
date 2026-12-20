@@ -1,10 +1,15 @@
+import { countLabel, translate } from "@/i18n"
 import { gptVersion } from "@/config/models"
 import { site } from "@/config/site"
 import { verifyApiKey } from "@/lib/api/http"
 import { ApiError, type OAuthProfile, type Session } from "@/lib/types"
 import { isApiKey } from "./parse-hash"
 
-type Entry = { apiKey: string; id: string; summary?: string }
+type Entry = {
+  apiKey: string
+  id: string
+  summary?: { rank: number; count: number } | "failed" | "timeout"
+}
 type KeyList = { entries: Entry[]; owner?: string; scope: string; remember: boolean; total: number }
 const lists = new WeakMap<Session, KeyList>()
 const storageName = () => `new-api-chat:${site.apiBase}:oauthKeys`
@@ -34,11 +39,11 @@ async function inspect(entry: Entry, candidate: Session, signal: AbortSignal) {
     if (!models.length) throw new ApiError("model", "这把密钥没有可用的对话模型。")
     const gpt = models.filter(model => gptVersion(model.id)).length
     const rank = gpt === models.length ? 0 : gpt ? 1 : 2
-    entry.summary = ["仅 GPT", "含 GPT", "其他系列"][rank] + " · " + models.length + " 个模型"
+    entry.summary = { rank, count: models.length }
     return rank
   } catch (error) {
-    if (!signal.aborted) entry.summary = "验证未通过"
-    else if (signal.reason?.name === "TimeoutError") entry.summary = "验证超时"
+    if (!signal.aborted) entry.summary = "failed"
+    else if (signal.reason?.name === "TimeoutError") entry.summary = "timeout"
     throw error
   }
 }
@@ -169,8 +174,10 @@ export function oauthKeyOptions(session: Session) {
     remember: list.remember, shared: !!list.owner,
     selected: list.entries.findIndex(entry => entry.id === session.keyId),
     items: list.entries.map(({ apiKey, summary }, index) => ({
-      label: `密钥 ${index + 1}` + (apiKey.length > 10 ? " · ••••" + apiKey.slice(-4) : ""),
-      summary,
+      label: translate("密钥 {n}", { n: index + 1 }) + (apiKey.length > 10 ? " · ••••" + apiKey.slice(-4) : ""),
+      summary: summary === "failed" ? translate("验证未通过") : summary === "timeout" ? translate("验证超时") :
+        summary && translate((["仅 GPT", "含 GPT", "其他系列"] as const)[summary.rank]) + " · " +
+          countLabel(summary.count, "1 个模型", "{n} 个模型"),
     })),
   }
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { translate, useT } from "@/i18n"
 import {
   memo,
   useState,
@@ -90,7 +91,7 @@ const mimeFromImage = (image: string): string | undefined =>
 
 const defaultFilenameFromImage = (image: string): string => {
   const mime = mimeFromImage(image);
-  if (mime) return `图片.${extensionForMimeType(mime)}`;
+  if (mime) return `${translate("图片")}.${extensionForMimeType(mime)}`;
   try {
     const path = new URL(image, document.baseURI).pathname;
     const encodedBasename = path.split("/").pop() ?? "";
@@ -100,7 +101,7 @@ const defaultFilenameFromImage = (image: string): string => {
     } catch {}
     if (/\.(png|jpe?g|webp|gif|svg)$/i.test(basename)) return basename;
   } catch {}
-  return "图片.png";
+  return translate("图片") + ".png";
 };
 
 const safeImageDownloadHref = (image: string): string | null => {
@@ -145,7 +146,7 @@ const copyImagePart = async (
     !navigator.clipboard ||
     typeof ClipboardItem === "undefined"
   ) {
-    throw new Error("当前浏览器无法使用剪贴板。");
+    throw new Error(translate("当前浏览器无法使用剪贴板。"));
   }
   const blob = /^data:/i.test(part.image)
     ? dataUriToBlob(part.image)
@@ -214,7 +215,7 @@ function ImagePreview({
   fit = "contain",
   onLoad,
   onError,
-  alt = "图片",
+  alt = translate("图片"),
   src,
   ...props
 }: ImagePreviewProps) {
@@ -317,6 +318,7 @@ function ImageSource({
   iconUrl,
   ...props
 }: ImageSourceProps) {
+  const t = useT()
   const href = safeHref(url);
   const host = hostOf(url);
   const displayLabel = label || host;
@@ -363,7 +365,7 @@ function ImageSource({
           className="hover:text-foreground truncate"
         >
           {displayLabel}
-          <span className="sr-only">（在新标签页打开）</span>
+          <span className="sr-only">{t("（在新标签页打开）")}</span>
         </a>
       ) : (
         <span data-slot="image-source-label" className="truncate">
@@ -400,7 +402,8 @@ type ImageZoomProps = PropsWithChildren<{
   alt?: string;
 }>;
 
-function ImageZoom({ src, alt = "图片预览", children }: ImageZoomProps) {
+function ImageZoom({ src, alt = translate("图片预览"), children }: ImageZoomProps) {
+  const t = useT()
   const [isOpen, setIsOpen] = useState(false);
   const triggerRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -470,7 +473,7 @@ function ImageZoom({ src, alt = "图片预览", children }: ImageZoomProps) {
         role="button"
         tabIndex={0}
         className="aui-image-zoom-trigger cursor-zoom-in"
-        aria-label="放大图片"
+        aria-label={t("放大图片")}
       >
         {children}
       </div>
@@ -483,7 +486,7 @@ function ImageZoom({ src, alt = "图片预览", children }: ImageZoomProps) {
             aria-modal="true"
             className="aui-image-zoom-overlay fade-in animate-in fixed inset-0 z-50 flex items-center justify-center bg-black/80 duration-200"
             onClick={handleClose}
-            aria-label="图片预览"
+            aria-label={t("图片预览")}
           >
             <picture className="contents">
               <img
@@ -500,7 +503,7 @@ function ImageZoom({ src, alt = "图片预览", children }: ImageZoomProps) {
             <button
               ref={closeRef}
               type="button"
-              aria-label="关闭图片预览"
+              aria-label={t("关闭图片预览")}
               onClick={(e) => {
                 e.stopPropagation();
                 handleClose();
@@ -517,6 +520,7 @@ function ImageZoom({ src, alt = "图片预览", children }: ImageZoomProps) {
 }
 
 function ImageGenerating({ className }: { className?: string }) {
+  const t = useT()
   return (
     <div
       data-slot="image-generating"
@@ -526,7 +530,7 @@ function ImageGenerating({ className }: { className?: string }) {
       )}
     >
       <Loader2Icon className="text-muted-foreground size-8 animate-spin" />
-      <span className="sr-only">正在生成图片…</span>
+      <span className="sr-only">{t("正在生成图片…")}</span>
     </div>
   );
 }
@@ -538,6 +542,7 @@ function ImageContentFilterError({
   className?: string;
   reason?: string;
 }) {
+  const t = useT()
   return (
     <div
       data-slot="image-content-filter-error"
@@ -547,7 +552,7 @@ function ImageContentFilterError({
       )}
     >
       <ShieldAlertIcon className="text-muted-foreground size-8" />
-      <p className="text-sm font-medium">无法生成图片</p>
+      <p className="text-sm font-medium">{t("无法生成图片")}</p>
       {reason && <p className="text-muted-foreground text-xs">{reason}</p>}
     </div>
   );
@@ -568,6 +573,7 @@ function RegenerateButton({
 }: {
   onRegenerate: () => void | Promise<void>;
 }) {
+  const t = useT()
   const [isRegenerating, setIsRegenerating] = useState(false);
   return (
     <button
@@ -583,7 +589,7 @@ function RegenerateButton({
       }}
       disabled={isRegenerating}
       data-slot="image-regenerate"
-      aria-label="重新生成图片"
+      aria-label={t("重新生成图片")}
       className="hover:bg-muted inline-flex size-7 items-center justify-center rounded disabled:opacity-50"
     >
       <RefreshCwIcon
@@ -594,6 +600,7 @@ function RegenerateButton({
 }
 
 function ImageActions({ part, onRegenerate, className }: ImageActionsProps) {
+  const t = useT()
   return (
     <div
       data-slot="image-actions"
@@ -603,7 +610,7 @@ function ImageActions({ part, onRegenerate, className }: ImageActionsProps) {
         type="button"
         onClick={() => downloadImagePart(part)}
         data-slot="image-download"
-        aria-label="下载图片"
+        aria-label={t("下载图片")}
         className="hover:bg-muted inline-flex size-7 items-center justify-center rounded"
       >
         <DownloadIcon className="size-4" />
@@ -614,7 +621,7 @@ function ImageActions({ part, onRegenerate, className }: ImageActionsProps) {
           copyImagePart(part).catch(() => {});
         }}
         data-slot="image-copy"
-        aria-label="复制图片"
+        aria-label={t("复制图片")}
         className="hover:bg-muted inline-flex size-7 items-center justify-center rounded"
       >
         <CopyIcon className="size-4" />
@@ -625,6 +632,7 @@ function ImageActions({ part, onRegenerate, className }: ImageActionsProps) {
 }
 
 const ImageImpl: ImageMessagePartComponent = (props) => {
+  const t = useT()
   const { image, filename, status } = props;
 
   if (status?.type === "running") {
@@ -639,15 +647,15 @@ const ImageImpl: ImageMessagePartComponent = (props) => {
   if (status?.type === "incomplete" && status.reason === "content-filter") {
     return (
       <ImageRoot>
-        <ImageContentFilterError reason="服务提供方已拦截这张图片。" />
+        <ImageContentFilterError reason={t("服务提供方已拦截这张图片。")} />
       </ImageRoot>
     );
   }
 
   return (
     <ImageRoot>
-      <ImageZoom src={image} alt={filename || "图片"}>
-        <ImagePreview src={image} alt={filename || "图片"} />
+      <ImageZoom src={image} alt={filename || t("图片")}>
+        <ImagePreview src={image} alt={filename || t("图片")} />
       </ImageZoom>
       <ImageFilename>{filename}</ImageFilename>
     </ImageRoot>

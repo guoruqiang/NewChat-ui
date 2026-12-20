@@ -38,6 +38,10 @@ export class ApiError extends Error {
   }
 }
 
+export class VisionRequiredError extends ApiError {
+  constructor() { super("model", "对话中包含图片，请切换到支持图片的模型。") }
+}
+
 export interface ModelInfo {
   id: string
   label: string

@@ -1,3 +1,4 @@
+import { useT, countLabel, getLanguage, translate, localLabel } from "@/i18n"
 import { useEffect, useState } from "react"
 import { useAui, type ThreadMessage } from "@assistant-ui/react"
 import { getMany } from "idb-keyval"
@@ -13,7 +14,7 @@ import { site } from "@/config/site"
 import { attachmentBytes, libraryFile } from "@/features/attachments/adapter"
 import { loadScans } from "@/features/attachments/scans"
 import { truncatedLabel, type DocumentInfo, type DocumentMeta } from "@/features/attachments/limits"
-import { FileNotice } from "@/features/attachments/file-notice"
+import { FileNotice, type FileAlert } from "@/features/attachments/file-notice"
 import { registerFileOptions } from "@/features/export/file-options"
 import { downloadBlob } from "@/features/export/use-export-markdown"
 import {
@@ -31,8 +32,8 @@ async function listFiles(account: string, projects: Project[]) {
   const originals = await listOriginals(account)
   const files: FileItem[] = originals.map(original => ({
     name: original.name, original, generated: original.origin === "generated", sources: [
-      ...original.projects.map(id => "项目「" + (projects.find(p => p.id === id)?.name || "未命名") + "」"),
-      ...original.threads.map(id => "对话「" + (threads.find(t => t.remoteId === id)?.title || "未命名") + "」"),
+      ...original.projects.map(id => translate("项目「{name}」", { name: projects.find(p => p.id === id)?.name || translate("未命名") })),
+      ...original.threads.map(id => translate("对话「{name}」", { name: threads.find(t => t.remoteId === id)?.title || translate("未命名") })),
     ],
   }))
   const byId = new Map(files.map(f => [f.original!.id, f]))
@@ -49,12 +50,12 @@ async function listFiles(account: string, projects: Project[]) {
     saved.scans ??= item.scans
   }
   for (const project of projects) {
-    for (const file of project.files) preview(file, "项目「" + project.name + "」")
+    for (const file of project.files) preview(file, translate("项目「{name}」", { name: project.name }))
   }
   const records = await getMany<string>(threads.map(t => prefixFor(account) + "messages:" + t.remoteId), chatStore)
   for (const [index, record] of records.entries()) {
     if (!record) continue
-    const source = "对话「" + (threads[index].title || "未命名") + "」"
+    const source = translate("对话「{name}」", { name: threads[index].title || translate("未命名") })
     const raw = await loadScans(account, threads[index].remoteId, record)
     const { messages } = JSON.parse(raw) as { messages: { message: ThreadMessage }[] }
     for (const { message } of messages) {
@@ -72,7 +73,7 @@ async function listFiles(account: string, projects: Project[]) {
       }
       for (const part of message.content) {
         if (part.type === "image") preview({
-          name: part.filename || "图片", image: part.image, generated: message.role === "assistant",
+          name: part.filename || translate("图片"), image: part.image, generated: message.role === "assistant",
           fileId: (part as DocumentMeta).fileId,
         }, source)
       }
@@ -82,13 +83,14 @@ async function listFiles(account: string, projects: Project[]) {
 }
 
 function usage(bytes: number) {
-  return `原件已用 ${formatSize(bytes)} / ${formatSize(site.maxStorageMB * 1024 * 1024)}`
+  return translate("原件已用 {size} / {limit}", { size: formatSize(bytes), limit: formatSize(site.maxStorageMB * 1024 * 1024) })
 }
 
 export function StorageRow({ account, busy, onNavigate }: { account: string; busy: boolean; onNavigate(): void }) {
+  const t = useT()
   const [open, setOpen] = useState(false)
   const [include, setInclude] = useState(false)
-  const [error, setError] = useState("")
+  const [error, setError] = useState<FileAlert>("")
   const [label, setLabel] = useState("读取已用空间…")
   const { projects } = useProjects()
   useEffect(() => registerFileOptions(account, { include, report: setError }), [account, include])
@@ -102,11 +104,11 @@ export function StorageRow({ account, busy, onNavigate }: { account: string; bus
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b py-3">
       <Button variant="ghost" className="min-w-0 gap-2 px-0" disabled={busy} onClick={() => setOpen(true)}>
-        资料库<span className="text-muted-foreground truncate text-xs font-normal">{label}</span><ChevronRightIcon />
+        {t("资料库")}<span className="text-muted-foreground truncate text-xs font-normal">{localLabel(label)}</span><ChevronRightIcon />
       </Button>
       <label className="flex cursor-pointer items-center gap-2">
         <input type="checkbox" checked={include} disabled={busy} onChange={e => setInclude(e.target.checked)} />
-        包含原始文件
+        {t("包含原始文件")}
       </label>
       {error && <p role="alert" className="text-destructive text-xs"><FileNotice message={error} /></p>}
       {open && <Library panel="资料库" onClose={() => setOpen(false)} onNavigate={onNavigate} />}
@@ -126,6 +128,7 @@ async function availableSpace() {
 export default function Library({ panel, onClose, onNavigate }: {
   panel: "资料库" | "工具"; onClose(): void; onNavigate?(): void
 }) {
+  const t = useT()
   const aui = useAui()
   const { projects } = useProjects()
   const { choose, enabled } = useTools()
@@ -135,8 +138,9 @@ export default function Library({ panel, onClose, onNavigate }: {
   const [version, setVersion] = useState(0)
   const [query, setQuery] = useState("")
   const [filter, setFilter] = useState("全部")
-  const [error, setError] = useState("")
+  const [error, setError] = useState<FileAlert>("")
   const account = getAccountId()
+  const separator = getLanguage() === "en" ? ", " : "、"
   const tools = panel === "工具"
   useEffect(() => {
     if (tools || !account) return
@@ -185,7 +189,7 @@ export default function Library({ panel, onClose, onNavigate }: {
       }
       onClose()
       onNavigate?.()
-    } catch (error) { setError(error instanceof FileProblem ? error.message : "无法添加资料，请检查当前模型的图片能力。") }
+    } catch (error) { setError(error instanceof FileProblem ? error.alert : "无法添加资料，请检查当前模型的图片能力。") }
   }
   const matches = (data?.files ?? []).filter(f =>
     (filter === "全部" || filter === (f.generated ? "生成" : "上传")) &&
@@ -194,38 +198,38 @@ export default function Library({ panel, onClose, onNavigate }: {
   return (
     <Dialog open onOpenChange={open => { if (!open) onClose() }}>
       <DialogContent className="max-h-[86dvh] overflow-auto rounded-2xl p-5 sm:max-w-lg">
-        <DialogTitle>{panel}</DialogTitle>
-        <DialogDescription>{tools ? "选择后，在输入框中提问。联网和生图由当前渠道提供，可能额外计费。" :
-          "这里保存了本机的项目资料、对话附件和生成的图片。"}</DialogDescription>
+        <DialogTitle>{t(panel)}</DialogTitle>
+        <DialogDescription>{tools ? t("选择后，在输入框中提问。联网和生图由当前渠道提供，可能额外计费。") :
+          t("这里保存了本机的项目资料、对话附件和生成的图片。")}</DialogDescription>
         {tools ? <>
           {(["web_search", "image_generation", "local"] as const).map((key, index) => (
             <Button key={key} disabled={!enabled[key]} variant="outline" className="h-auto justify-start rounded-xl p-3"
               onClick={() => { choose(key); onClose(); onNavigate?.() }}>
-              {["搜索网页", "创建图像或贴纸", "本机工具（计算器、字数统计）"][index]}
+              {t((["搜索网页", "创建图像或贴纸", "本机工具（计算器、字数统计）"] as const)[index])}
             </Button>
           ))}
-          <p className="text-muted-foreground text-xs">本机工具仅处理模型给出的参数，结果将回传给模型继续回答。</p>
+          <p className="text-muted-foreground text-xs">{t("本机工具仅处理模型给出的参数，结果将回传给模型继续回答。")}</p>
         </> : confirm?.original ? <>
-          <h3 className="font-medium wrap-anywhere">删除「{confirm.name}」的原件？</h3>
-          {!!confirm.sources.length && <p className="wrap-anywhere">{confirm.sources.join("、")} 将无法再下载原件。</p>}
-          <p className="text-muted-foreground">此操作无法撤销。已有对话、项目中的文字和处理后的图片会保留。</p>
+          <h3 className="font-medium wrap-anywhere">{t("删除「{name}」的原件？", { name: confirm.name })}</h3>
+          {!!confirm.sources.length && <p className="wrap-anywhere">{t("{sources} 将无法再下载原件。", { sources: confirm.sources.join(separator) })}</p>}
+          <p className="text-muted-foreground">{t("此操作无法撤销。已有对话、项目中的文字和处理后的图片会保留。")}</p>
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setConfirm(undefined)}>取消</Button>
-            <Button variant="destructive" onClick={() => remove(confirm.original!)}>确认删除</Button>
+            <Button variant="outline" onClick={() => setConfirm(undefined)}>{t("取消")}</Button>
+            <Button variant="destructive" onClick={() => remove(confirm.original!)}>{t("确认删除")}</Button>
           </div>
         </> : <>
           {data && <p className="text-muted-foreground text-xs">
-            {usage(data.used)}{available && " · 浏览器可用约 " + available}
+            {usage(data.used)}{available && t(" · 浏览器可用约 {size}", { size: available })}
           </p>}
-          <Input aria-label="搜索资料" placeholder="搜索资料" value={query} onChange={e => setQuery(e.target.value)} />
-          <div className="flex gap-1" role="group" aria-label="文件来源">
+          <Input aria-label={t("搜索资料")} placeholder={t("搜索资料")} value={query} onChange={e => setQuery(e.target.value)} />
+          <div className="flex gap-1" role="group" aria-label={t("文件来源")}>
             {["全部", "上传", "生成"].map(value => (
               <Button key={value} size="sm" variant={filter === value ? "secondary" : "ghost"}
-                aria-pressed={filter === value} onClick={() => setFilter(value)}>{value}</Button>
+                aria-pressed={filter === value} onClick={() => setFilter(value)}>{localLabel(value)}</Button>
             ))}
           </div>
           {!matches.length && !error && <p className="text-muted-foreground py-8 text-center">
-            {!data ? "正在读取…" : query || filter !== "全部" ? "没有匹配的资料" : "暂无本机资料"}
+            {!data ? t("正在读取…") : query || filter !== "全部" ? t("没有匹配的资料") : t("暂无本机资料")}
           </p>}
           {matches.map((file, i) => (
             <div key={file.original?.id ?? i} className="relative flex min-w-0 items-start gap-3">
@@ -238,28 +242,28 @@ export default function Library({ panel, onClose, onNavigate }: {
                     {file.name}
                   </summary>
                   {file.scans ? <div className="max-h-52 overflow-auto">
-                    {file.scans.map((src, index) => <img key={index} src={src} alt={`第 ${index + 1} 页`} loading="lazy" />)}
+                    {file.scans.map((src, index) => <img key={index} src={src} alt={t("第 {n} 页", { n: index + 1 })} loading="lazy" />)}
                   </div> : file.image ? <Image.Actions part={{ type: "image", image: file.image }} /> :
-                    <p className="mt-1 max-h-52 overflow-auto text-xs wrap-anywhere whitespace-pre-wrap">{file.text ?? "请下载原件查看。"}</p>}
+                    <p className="mt-1 max-h-52 overflow-auto text-xs wrap-anywhere whitespace-pre-wrap">{file.text ?? t("请下载原件查看。")}</p>}
                 </details>
                 <div className="text-muted-foreground text-xs leading-5 wrap-anywhere">
-                  {file.original ? <p>{formatSize(file.original.size)} · {new Date(file.original.addedAt).toLocaleString("zh-CN")} 添加</p>
-                    : <p>{file.image || file.scans ? "仅保存图片" : "仅保存正文"}</p>}
-                  {file.generated && <p>来源：生成</p>}
-                  {file.scans && <p>扫描件 · 前 {file.scans.length} 页</p>}
+                  {file.original ? <p>{formatSize(file.original.size)} · {t("{date} 添加", { date: new Date(file.original.addedAt).toLocaleString(getLanguage()) })}</p>
+                    : <p>{file.image || file.scans ? t("仅保存图片") : t("仅保存正文")}</p>}
+                  {file.generated && <p>{t("来源：生成")}</p>}
+                  {file.scans && <p>{countLabel(file.scans.length, "扫描件 · 前 1 页", "扫描件 · 前 {n} 页")}</p>}
                   {truncatedLabel(file.info) && <p>{truncatedLabel(file.info)}</p>}
-                  {file.aliases && <p>其他文件名：{file.aliases.join("、")}</p>}
-                  <p>{file.sources.join("、") || "尚未用于对话或项目"}</p>
+                  {file.aliases && <p>{t("其他文件名：{names}", { names: file.aliases.join(separator) })}</p>}
+                  <p>{file.sources.join(separator) || t("尚未用于对话或项目")}</p>
                 </div>
               </div>
               <div className="absolute top-0 right-0 flex items-center">
                 {file.original && <>
-                  <Button variant="ghost" size="icon" title="下载原件" aria-label={"下载原件 " + file.name}
+                  <Button variant="ghost" size="icon" title={t("下载原件")} aria-label={t("下载原件 {name}", { name: file.name })}
                     onClick={() => download(file.original!)}><DownloadIcon /></Button>
-                  <Button variant="ghost" size="icon" title="删除原件" aria-label={"删除原件 " + file.name}
+                  <Button variant="ghost" size="icon" title={t("删除原件")} aria-label={t("删除原件 {name}", { name: file.name })}
                     onClick={() => { setError(""); setConfirm(file) }}><Trash2Icon /></Button>
                 </>}
-                <Button size="icon" variant="outline" title="添加到对话" aria-label={"添加到对话 " + file.name} onClick={() => add(file)}><PlusIcon /></Button>
+                <Button size="icon" variant="outline" title={t("添加到对话")} aria-label={t("添加到对话 {name}", { name: file.name })} onClick={() => add(file)}><PlusIcon /></Button>
               </div>
             </div>
           ))}

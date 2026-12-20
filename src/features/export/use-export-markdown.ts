@@ -1,3 +1,4 @@
+import { translate as t } from "@/i18n"
 import { useAui, useAuiState, type ThreadMessage } from "@assistant-ui/react"
 
 function hasContent(message: ThreadMessage) {
@@ -11,14 +12,14 @@ function hasContent(message: ThreadMessage) {
 
 function attachmentLabel(name: string) {
   const file = name.split(/[\\/]/).pop()?.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").trim()
-  return "附件 `" + (file || "未命名文件").replaceAll("`", "｀") + "`"
+  return t("附件") + " `" + (file || t("未命名文件")).replaceAll("`", "｀") + "`"
 }
 
 // 沿用 assistant-ui 的 ActionBarExportMarkdown 下载方式，改为导出当前分支。
 export function downloadFile(content: string, extension: "md" | "json") {
   const type = extension === "md" ? "text/markdown" : "application/json"
   const blob = new Blob([content], { type: type + ";charset=utf-8" })
-  downloadBlob(blob, `对话记录-${Date.now()}.${extension}`)
+  downloadBlob(blob, `${t("对话记录")}-${Date.now()}.${extension}`)
 }
 
 export function downloadBlob(blob: Blob, name: string) {
@@ -47,17 +48,17 @@ export function useExportMarkdown() {
     const title = aui.threads.item("main").getState().title?.trim()
     const heading = title && title !== "New Thread"
       ? title.replace(/\s+/g, " ").replace(/[\\`*_<>[\]#~]/g, "\\$&")
-      : "对话记录"
+      : t("对话记录")
     const sections = [`# ${heading}`]
     for (const message of messages) {
-      sections.push(message.role === "user" ? "## 用户" : "## 助手")
+      sections.push(message.role === "user" ? "## " + t("用户") : t("## 助手"))
       const body = aui.thread.message({ id: message.id }).getCopyText()
       if (body.trim()) sections.push(body)
 
       for (const part of message.content) {
         if (part.type === "source" && part.sourceType === "url") sections.push("<" + part.url + ">")
         if (part.type === "image" || part.type === "file") {
-          sections.push(attachmentLabel(part.filename || (part.type === "image" ? "图片" : "文件")))
+          sections.push(attachmentLabel(part.filename || t(part.type === "image" ? "图片" : "文件")))
         }
       }
       for (const file of message.attachments ?? []) {

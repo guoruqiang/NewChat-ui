@@ -1,5 +1,6 @@
 "use client";
 
+import { useT } from "@/i18n"
 import { type ComponentPropsWithoutRef } from "react";
 import type { VariantProps } from "class-variance-authority";
 import { ChevronDownIcon } from "lucide-react";
@@ -153,12 +154,14 @@ function ModelSelectorContent({
 }
 
 function ModelSelectorEffort({
-  label = "思考强度",
+  label: suppliedLabel,
   className,
   onKeyDown,
   onKeyDownCapture,
   ...props
 }: Shared.ModelSelectorEffortProps) {
+  const t = useT()
+  const label = suppliedLabel ?? t("思考强度")
   const { efforts, effort, setEffort } = useModelSelectorEfforts();
 
   if (!efforts?.length) return null;
@@ -209,7 +212,7 @@ function ModelSelectorEffort({
       <RadioGroup
         value={effort ?? ""}
         onValueChange={setEffort}
-        aria-label={typeof label === "string" ? label : "思考强度"}
+        aria-label={typeof label === "string" ? label : t("思考强度")}
         className="flex items-center gap-0.5"
       >
         {efforts.map((option) => (

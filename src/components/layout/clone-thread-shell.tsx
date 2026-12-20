@@ -1,3 +1,4 @@
+import { useT } from "@/i18n"
 import { useRef, useState, type MouseEvent, type ReactNode } from "react"
 import { useAui, useAuiState } from "@assistant-ui/react"
 import type { DialogRootActions } from "@base-ui/react/dialog"
@@ -30,6 +31,7 @@ type CloneThreadShellProps = {
 const sidebarKey = "new-api-chat:sidebar"
 
 export function CloneThreadShell({ children, signedIn, temporary, onTemporary }: CloneThreadShellProps) {
+  const t = useT()
   useTheme()
   const aui = useAui()
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
@@ -71,7 +73,7 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
     <div className="chat-shell relative flex h-dvh w-full overflow-hidden">
       {!temporary && <>
         <aside
-          aria-label="侧栏"
+          aria-label={t("侧栏")}
           className={cn(
             "bg-muted/30 hidden h-full shrink-0 flex-col overflow-hidden border-r transition-[width] duration-200 md:flex motion-reduce:transition-none",
             sidebarCollapsed ? "w-12" : "w-65",
@@ -79,7 +81,7 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
         >
           <div className="flex h-12 shrink-0 items-center overflow-hidden px-2">
             {!sidebarCollapsed && <span className="mr-auto ml-2 truncate text-lg font-semibold tracking-tight">{site.name}</span>}
-            {!sidebarCollapsed && hasThreads && <TooltipIconButton tooltip="搜索对话" variant="ghost"
+            {!sidebarCollapsed && hasThreads && <TooltipIconButton tooltip={t("搜索对话")} variant="ghost"
               className="size-8" onClick={() => document.querySelector<HTMLInputElement>("aside input[type=search]")?.focus()}>
               <SearchIcon className="size-4" />
             </TooltipIconButton>}
@@ -87,7 +89,7 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
               ref={sidebarToggle}
               variant="ghost"
               size="icon"
-              tooltip={sidebarCollapsed ? "显示侧栏" : "隐藏侧栏"}
+              tooltip={sidebarCollapsed ? t("显示侧栏") : t("隐藏侧栏")}
               side="right"
               aria-expanded={!sidebarCollapsed}
               onClick={toggleSidebar}
@@ -99,7 +101,7 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
 
           <ThreadListRoot
             role="navigation"
-            aria-label="对话列表"
+            aria-label={t("对话列表")}
             className={cn(
               "relative flex-1 transition-[padding,width] duration-200 motion-reduce:transition-none",
               // 收起后解除滚动，避免长列表保留的滚动位置把「新对话」移出窄条。
@@ -138,7 +140,7 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
               render={
                 <Button variant="ghost" size="icon" className="bg-background/70 size-8">
                   <MenuIcon className="size-4" />
-                  <span className="sr-only">打开对话列表</span>
+                  <span className="sr-only">{t("打开对话列表")}</span>
                 </Button>
               }
             />
@@ -155,15 +157,15 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
 
       <main className="relative min-w-0 flex-1 overflow-hidden">
         {onTemporary && (
-          <Button variant="ghost" aria-label={temporary ? "退出临时聊天" : "临时聊天"}
-            title={busy ? "请先结束当前操作" : temporary ? "退出后清除临时消息" : "临时聊天不写入本机历史"}
+          <Button variant="ghost" aria-label={temporary ? t("退出临时聊天") : t("临时聊天")}
+            title={busy ? t("请先结束当前操作") : temporary ? t("退出后清除临时消息") : t("临时聊天不写入本机历史")}
             disabled={busy} onClick={onTemporary} className="absolute top-2 right-3 z-10 h-9 rounded-full px-2">
-            <MessageSquareDashedIcon className="size-[18px]" />{temporary && "退出临时聊天"}
+            <MessageSquareDashedIcon className="size-[18px]" />{temporary && t("退出临时聊天")}
           </Button>
         )}
         {!signedIn && (
           <Button className="absolute top-2 right-3 z-10 rounded-full px-4" onClick={login} aria-haspopup="dialog">
-            登录
+            {t("登录")}
           </Button>
         )}
         <LoginContext.Provider value={login}>{children}</LoginContext.Provider>

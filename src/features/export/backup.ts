@@ -28,6 +28,11 @@ function parts(value: unknown, role: string) {
       return { type: part.type, sourceType: "url", url: url.href, id: url.href,
         title: typeof part.title === "string" ? part.title : url.host }
     }
+    // 已停止时残留的进度标记按旧备份结构导出。
+    if (part.type === "data" && role === "assistant" && (part.name === "drawing" || part.name === "searching")) {
+      check(typeof part.data === "string")
+      return { type: part.type, name: "activity", data: part.name === "drawing" ? "正在生成图像" : "正在搜索：" + part.data }
+    }
     if (part.type === "data" && part.name === "activity" && role === "assistant") {
       check(typeof part.data === "string")
       return { type: part.type, name: "activity", data: part.data }
@@ -164,7 +169,7 @@ export async function importConversations(accountId: string, text: string) {
   try {
     return await restore(accountId, text)
   } catch (error) {
-    if (error instanceof FileProblem) fileOptions(accountId)?.report(error.message)
+    if (error instanceof FileProblem) fileOptions(accountId)?.report(error.alert)
     throw error
   }
 }

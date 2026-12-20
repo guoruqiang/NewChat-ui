@@ -1,5 +1,6 @@
 "use client"
 
+import { useT } from "@/i18n"
 import "@assistant-ui/react-markdown/styles/dot.css"
 
 import {
@@ -137,6 +138,7 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({ components, componentsByLangu
 export const MarkdownText = memo(MarkdownTextImpl)
 
 const CodeHeader: FC<CodeHeaderProps> = ({ language, code }) => {
+  const t = useT()
   const { isCopied, copyToClipboard } = useCopyToClipboard()
   const onCopy = () => {
     if (!code || isCopied) return
@@ -146,9 +148,9 @@ const CodeHeader: FC<CodeHeaderProps> = ({ language, code }) => {
   return (
     <div className="aui-code-header-root border-border/50 bg-muted/50 mt-3 flex items-center justify-between rounded-t-xl border border-b-0 px-3.5 py-1.5 text-xs">
       <span className="aui-code-header-language text-muted-foreground min-w-0 truncate font-medium lowercase">
-        {language || "代码"}
+        {language || t("代码")}
       </span>
-      <TooltipIconButton tooltip={isCopied ? "已复制" : "复制代码"} onClick={onCopy}>
+      <TooltipIconButton tooltip={isCopied ? t("已复制") : t("复制代码")} onClick={onCopy}>
         {!isCopied && (
           <CopyIcon className="animate-in zoom-in-75 fade-in duration-150 motion-reduce:animate-none" />
         )}
@@ -287,6 +289,7 @@ const defaultComponents = memoizeMarkdownComponents({
     />
   ),
   img: function Image({ className, src, alt, ...props }) {
+  const t = useT()
     const origins = useContext(ImageOriginsContext)
     const [approved, setApproved] = useState<string>()
     const url = typeof src === "string" ? src : undefined
@@ -303,8 +306,8 @@ const defaultComponents = memoizeMarkdownComponents({
           className="aui-md-img-placeholder border-border/60 text-muted-foreground hover:bg-muted/50 inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-1 align-middle text-xs"
         >
           <ImageIcon aria-hidden className="size-3.5 shrink-0" />
-          <span className="max-w-[38%] shrink-0 truncate">{alt || "图片"}</span>
-          <span className="min-w-0 text-start wrap-anywhere opacity-80">· 从 {host} 加载</span>
+          <span className="max-w-[38%] shrink-0 truncate">{alt || t("图片")}</span>
+          <span className="min-w-0 text-start wrap-anywhere opacity-80">{t("· 从 {host} 加载", { host })}</span>
         </button>
       )
     }

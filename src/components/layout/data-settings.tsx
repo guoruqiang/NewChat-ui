@@ -1,3 +1,4 @@
+import { useT, countLabel, localLabel } from "@/i18n"
 import { lazy, Suspense, useRef, useState } from "react"
 import { ChevronRightIcon, DownloadIcon, FileDownIcon, Trash2Icon, UploadIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -16,6 +17,7 @@ export default function DataSettings({ session, history, working, setWorking, on
   setWorking(working: boolean): void
   onClear(): void
 }) {
+  const t = useT()
   const { projects, error: projectError } = useProjects()
   const [editing, setEditing] = useState<Project>()
   const [message, setMessage] = useState("")
@@ -36,7 +38,7 @@ export default function DataSettings({ session, history, working, setWorking, on
         if (getSession() !== session) return
         const count = await importConversations(session.accountId, text)
         if (getSession() !== session) return
-        setMessage(`已导入 ${count} 条对话，原有记录已保留。`)
+        setMessage(countLabel(count, "已导入 1 条对话，原有记录已保留。", "已导入 {n} 条对话，原有记录已保留。"))
         await history.reload().catch(() => setError("已导入，请刷新页面查看。"))
       } else {
         const text = await exportConversations(session.accountId)
@@ -52,53 +54,53 @@ export default function DataSettings({ session, history, working, setWorking, on
   return (
     <div className="min-w-0 divide-y">
       <section className="grid gap-3 py-4">
-        <h3 className="font-medium">对话备份</h3>
+        <h3 className="font-medium">{t("对话备份")}</h3>
         <p className="text-muted-foreground text-sm leading-5">
-          JSON 备份包含当前账号的对话、附件、项目指令和项目文件。导入会追加记录，原有数据保留。
+          {t("JSON 备份包含当前账号的对话、附件、项目指令和项目文件。导入会追加记录，原有数据保留。")}
         </p>
         <div className="flex flex-wrap gap-2">
-          <input className="hidden" type="file" accept=".json,application/json" aria-label="选择对话备份" ref={fileInput}
+          <input className="hidden" type="file" accept=".json,application/json" aria-label={t("选择对话备份")} ref={fileInput}
             onChange={event => {
               const file = event.target.files?.[0]
               event.target.value = ""
               if (file) void transfer(file)
             }} />
           <Button variant="outline" size="lg" disabled={busy || !history.hasThreads} onClick={() => transfer()}>
-            <DownloadIcon />导出全部对话
+            <DownloadIcon />{t("导出全部对话")}
           </Button>
           <Button variant="outline" size="lg" disabled={busy} onClick={() => fileInput.current?.click()}>
-            <UploadIcon />导入备份
+            <UploadIcon />{t("导入备份")}
           </Button>
         </div>
-        {error ? <p role="alert" className="text-destructive text-xs">{error}</p> :
-          (working || message) && <p role="status" className="text-muted-foreground text-xs">{working ? "正在处理对话…" : message}</p>}
+        {error ? <p role="alert" className="text-destructive text-xs">{localLabel(error)}</p> :
+          (working || message) && <p role="status" className="text-muted-foreground text-xs">{working ? t("正在处理对话…") : message}</p>}
       </section>
       <div className="flex flex-wrap items-center justify-between gap-2 py-4">
-        <h3 className="font-medium">当前对话</h3>
+        <h3 className="font-medium">{t("当前对话")}</h3>
         <Button variant="outline" size="lg" disabled={!history.canExport || busy} onClick={history.exportMarkdown}>
-          <FileDownIcon />导出当前对话为 Markdown
+          <FileDownIcon />{t("导出当前对话为 Markdown")}
         </Button>
       </div>
       <section className="min-w-0 py-4">
-        <h3 className="mb-2 font-medium">项目数据</h3>
-        {projectError ? <p role="alert" className="text-destructive">无法读取本机项目。</p> :
-          !projects.length && <p className="text-muted-foreground">当前账号暂无本机项目。</p>}
+        <h3 className="mb-2 font-medium">{t("项目数据")}</h3>
+        {projectError ? <p role="alert" className="text-destructive">{t("无法读取本机项目。")}</p> :
+          !projects.length && <p className="text-muted-foreground">{t("当前账号暂无本机项目。")}</p>}
         {projects.map(project => (
           <Button key={project.id} variant="ghost" disabled={busy}
             className="h-10 w-full min-w-0 justify-start gap-2 px-1 font-normal"
-            onClick={() => setEditing(project)} aria-label={"管理项目 " + project.name}>
+            onClick={() => setEditing(project)} aria-label={t("管理项目 {name}", { name: project.name })}>
             <span className="min-w-0 truncate">{project.name}</span>
             <span className="text-muted-foreground ml-auto shrink-0 text-xs">
-              {project.review ? "待确认 · " : ""}{project.files.length} 个文件
+              {project.review ? t("待确认 · ") : ""}{countLabel(project.files.length, "1 个文件", "{n} 个文件")}
             </span>
             <ChevronRightIcon className="text-muted-foreground" />
           </Button>
         ))}
       </section>
       <div className="flex flex-wrap items-center justify-between gap-3 py-4">
-        <h3 className="font-medium">本机记录</h3>
+        <h3 className="font-medium">{t("本机记录")}</h3>
         <Button variant="destructive" size="lg" disabled={working} onClick={onClear}>
-          <Trash2Icon />清空本机对话记录
+          <Trash2Icon />{t("清空本机对话记录")}
         </Button>
       </div>
       {editing && <Suspense><ProjectDialog project={editing} onClose={() => setEditing(undefined)} /></Suspense>}

@@ -1,3 +1,5 @@
+import { notice } from "@/i18n/notices"
+import { useT } from "@/i18n"
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import { EyeIcon, EyeOffIcon, GlobeIcon, KeyRoundIcon, LockKeyholeIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -65,6 +67,7 @@ function useKeySignIn(draft: string | undefined, onClose: () => void, busy?: boo
 }
 
 export function ApiKeyForm({ currentBase, draft, busy, onClose, onCancel }: FormProps) {
+  const t = useT()
   const { input, saving, error, setError, submit } = useKeySignIn(draft, onClose, busy)
   const [visible, setVisible] = useState(false)
   const [address, setAddress] = useState(currentBase ?? site.apiBase)
@@ -75,41 +78,41 @@ export function ApiKeyForm({ currentBase, draft, busy, onClose, onCancel }: Form
       <div className="grid gap-2">
         <div className="flex items-center justify-between">
           <label htmlFor="api-key" className="flex items-center gap-2 font-medium">
-            <KeyRoundIcon className="size-4" />{currentBase ? "更换 API 密钥" : "API 密钥"}
+            <KeyRoundIcon className="size-4" />{currentBase ? t("更换 API 密钥") : t("API 密钥")}
           </label>
-          {onCancel && <Button type="button" variant="link" className="h-5 px-0 text-xs" disabled={saving} onClick={onCancel}>取消</Button>}
+          {onCancel && <Button type="button" variant="link" className="h-5 px-0 text-xs" disabled={saving} onClick={onCancel}>{t("取消")}</Button>}
         </div>
         <div className="flex min-w-0 items-center gap-2">
           <div className="relative min-w-0 flex-1">
             <Input
               id="api-key" ref={input} type={visible ? "text" : "password"}
-              aria-label={currentBase ? "新 API 密钥" : "API 密钥"}
+              aria-label={currentBase ? t("新 API 密钥") : t("API 密钥")}
               autoComplete="off" autoCapitalize="none" spellCheck={false}
-              placeholder={currentBase ? "输入新的 API 密钥" : "sk-…"} className="h-9 pr-10" readOnly={saving} autoFocus={!!onCancel}
+              placeholder={currentBase ? t("输入新的 API 密钥") : "sk-…"} className="h-9 pr-10" readOnly={saving} autoFocus={!!onCancel}
               aria-invalid={!!error} aria-describedby={error ? "api-key-error" : undefined}
             />
             <Button
               type="button" variant="ghost" size="icon" className="absolute top-0.5 right-1"
-              aria-label={visible ? "隐藏 API 密钥" : "显示 API 密钥"} onClick={() => setVisible(!visible)}
+              aria-label={visible ? t("隐藏 API 密钥") : t("显示 API 密钥")} onClick={() => setVisible(!visible)}
             >
               {visible ? <EyeOffIcon /> : <EyeIcon />}
             </Button>
           </div>
           <Button type="submit" size="lg" disabled={saving || busy}>
-            {saving ? "正在验证…" : currentBase ? "验证并更换" : "验证并登录"}
+            {saving ? t("正在验证…") : currentBase ? t("验证并更换") : t("验证并登录")}
           </Button>
         </div>
       </div>
       <div className="grid min-w-0 gap-2">
         <div className="flex items-center justify-between">
           <label htmlFor="api-address" className="flex items-center gap-2 font-medium">
-            <GlobeIcon className="size-4" />接口根地址
+            <GlobeIcon className="size-4" />{t("接口根地址")}
           </label>
           {site.allowApiBaseEdit ? (
             <Button type="button" variant="link" className="h-5 px-0 text-xs" disabled={saving || address === site.apiBase}
-              onClick={() => { setAddress(site.apiBase); setError("") }}>恢复默认</Button>
+              onClick={() => { setAddress(site.apiBase); setError("") }}>{t("恢复默认")}</Button>
           ) : (
-            <span className="text-muted-foreground flex items-center gap-1 text-xs"><LockKeyholeIcon className="size-3" />由站点指定</span>
+            <span className="text-muted-foreground flex items-center gap-1 text-xs"><LockKeyholeIcon className="size-3" />{t("由站点指定")}</span>
           )}
         </div>
         {site.allowApiBaseEdit ? (
@@ -117,11 +120,11 @@ export function ApiKeyForm({ currentBase, draft, busy, onClose, onCancel }: Form
             autoComplete="off" spellCheck={false} readOnly={saving} className="h-9" placeholder="https://api.example.com" />
         ) : <output id="api-address" className="bg-muted/60 rounded-lg px-3 py-2 font-mono text-xs break-all">{address}</output>}
         <p className="text-muted-foreground text-xs leading-5">
-          {changed ? "请确认新地址可信，重新输入 API 密钥并验证。验证通过后切换接口。" :
-            currentBase ? "对话和模型按接口地址与 API 密钥分别保存在本机。" : "API 密钥保存在本机，只发送到上方接口。"}
+          {changed ? t("请确认新地址可信，重新输入 API 密钥并验证。验证通过后切换接口。") :
+            currentBase ? t("对话和模型按接口地址与 API 密钥分别保存在本机。") : t("API 密钥保存在本机，只发送到上方接口。")}
         </p>
       </div>
-      {error && <p id="api-key-error" role="alert" className="text-destructive text-sm">{error}</p>}
+      {error && <p id="api-key-error" role="alert" className="text-destructive text-sm">{notice(error)}</p>}
     </form>
   )
 }
@@ -129,6 +132,7 @@ export function ApiKeyForm({ currentBase, draft, busy, onClose, onCancel }: Form
 // 按 ChatGPT 登录弹窗排版：上方是 New API 登录（开启 OAuth 时走授权），下方用 API 密钥登录。
 // 接口地址由站点指定时不显示，开放修改时才出现地址输入框。
 export function LoginDialog({ draft, onClose }: LoginProps) {
+  const t = useT()
   const redirect = site.hasLoginRedirect
   const { input, saving, error, setError, submit } = useKeySignIn(draft, onClose)
   const [address, setAddress] = useState(site.apiBase)
@@ -143,32 +147,32 @@ export function LoginDialog({ draft, onClose }: LoginProps) {
     <Dialog open onOpenChange={open => { if (!open) onClose() }}>
       <DialogContent className="gap-0 rounded-[28px] px-6 pt-10 pb-8 sm:max-w-[448px] sm:px-10">
         <DialogHeader className="mb-7 items-center gap-3 text-center">
-          <DialogTitle className="text-[28px] leading-tight font-normal">登录</DialogTitle>
+          <DialogTitle className="text-[28px] leading-tight font-normal">{t("登录")}</DialogTitle>
           <DialogDescription className="text-foreground text-base leading-6 text-balance">
-            登录后即可对话，并上传文件、图片等内容。
+            {t("登录后即可对话，并上传文件、图片等内容。")}
           </DialogDescription>
         </DialogHeader>
         {redirect && <>
           <Button variant="outline" className="h-[52px] w-full rounded-full text-base font-normal" onClick={signIn}>
-            {site.loginLabel}
+            {site.customLoginLabel ? site.loginLabel : t("使用 New API 登录")}
           </Button>
           <div className="text-muted-foreground my-5 flex items-center gap-4 text-sm">
-            <span className="bg-border h-px flex-1" />或<span className="bg-border h-px flex-1" />
+            <span className="bg-border h-px flex-1" />{t("或")}<span className="bg-border h-px flex-1" />
           </div>
         </>}
         <form className="grid gap-3" noValidate onChange={() => setError("")}
           onSubmit={event => submit(event, site.allowApiBaseEdit ? address : site.apiBase)}>
           {site.allowApiBaseEdit && (
-            <Input aria-label="接口根地址" value={address} onChange={e => setAddress(e.target.value)}
-              autoComplete="off" spellCheck={false} readOnly={saving} placeholder="接口根地址，例如 https://api.example.com"
+            <Input aria-label={t("接口根地址")} value={address} onChange={e => setAddress(e.target.value)}
+              autoComplete="off" spellCheck={false} readOnly={saving} placeholder={t("接口根地址，例如 https://api.example.com")}
               className={field} />
           )}
-          <Input ref={input} type="password" aria-label="API 密钥" placeholder="API 密钥（sk-…）"
+          <Input ref={input} type="password" aria-label={t("API 密钥")} placeholder={t("API 密钥（sk-…）")}
             autoComplete="off" autoCapitalize="none" spellCheck={false} readOnly={saving}
             aria-invalid={!!error} aria-describedby={error ? "login-error" : undefined} className={field} />
-          {error && <p id="login-error" role="alert" className="text-destructive px-2 text-sm">{error}</p>}
+          {error && <p id="login-error" role="alert" className="text-destructive px-2 text-sm">{notice(error)}</p>}
           <Button type="submit" disabled={saving} className="h-[52px] w-full rounded-full text-base font-normal">
-            {saving ? "正在验证…" : "使用 API 密钥登录"}
+            {saving ? t("正在验证…") : t("使用 API 密钥登录")}
           </Button>
         </form>
       </DialogContent>

@@ -8,7 +8,7 @@ import { modelCatalog } from "@/lib/model-catalog"
 import { readProjects, type Project } from "@/lib/projects"
 import { contextCharacters, contextHistory, contextSettings, rememberContext, sameDraft } from "@/runtime/context"
 
-export type ContextNotice = { message: string; send?: () => void }
+export type ContextNotice = { count?: number; limit?: number; send?: () => void }
 export const ConfirmContext = createContext<(notice: ContextNotice) => void>(() => {})
 
 // 在 assistant-ui 清空输入框、追加消息或切换分支之前检查。取消时无需回滚历史或附件。
@@ -47,7 +47,7 @@ export function useContextCheck(action: "send" | "edit" | "reload" | "retry" | "
       try {
         project = (await readProjects(session.accountId)).find(p => p.id === projectId)
       } catch {
-        if (current()) notify({ message: "请检查浏览器的本机存储权限后再试。" })
+        if (current()) notify({})
         return
       }
       if (!current()) return
@@ -86,7 +86,7 @@ export function useContextCheck(action: "send" | "edit" | "reload" | "retry" | "
     }
     if (count <= limit) send()
     else notify({
-      message: "本次约有 " + count + " 个字符，超过当前模型设置的 " + limit + " 个字符。发送可能失败，可以减少上下文条数或附件后再试。",
+      count, limit,
       send,
     })
   }

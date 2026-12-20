@@ -1,5 +1,6 @@
 "use client"
 
+import { useT, localLabel } from "@/i18n"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -52,11 +53,12 @@ const MoveThread = lazy(() => import("@/components/layout/project-dialog").then(
 const Library = lazy(() => import("@/components/layout/library"))
 
 export const ThreadList: FC<{ onNavigate?(): void }> = ({ onNavigate }) => {
+  const t = useT()
   const [search, setSearch] = useState("")
   const hasThreads = useAuiState((s) => s.threads.threadIds.length > 0)
 
   return (
-    <ThreadListRoot role="navigation" aria-label="对话列表">
+    <ThreadListRoot role="navigation" aria-label={t("对话列表")}>
       <ThreadListActions onNavigate={onNavigate} />
       {hasThreads && <ThreadListSearch value={search} onValueChange={setSearch} />}
       <ThreadListItems searchQuery={hasThreads ? search : ""} />
@@ -71,6 +73,7 @@ export const ThreadListSearch = forwardRef<
     onValueChange: (value: string) => void
   }
 >(({ className, value, onValueChange, ...props }, ref) => {
+  const t = useT()
   return (
     <div data-slot="aui_thread-list-search" className="relative px-0.5 py-1">
       <SearchIcon
@@ -82,8 +85,8 @@ export const ThreadListSearch = forwardRef<
         type="search"
         value={value}
         onChange={(event) => onValueChange(event.target.value)}
-        aria-label="搜索对话"
-        placeholder="搜索对话"
+        aria-label={t("搜索对话")}
+        placeholder={t("搜索对话")}
         className={cn("h-8 ps-8 text-sm", className)}
         {...props}
       />
@@ -185,7 +188,7 @@ export const useThreadListGroups = (searchQuery = "") => {
     const filteredIndices = threadIds
       .map((id, index) => ({ id, index }))
       .filter(({ id }) => query || !current || itemsById.get(id)?.custom?.projectId === current.id)
-      .filter(({ id }) => !query || (itemsById.get(id)?.title || "未命名对话").toLowerCase().includes(query))
+      .filter(({ id }) => !query || (itemsById.get(id)?.title || localLabel("未命名对话")).toLowerCase().includes(query))
       .map(({ index }) => index)
     if (startOfToday === undefined || !filteredIndices.some((index) => dates[index])) {
       return { threadIds, filteredIndices, groups: null }
@@ -212,13 +215,14 @@ export const useThreadListGroups = (searchQuery = "") => {
 }
 
 const ThreadListItemGroups: FC<{ searchQuery?: string }> = ({ searchQuery = "" }) => {
+  const t = useT()
   const { threadIds, filteredIndices, groups } = useThreadListGroups(searchQuery)
   const query = searchQuery.trim()
 
   if (query && filteredIndices.length === 0) {
     return (
       <div data-slot="aui_thread-list-empty" className="text-muted-foreground px-2.5 py-4 text-sm">
-        没有找到相关对话
+        {t("没有找到相关对话")}
       </div>
     )
   }
@@ -235,7 +239,7 @@ const ThreadListItemGroups: FC<{ searchQuery?: string }> = ({ searchQuery = "" }
         data-slot="aui_thread-list-group-label"
         className="text-muted-foreground px-2.5 pt-3 pb-1 text-xs font-medium"
       >
-        {group.label}
+        {localLabel(group.label)}
       </div>
       {group.indices.map((index) => (
         <ThreadListPrimitive.ItemByIndex
@@ -252,6 +256,7 @@ export const ThreadListNew = forwardRef<
   HTMLButtonElement,
   ComponentPropsWithoutRef<typeof Button> & { labelClassName?: string }
 >(({ className, labelClassName, children, ...props }, ref) => {
+  const t = useT()
   const aui = useAui()
   const isNew = useAuiState((s) => s.threads.newThreadId === s.threads.mainThreadId)
   const beginSwitch = useBeginThreadSwitch()
@@ -281,7 +286,7 @@ export const ThreadListNew = forwardRef<
         <>
           <PlusIcon data-slot="aui_thread-list-new-icon" className="size-4 shrink-0" />
           <span data-slot="aui_thread-list-new-label" className={cn("whitespace-nowrap", labelClassName)}>
-            新对话
+            {t("新对话")}
           </span>
         </>
       )}
@@ -292,6 +297,7 @@ export const ThreadListNew = forwardRef<
 ThreadListNew.displayName = "ThreadListNew"
 
 export function ThreadListActions({ collapsed = false, onNavigate }: { collapsed?: boolean; onNavigate?(): void }) {
+  const t = useT()
   const aui = useAui()
   const beginSwitch = useBeginThreadSwitch()
   const { projects, current, error } = useProjects()
@@ -315,44 +321,44 @@ export function ThreadListActions({ collapsed = false, onNavigate }: { collapsed
   )
   return (
     <>
-      <ThreadListNew title={collapsed ? "新对话" : undefined} className={row} labelClassName={label} />
+      <ThreadListNew title={collapsed ? t("新对话") : undefined} className={row} labelClassName={label} />
       <Button
         variant="ghost"
         type="button"
         disabled={!signedIn || !enabled.image_generation}
         onClick={() => choose("image_generation")}
         data-close-drawer
-        aria-label="图像"
-        title={enabled.image_generation ? "创建图像" : "当前模型未启用图像生成"}
+        aria-label={t("图像")}
+        title={enabled.image_generation ? t("创建图像") : t("当前模型未启用图像生成")}
         className={cn(
           "h-8 justify-start rounded-md text-sm font-normal disabled:pointer-events-auto disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent",
           row,
         )}
       >
         <ImagesIcon className="size-4 shrink-0" />
-        <span className={label}>图像</span>
+        <span className={label}>{t("图像")}</span>
       </Button>
       {signedIn && <>
         {(["资料库", "工具"] as const).map((name, i) => (
-          <Button key={name} variant="ghost" title={name} aria-label={name} onClick={() => setPanel(name)}
+          <Button key={name} variant="ghost" title={t(name)} aria-label={t(name)} onClick={() => setPanel(name)}
             className={cn("h-8 justify-start rounded-md font-normal", row)}>
-            {i ? <BlocksIcon /> : <LibraryIcon />}<span className={label}>{name}</span>
+            {i ? <BlocksIcon /> : <LibraryIcon />}<span className={label}>{t(name)}</span>
           </Button>
         ))}
         {collapsed ? (
-          <Button variant="ghost" className={cn("h-8", row)} title="新建项目" aria-label="新建项目"
+          <Button variant="ghost" className={cn("h-8", row)} title={t("新建项目")} aria-label={t("新建项目")}
             onClick={() => edit("new")}><FolderPlusIcon /></Button>
         ) : (
           <div className="mt-5 mb-3">
             <div className="text-muted-foreground flex h-8 items-center justify-between px-2.5 text-sm">
-              项目
-              <button className="hover:text-foreground rounded-md p-1" aria-label="新建项目"
-                title="新建项目" onClick={() => edit("new")}><PlusIcon className="size-4" /></button>
+              {t("项目")}
+              <button className="hover:text-foreground rounded-md p-1" aria-label={t("新建项目")}
+                title={t("新建项目")} onClick={() => edit("new")}><PlusIcon className="size-4" /></button>
             </div>
             {!projects.length && <Button variant="ghost" onClick={() => edit("new")} className="h-9 w-full justify-start px-2.5 font-normal">
-              <FolderPlusIcon />创建第一个项目
+              <FolderPlusIcon />{t("创建第一个项目")}
             </Button>}
-            {error && <p className="text-destructive px-2 text-xs">无法读取本机项目。</p>}
+            {error && <p className="text-destructive px-2 text-xs">{t("无法读取本机项目。")}</p>}
             {projects.map(p => (
               <div key={p.id} className={cn("group hover:bg-muted flex items-center rounded-lg", current?.id === p.id && "bg-muted")}>
                 <button className="flex h-9 min-w-0 flex-1 items-center gap-2 px-2.5 text-sm" data-close-drawer
@@ -360,11 +366,11 @@ export function ThreadListActions({ collapsed = false, onNavigate }: { collapsed
                   <FolderIcon className="size-4 shrink-0" /><span className="truncate">{p.name}</span>
                 </button>
                 <button data-slot="project-more" className="text-muted-foreground hover:text-foreground rounded-md p-2 md:opacity-0 md:group-hover:opacity-100 md:focus:opacity-100"
-                  aria-label={"设置项目 " + p.name} onClick={() => edit(p)}><MoreHorizontalIcon className="size-4" /></button>
+                  aria-label={t("设置项目 {name}", { name: p.name })} onClick={() => edit(p)}><MoreHorizontalIcon className="size-4" /></button>
               </div>
             ))}
             <div className="text-muted-foreground mt-6 truncate px-2.5 text-sm">
-              {current ? current.name + " 的对话" : "最近"}
+              {current ? t("{name} 的对话", { name: current.name }) : t("最近")}
             </div>
           </div>
         )}
@@ -379,8 +385,9 @@ export function ThreadListActions({ collapsed = false, onNavigate }: { collapsed
 }
 
 const ThreadListSkeleton: FC = () => {
+  const t = useT()
   return (
-    <div role="status" aria-label="正在加载对话" className="flex flex-col gap-0.5">
+    <div role="status" aria-label={t("正在加载对话")} className="flex flex-col gap-0.5">
       {Array.from({ length: 5 }, (_, i) => (
         <div
           key={i}
@@ -399,6 +406,7 @@ const ThreadListSkeleton: FC = () => {
 }
 
 export const ThreadListItem: FC = () => {
+  const t = useT()
   const beginSwitch = useBeginThreadSwitch()
   const id = useAuiState((s) => s.threadListItem.id)
   const isRunning = useAuiState((s) => s.threadListItem.isRunning)
@@ -439,9 +447,9 @@ export const ThreadListItem: FC = () => {
             />
           )}
           <span data-slot="aui_thread-list-item-title" className="min-w-0 flex-1 truncate">
-            <ThreadListItemPrimitive.Title fallback="未命名对话" />
+            <ThreadListItemPrimitive.Title fallback={t("未命名对话")} />
           </span>
-          {isRunning && <span className="sr-only">正在回复</span>}
+          {isRunning && <span className="sr-only">{t("正在回复")}</span>}
         </ThreadListItemPrimitive.Trigger>
       )}
       <ThreadListItemMore onRename={() => setIsRenaming(true)} />
@@ -452,6 +460,7 @@ export const ThreadListItem: FC = () => {
 const ThreadListItemRename: FC<{
   onDone: (restoreFocus: boolean) => void
 }> = ({ onDone }) => {
+  const t = useT()
   const aui = useAui()
   const title = useAuiState((s) => s.threadListItem.title) ?? ""
   const [value, setValue] = useState(title)
@@ -492,7 +501,7 @@ const ThreadListItemRename: FC<{
     <Input
       autoFocus
       data-slot="aui_thread-list-item-rename"
-      aria-label="重命名对话"
+      aria-label={t("重命名对话")}
       value={value}
       className="h-7 min-w-0 flex-1 ps-2.5 pe-9 text-sm"
       onChange={(event) => setValue(event.target.value)}
@@ -517,9 +526,10 @@ const ThreadListItemRename: FC<{
 }
 
 const ThreadListItemMore: FC<{ onRename: () => void }> = ({ onRename }) => {
+  const t = useT()
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [moving, setMoving] = useState(false)
-  const title = useAuiState((s) => s.threadListItem.title) || "未命名对话"
+  const title = useAuiState((s) => s.threadListItem.title) || t("未命名对话")
   return (
     <>
       <ThreadListItemMorePrimitive.Root sharedFocusGroup>
@@ -534,7 +544,7 @@ const ThreadListItemMore: FC<{ onRename: () => void }> = ({ onRename }) => {
           }
         >
           <MoreHorizontalIcon className="size-3.5" />
-          <span className="sr-only">更多操作</span>
+          <span className="sr-only">{t("更多操作")}</span>
         </ThreadListItemMorePrimitive.Trigger>
         <ThreadListItemMorePrimitive.Content
           side="right"
@@ -549,18 +559,18 @@ const ThreadListItemMore: FC<{ onRename: () => void }> = ({ onRename }) => {
             onSelect={onRename}
           >
             <PencilIcon className="size-4" />
-            重命名
+            {t("重命名")}
           </ThreadListItemMorePrimitive.Item>
           <ThreadListItemMorePrimitive.Item
             className="hover:bg-accent focus:bg-accent flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none"
             onSelect={() => setMoving(true)}>
-            <FolderInputIcon className="size-4" />移至项目
+            <FolderInputIcon className="size-4" />{t("移至项目")}
           </ThreadListItemMorePrimitive.Item>
           <ThreadListItemMorePrimitive.Item
             className="text-destructive focus:bg-destructive/10 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none"
             onSelect={() => setConfirmDelete(true)}
           >
-            <TrashIcon className="size-4" /> 删除
+            <TrashIcon className="size-4" /> {t("删除")}
           </ThreadListItemMorePrimitive.Item>
         </ThreadListItemMorePrimitive.Content>
       </ThreadListItemMorePrimitive.Root>
@@ -568,15 +578,15 @@ const ThreadListItemMore: FC<{ onRename: () => void }> = ({ onRename }) => {
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>删除对话？</AlertDialogTitle>
+            <AlertDialogTitle>{t("删除对话？")}</AlertDialogTitle>
             <AlertDialogDescription className="wrap-anywhere">
-              将从本机删除「{title}」及其中的全部消息。删除后无法恢复。
+              {t("将从本机删除「{title}」及其中的全部消息。删除后无法恢复。", { title })}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogCancel>{t("取消")}</AlertDialogCancel>
             <ThreadListItemPrimitive.Delete render={<AlertDialogAction variant="destructive" />}>
-              确认删除
+              {t("确认删除")}
             </ThreadListItemPrimitive.Delete>
           </AlertDialogFooter>
         </AlertDialogContent>

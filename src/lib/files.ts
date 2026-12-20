@@ -1,3 +1,4 @@
+import { limitMessage, type FileLimit } from "@/i18n/files"
 import { get, promisifyRequest } from "idb-keyval"
 import { site } from "@/config/site"
 import { getAccountId } from "./api/session"
@@ -27,7 +28,18 @@ const MB = 1024 * 1024
 // 只记录本页尚未发出的附件，避免删除一个引用时误删其他输入框还在用的文件。
 const drafts = new Map<string, { account: string; thread: string; fileId: string }>()
 export const storageError = "本机保存失败，请检查磁盘剩余空间、浏览器存储配额和权限后重试。"
-export class FileProblem extends Error {}
+export class FileProblem extends Error {
+  readonly limit?: FileLimit
+
+  constructor(reason: string | FileLimit) {
+    super(typeof reason === "string" ? reason : limitMessage(reason, false))
+    if (typeof reason === "object") this.limit = reason
+  }
+
+  get alert() {
+    return this.limit ? { limit: this.limit } : this.message
+  }
+}
 
 export function formatSize(bytes: number) {
   if (bytes < 1024) return bytes + " B"
@@ -36,14 +48,14 @@ export function formatSize(bytes: number) {
 
 export function checkSize(size: number, questionBytes?: number) {
   if (size > site.maxFileMB * MB) {
-    throw new FileProblem(`单个文件上限为 ${formatSize(site.maxFileMB * MB)}，当前文件大小为 ${formatSize(size)}。`)
+    throw new FileProblem({ code: "file", max: formatSize(site.maxFileMB * MB), size: formatSize(size) })
   }
   if (questionBytes !== undefined) checkQuestionSize(size, questionBytes)
 }
 
 export function checkQuestionSize(size: number, questionBytes: number) {
   if (questionBytes + size > site.maxQuestionMB * MB) {
-    throw new FileProblem(`单次提问的附件合计上限为 ${formatSize(site.maxQuestionMB * MB)}，已添加 ${formatSize(questionBytes)}，本次再加 ${formatSize(size)}。`)
+    throw new FileProblem({ code: "message", max: formatSize(site.maxQuestionMB * MB), used: formatSize(questionBytes), size: formatSize(size) })
   }
 }
 
@@ -53,7 +65,7 @@ export function usedBytes(files: FileEntry[]) {
 
 function checkSpace(used: number, size: number) {
   if (used + size > site.maxStorageMB * MB) {
-    throw new FileProblem(`本账号原件存储上限为 ${formatSize(site.maxStorageMB * MB)}，已用 ${formatSize(used)}，本次需要 ${formatSize(size)}。请先在资料库删除不需要的原件。`)
+    throw new FileProblem({ code: "storage", max: formatSize(site.maxStorageMB * MB), used: formatSize(used), size: formatSize(size) })
   }
 }
 
