@@ -2,11 +2,7 @@ import { ChevronDownIcon } from "lucide-react"
 import { ModelSelector, type ModelOption } from "@/components/assistant-ui/elements/model-selector.aui"
 import { useModelSelectorContext } from "@/components/assistant-ui/elements/model-selector"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
-import { useApiKeyDialog, useLogin } from "@/components/layout/login-context"
-import { site } from "@/config/site"
+import { useLogin } from "@/components/layout/login-context"
 import { useModelPreference } from "@/lib/model-preference"
 import { modelEfforts, useEffort } from "@/lib/chat-options"
 import { useModelCatalog } from "@/lib/model-catalog"
@@ -99,19 +95,13 @@ function AccountModels({ session }: { session: Session }) {
   )
 }
 
+// 访客点击直接打开登录弹窗，登录后再选择模型。
 function GuestModels() {
   const login = useLogin()
-  const openKey = useApiKeyDialog()
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="ghost" className={trigger} />}>
-        选择模型 <ChevronDownIcon className="size-3.5 opacity-50" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="end" className="w-44 rounded-xl p-1.5">
-        {site.hasLoginRedirect && <DropdownMenuItem onClick={login}>登录后选择模型</DropdownMenuItem>}
-        <DropdownMenuItem onClick={openKey}>手动输入 API 密钥</DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <Button variant="ghost" className={trigger} aria-haspopup="dialog" title="登录后选择模型" onClick={login}>
+      选择模型 <ChevronDownIcon className="size-3.5 opacity-50" />
+    </Button>
   )
 }
 

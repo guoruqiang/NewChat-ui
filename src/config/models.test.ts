@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { defaultModelFilters, getModelInfo, matchesModelFilters } from "./models";
+import { defaultModelFilters, getModelInfo, matchesModelFilters, vendorOf } from "./models";
 import { configureSite } from "./site";
 import { testConfig } from "@/test/site";
 
@@ -33,6 +33,18 @@ test.each(["gpt-5.6", "gpt-6.2-sol", "gpt-6.3-astra-fast", "openai/gpt-4o-mini"]
     expect(getModelInfo(id, " openai ")).toMatchObject({ id, vendor: "OpenAI", vision: true });
   },
 );
+
+test.each(["gpt-6-astra", "gpt-6.3-astra-fast", "GPT-5.6-mini", "openai/gpt-4o-mini"])(
+  "渠道把 owned_by 填成 newapi 时，%s 仍归到 OpenAI", id => {
+    expect(getModelInfo(id, "newapi").vendor).toBe("OpenAI");
+    expect(vendorOf(id, "")).toBe("OpenAI");
+  },
+);
+
+test("非 GPT 模型沿用接口返回的厂商名", () => {
+  expect(getModelInfo("claude-sonnet", "newapi").vendor).toBe("newapi");
+  expect(getModelInfo("qwen-max", "").vendor).toBe("其他");
+});
 
 test.each([
   "gpt-3.5-turbo", "gpt-4o", "gpt-5", "gpt-5-mini", "gpt-5.3-codex-spark",

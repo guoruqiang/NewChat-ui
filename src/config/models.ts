@@ -28,6 +28,11 @@ export function modelVendor(value: string) {
   return vendor.toLowerCase() === "openai" ? "OpenAI" : vendor || "其他";
 }
 
+// New API 常把渠道名（如 newapi）填进 owned_by。GPT 系列一律归到 OpenAI，避免同一厂商分成两组。
+export function vendorOf(id: string, ownedBy: string) {
+  return gptVersion(id) ? "OpenAI" : modelVendor(ownedBy);
+}
+
 export function gptVersion(id: string) {
   const match = /(?:^|\/)gpt-(\d+)(?:\.(\d+))?o?(?=$|[-._:])/i.exec(id);
   return match ? `${match[1]}.${match[2] ?? "0"}` : "";
@@ -56,7 +61,7 @@ export function getModelInfo(id: string, ownedBy = "其他"): ModelInfo {
   return {
     id,
     label: model?.label ?? id,
-    vendor: model?.vendor ?? modelVendor(ownedBy),
+    vendor: model?.vendor ?? vendorOf(id, ownedBy),
     vision: gptVision || !site.visionModels.size || site.visionModels.has(id),
     ...modelParameters(model),
   };

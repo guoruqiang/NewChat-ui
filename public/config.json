@@ -3,6 +3,7 @@
   "apiBase": "",
   "allowApiBaseEdit": false,
   "loginUrl": "",
+  "loginLabel": "使用 New API 登录",
   "oauthEnabled": false,
   "oauthBase": "",
   "oauthClientId": "",

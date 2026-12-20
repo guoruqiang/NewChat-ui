@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test"
 import { emptyPdf } from "../../src/features/attachments/limits"
 import { makePdf, makeWord } from "./fixtures"
-import { expectUpload, openComposerMenu } from "./controls"
+import { expectUpload, openComposerMenu, signInFromDialog } from "./controls"
 import { home, site, test, type MockApi } from "./mock-api"
 
 const textLimit = site.maxDocumentChars
@@ -101,6 +101,7 @@ test("访客带草稿去控制台，收到登录片段后恢复一次草稿，�
   const box = page.getByRole("textbox", { name: "输入问题" })
   await box.fill(draft)
   await box.press("Enter")
+  await signInFromDialog(page)
   await expect(page).toHaveURL(site.loginUrl)
   await page.getByRole("link", { name: "用测试账号登录" }).click()
   await expect(page.getByRole("combobox")).toBeVisible()

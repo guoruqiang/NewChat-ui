@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react"
 import {
-  defaultModelFilters, getModelInfo, matchesModelFilters, modelParameters, modelVendor, type ModelFilters,
+  defaultModelFilters, getModelInfo, matchesModelFilters, modelParameters, vendorOf, type ModelFilters,
 } from "@/config/models"
 import { apiClient } from "./api/client"
 import { serverDetail } from "./api/errors"
@@ -21,11 +21,11 @@ function load(key: string): CatalogModel[] {
   try {
     const models = JSON.parse(localStorage.getItem(key) ?? "null")
     if (Array.isArray(models) && models.every(validModel) && new Set(models.map(item => item.id)).size === models.length) {
-      // 旧缓存可能使用小写厂商名或旧的图片默认值。保留用户逐项编辑过的能力。
+      // 旧缓存可能使用小写厂商名、渠道名或旧的图片默认值。保留用户逐项编辑过的厂商和能力。
       return (models as CatalogModel[]).map(model => ({
         ...model,
         ...modelParameters(model),
-        vendor: modelVendor(model.vendor),
+        vendor: model.edited || model.manual ? model.vendor : vendorOf(model.id, model.vendor),
         vision: model.edited || model.manual ? model.vision : getModelInfo(model.id).vision,
       }))
     }

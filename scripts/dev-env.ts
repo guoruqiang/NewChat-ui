@@ -8,6 +8,7 @@ import { isApiKey } from "../src/features/auth/parse-hash.ts"
 // 变量不用 VITE_ 前缀，Vite 不会把它们注入页面代码，构建产物里也就不会出现。
 const texts = {
   CHAT_SITE_NAME: "siteName",
+  CHAT_LOGIN_LABEL: "loginLabel",
   CHAT_API_BASE: "apiBase",
   CHAT_LOGIN_URL: "loginUrl",
   CHAT_OAUTH_BASE: "oauthBase",

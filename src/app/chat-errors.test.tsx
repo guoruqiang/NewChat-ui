@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest"
-import { act, render, screen, waitFor } from "@testing-library/react"
+import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { site } from "@/config/site"
 import { authStore, expireSession } from "@/features/auth/auth-store"
@@ -41,6 +41,8 @@ test.each(cases)("%s 错误说明原因、显示操作并保留问题", async (k
     expect(authStore.getSession()).toBeNull()
     const redirect = vi.spyOn(authStore, "redirectToLogin").mockImplementation(() => {})
     await user.click(screen.getByRole("button", { name: action }))
+    const dialog = await screen.findByRole("dialog", { name: "登录" })
+    await user.click(within(dialog).getByRole("button", { name: "使用 New API 登录" }))
     expect(redirect).toHaveBeenCalledWith("请总结论文")
   } else if (kind === "model") {
     await user.click(screen.getByRole("button", { name: action }))

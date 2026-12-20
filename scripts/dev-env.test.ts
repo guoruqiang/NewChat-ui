@@ -61,6 +61,12 @@ test("语音开发变量逐项覆盖，留空时保留站点配置", () => {
   expect(() => readDevEnv({ CHAT_READ_ALOUD: "secret-value" })).toThrow(/^CHAT_READ_ALOUD 应为 true 或 false。$/)
 })
 
+test("登录按钮名称可由 CHAT_LOGIN_LABEL 设置", () => {
+  const { overrides, names } = readDevEnv({ CHAT_LOGIN_LABEL: " 使用校园账号登录 " })
+  expect(overrides).toEqual({ loginLabel: "使用校园账号登录" })
+  expect(names).toEqual(["CHAT_LOGIN_LABEL"])
+})
+
 test("OAuth 开关允许显式关闭，不读取客户端密钥", () => {
   const { overrides } = readDevEnv({
     CHAT_OAUTH_ENABLED: "TRUE", CHAT_OAUTH_CLIENT_ID: " public-app ", CHAT_OAUTH_CLIENT_SECRET: "ignored",

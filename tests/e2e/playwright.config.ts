@@ -1,6 +1,7 @@
 import { defineConfig } from "@playwright/test"
 
-const baseURL = "http://127.0.0.1:4187"
+const port = process.env.PW_PORT || "4187"
+const baseURL = `http://127.0.0.1:${port}`
 
 export default defineConfig({
   testDir: ".",
@@ -18,7 +19,7 @@ export default defineConfig({
     screenshot: "only-on-failure",
   },
   webServer: {
-    command: "npm run preview -- --host 127.0.0.1 --port 4187 --strictPort",
+    command: `npm run preview -- --host 127.0.0.1 --port ${port} --strictPort`,
     cwd: "../..",
     url: baseURL,
   },

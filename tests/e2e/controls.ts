@@ -1,4 +1,4 @@
-import { expect, type FrameLocator, type Page } from "@playwright/test"
+import { expect, type FrameLocator, type Locator, type Page } from "@playwright/test"
 
 export async function selectCategory(page: Page, name: "通用" | "账户" | "模型" | "对话" | "助手" | "数据" | "关于") {
   const dialog = page.getByRole("dialog", { name: "设置", exact: true })
@@ -35,4 +35,19 @@ export async function expectUpload(page: Page, name: string | RegExp = "上传�
   await expect(upload).toBeEnabled()
   await page.keyboard.press("Escape")
   await expect(menu).not.toBeVisible()
+}
+
+// 访客的登录入口都先打开登录弹窗，再点第一个按钮前往 New API 或授权页。
+export async function signInFromDialog(page: Page, label = "使用 New API 登录") {
+  const dialog = page.getByRole("dialog", { name: "登录" })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole("button", { name: label }).click()
+}
+
+// 「设置 → 账户」的密钥表单默认收起，点「更换 API 密钥」才展开。
+export async function openKeyChange(settings: Locator) {
+  await settings.getByRole("button", { name: "更换 API 密钥" }).click()
+  const field = settings.getByLabel("新 API 密钥", { exact: true })
+  await expect(field).toBeFocused()
+  return field
 }

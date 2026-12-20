@@ -55,6 +55,7 @@ F 通用化（1 个 AI）  站点配置、独立部署、界面和文档
 | Y | V1.0 工具调用可靠性 | S V W X | Codex | 待合并 |
 | AB | 开发环境、对话布局和站点图标修复 | Z AA | Codex | 待合并 |
 | AD | 附件超限提示写明文件名并及时清除 | AC | Claude | 待合并 |
+| AG | 登录弹窗与可配置的 New API 登录 | AD | Claude | 待合并 |
 
 T0 到 Q 已合并进 `main`。
 
@@ -237,3 +238,8 @@ T0 到 Q 已合并进 `main`。
 - **目标**　参照 ChatGPT 截图，去掉顶部模型按钮和输入框下方的快捷入口，模型和思考强度合并到输入框右侧的同一个选择器。默认只显示 GPT-6 及以后的版本，旧版默认值 5.6 自动升级，用户仍可在设置中调低。侧栏标题和回答提示使用可配置的站点名称，默认 NwafuChat。
 - **验收**　通过 `npm run check` 和 `npm run test:browser`。核对 1280 和 390 像素下首页、展开的选择器、对话页和访客菜单的截图。
 
+### AG 登录弹窗与可配置的 New API 登录
+
+- **独占路径**　`src/features/auth/api-key-dialog.tsx` 和新增的 `login-dialog.test.tsx`，`src/components/layout/` 的 `clone-thread-shell.tsx`、`login-context.ts`、`settings-dialog.tsx`，`src/features/models/model-picker.tsx` 及其测试，`src/config/` 的 `site.ts`、`models.ts` 及其测试，`src/lib/model-catalog.ts`，`scripts/dev-env.ts` 及其测试，`public/config.json`、`.env.example`，受影响的单元和浏览器测试，README、项目书、部署说明、本任务卡和 `docs/handoff/AG.md`。
+- **目标**　访客的所有登录入口先打开同一个登录弹窗，排版参照 ChatGPT 的登录弹窗。上方按钮文字可由 `loginLabel` 和 `CHAT_LOGIN_LABEL` 配置，默认「使用 New API 登录」，开启 OAuth 时走授权，否则打开 New API 主页。下方是 API 密钥登录，接口地址只在允许修改时显示，内容为空时拒绝提交并提示。「设置 → 账户」的密钥表单默认收起，点击才展开。GPT 系列模型不论 `owned_by` 一律归到 OpenAI 分组。
+- **验收**　通过 `npm run check` 和 `npm run test:browser`。模拟普通跳转、OAuth、改名、没有跳转入口、空密钥和空地址、设置里展开与取消的情况，草稿保留且不自动发送。核对 1280 和 390 像素下的弹窗截图。

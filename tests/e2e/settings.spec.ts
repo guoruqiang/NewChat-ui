@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs"
 import { text } from "node:stream/consumers"
 import { expect, type Locator, type Page } from "@playwright/test"
 import { mockIssuer } from "../../src/test/oauth"
-import { checkWidth, openComposerMenu, selectCategory } from "./controls"
+import { checkWidth, openComposerMenu, selectCategory, signInFromDialog } from "./controls"
 import { home, mockOAuth, oauthBase, reply, site, test } from "./mock-api"
 
 const { version } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"))
@@ -63,6 +63,7 @@ for (const width of [1280, 390]) {
         })
         await page.goto("/")
         await page.getByRole("button", { name: "登录", exact: true }).click()
+        await signInFromDialog(page)
         await expect(page.getByRole("combobox")).toBeVisible()
         await expect.poll(() => accountQueries).toBe(1)
         const prefix = dark ? "dark-" : ""
@@ -386,6 +387,7 @@ test.describe("390 像素触屏", () => {
     })
     await page.goto("/")
     await page.getByRole("button", { name: "登录", exact: true }).tap()
+    await page.getByRole("dialog", { name: "登录" }).getByRole("button", { name: "使用 New API 登录" }).tap()
     await expect(page.getByRole("combobox")).toBeVisible()
     await expect.poll(() => reads).toBe(1)
     await page.getByRole("button", { name: "打开对话列表" }).tap()
