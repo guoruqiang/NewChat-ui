@@ -973,6 +973,113 @@ test("未启用 OAuth 时点击登录直接打开指定的 New API 主页", asyn
   await expect(page).toHaveURL(site.loginUrl)
 })
 
+async function presetConfig(page: Page, oauthOnPreset: boolean) {
+  await page.route("**/config.json", route => route.fulfill({
+    json: { ...testConfig, oauthEnabled: true, oauthBase, oauthClientId: "browser-chat", oauthOnPreset },
+  }))
+}
+
+test("同页更换预设会终止前一次授权，仅保存最后一把密钥", async ({ page, baseURL }) => {
+  await presetConfig(page, true)
+  let attempts = 0
+  await page.route(oauthBase + "/oauth2/auth?**", route => {
+    if (++attempts === 1) return route.fulfill({ contentType: "text/html", body: "等待授权" })
+    const state = new URL(route.request().url()).searchParams.get("state")
+    return route.fulfill({ status: 302, headers: { location: baseURL + "/oauth/callback?error=login_required&state=" + state } })
+  })
+  await page.goto("/")
+  await expect(page.getByRole("button", { name: "登录", exact: true })).toBeVisible()
+  const open = (key: string) => page.evaluate(link => { location.hash = link.slice(1) }, loginLink(key))
+  await open("sk-first")
+  await expect(page.getByRole("status")).toHaveText("正在完成授权登录…")
+  await expect.poll(() => attempts).toBe(1)
+  await expect(page).toHaveURL(baseURL + "/")
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain("sk-first")
+  await open("sk-second")
+  await expect(page.getByRole("combobox")).toBeVisible()
+  await expect(page.locator("iframe")).toHaveCount(0)
+  expect(attempts).toBe(2)
+  const saved = await page.evaluate(() => JSON.stringify(localStorage))
+  expect(saved).toContain("sk-second")
+  expect(saved).not.toContain("sk-first")
+})
+
+test("聊天预设优先静默授权，成功后发送和刷新都使用授权账号，不保留原预设", async ({ page, baseURL, api }) => {
+  await mockOAuth(page, baseURL!)
+  await presetConfig(page, true)
+  await page.route(oauthBase + "/oauth2/userinfo", route => route.fulfill({
+    json: { sub: "108", preferred_username: "xiaoyu" },
+  }))
+  await page.route(oauthBase + "/api/v1/oauth/balance", route => route.fulfill({ json: { data: { quota: 0 } } }))
+  const authorizations: string[] = []
+  const chatKeys: string[] = []
+  page.on("request", request => {
+    if (request.url().startsWith(oauthBase + "/oauth2/auth?")) authorizations.push(request.url())
+    if (request.url().startsWith(site.apiBase) && request.headers().authorization) {
+      chatKeys.push(request.headers().authorization)
+    }
+  })
+  await page.goto("/?source=console" + home.slice(1))
+  await expect(page.getByRole("combobox")).toBeVisible()
+  await expect(page).toHaveURL(baseURL + "/?source=console")
+  await expect(page.locator("iframe")).toHaveCount(0)
+  expect(new URL(authorizations[0]).searchParams.get("prompt")).toBe("none")
+  expect(authorizations[0]).not.toContain("sk-browser-test")
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toMatch(/sk-browser-test|mock-access/)
+  expect(api.chats).toHaveLength(0)
+  const input = page.getByRole("textbox", { name: "输入问题" })
+  await input.fill("授权后的问题")
+  await input.press("Enter")
+  await expect(page.getByText(reply)).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole("button", { name: "账户菜单" })).toContainText("xiaoyu")
+  expect(authorizations).toHaveLength(1)
+  expect(chatKeys.length).toBeGreaterThan(1)
+  expect(new Set(chatKeys)).toEqual(new Set(["Bearer sk-from-oauth"]))
+})
+
+for (const reason of ["开关关闭", "未登录", "授权页无回调", "换码失败", "授权密钥不可用"]) {
+  test(`聊天预设在${reason}时直接用原密钥，刷新不重试`, async ({ page, baseURL, api }) => {
+    await mockOAuth(page, baseURL!)
+    await presetConfig(page, reason !== "开关关闭")
+    const attempts: string[] = []
+    page.on("request", request => {
+      if (request.url().startsWith(oauthBase + "/oauth2/auth?")) attempts.push(request.url())
+    })
+    if (reason === "未登录" || reason === "授权页无回调") {
+      await page.route(oauthBase + "/oauth2/auth?**", route => {
+        if (reason === "授权页无回调") return route.fulfill({ contentType: "text/html", body: "需要手动登录" })
+        const state = new URL(route.request().url()).searchParams.get("state")
+        return route.fulfill({ status: 302, headers: { location: baseURL + "/oauth/callback?error=login_required&state=" + state } })
+      })
+    } else if (reason === "换码失败") {
+      await page.route(oauthBase + "/oauth2/token", route => route.fulfill({ status: 400, json: { error: "invalid_grant" } }))
+    } else if (reason === "授权密钥不可用") {
+      await page.route(oauthBase + "/oauth2/userinfo", route => route.fulfill({ json: { sub: "108" } }))
+      await page.route(site.apiBase + "/v1/models", route =>
+        route.request().headers().authorization === "Bearer sk-from-oauth"
+          ? route.fulfill({ status: 401, json: { error: { message: "授权密钥已过期" } } })
+          : route.fallback())
+    }
+    await page.goto(home)
+    await expect(page.getByRole("combobox")).toBeVisible({ timeout: 10_000 })
+    await expect(page).toHaveURL(baseURL + "/")
+    await expect(page.locator("iframe")).toHaveCount(0)
+    await expect(page.getByRole("alert")).toHaveCount(0)
+    expect(api.chats).toHaveLength(0)
+    const input = page.getByRole("textbox", { name: "输入问题" })
+    const sent = page.waitForRequest(site.apiBase + "/v1/responses")
+    await input.fill("预设问题")
+    await input.press("Enter")
+    expect((await sent).headers().authorization).toBe("Bearer sk-browser-test")
+    await expect(page.getByText(reply)).toBeVisible()
+    await page.reload()
+    await expect(page.getByRole("combobox")).toBeVisible()
+    expect(attempts).toHaveLength(reason === "开关关闭" ? 0 : 1)
+    expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toMatch(/sk-from-oauth|mock-access/)
+  })
+}
+
 test("启用 OAuth 后点击登录直接授权，返回聊天页时清除回调参数并恢复草稿", async ({ page, api, baseURL }) => {
   await mockOAuth(page, baseURL!)
   await page.route(oauthBase + "/oauth2/userinfo", (route) => {

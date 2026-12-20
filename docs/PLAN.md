@@ -55,6 +55,7 @@ F 通用化（1 个 AI）  站点配置、独立部署、界面和文档
 | Y | V1.0 工具调用可靠性 | S V W X | Codex | 待合并 |
 | AB | 开发环境、对话布局和站点图标修复 | Z AA | Codex | 待合并 |
 | AD | 附件超限提示写明文件名并及时清除 | AC | Claude | 待合并 |
+| AF | 聊天预设优先尝试 OAuth 与 Docker 部署 | G I J N O U AB | Codex | 待合并 |
 
 T0 到 Q 已合并进 `main`。
 
@@ -227,6 +228,12 @@ T0 到 Q 已合并进 `main`。
 - **目标**　先单独提交按需加载，首屏 JS gzip 降到 430 kB 以下。整合通用、账户、模型、对话、助手、数据、关于七类设置，模型管理内嵌，手机全屏，保持现有登录、存储、接口和过滤逻辑。
 - **验收**　在项目根目录运行 `npm run check` 和 `npm run test:browser`，模拟接口验证各入口、手机触控、键盘与滚动、深浅色。保存 1280 和 390 像素各分类截图以及深色首页、对话和设置，结果见 [R 交接说明](handoff/R.md)。
 
+### AF 聊天预设优先尝试 OAuth 与 Docker 部署
+
+- **独占路径**　`src/features/auth/`、`src/config/site*`、`src/main.tsx`、`scripts/` 中的开发配置、公开配置、构建校验与手动验收配置读取、`vite.config.ts`、两个配置示例、`public/config.json`、Git 和 Docker 忽略规则、Dockerfile、Compose、`deploy/`、YAML 开发依赖及锁文件、相关测试、协作规则中的配置约定、README、项目书、部署指南、本任务卡和 `docs/handoff/AF.md`。
+- **目标**　通过默认关闭的开关控制有效聊天预设进入时优先尝试 OAuth，失败自动使用原预设登录。开发只读 `config.yml`，保留本机开发密钥和预设测试入口。`.env` 只用于 Docker Compose，镜像和公开配置不含密钥。
+- **验收**　模拟成功、失败、超时、关闭开关、无效链接、刷新和切换账号。验证容器配置与回调路由，按发布要求只检查本次改动，记录镜像构建的实际验证范围。
+
 ## 5. 发布前核对
 
 按[部署指南](DEPLOY.md)配置 New API 根地址、聊天预设、可选登录及充值入口。根据实例核对模型权限、图片支持和余额换算。切换站点或 API 前提示用户导出需要保留的记录。
@@ -236,4 +243,3 @@ T0 到 Q 已合并进 `main`。
 - **独占路径**　`src/features/models/model-picker.tsx` 及其测试、`src/components/assistant-ui/elements/` 的 `chat-tools.tsx`、`thread.aui.tsx`、`model-selector.aui.tsx`，`src/components/layout/` 的 `clone-thread-shell.tsx`、`login-context.ts`、`about-settings.tsx`，`src/config/` 的 `site.ts`、`models.ts` 及其测试，`src/lib/model-catalog.ts`、`src/main.tsx`、`src/styles/chat.css`、`index.html`、`public/config.json`、`.env.example`、`scripts/dev-env.ts`，受影响的 e2e 测试、README、项目书、部署说明、本任务卡和 `docs/handoff/U.md`。
 - **目标**　参照 ChatGPT 截图，去掉顶部模型按钮和输入框下方的快捷入口，模型和思考强度合并到输入框右侧的同一个选择器。默认只显示 GPT-6 及以后的版本，旧版默认值 5.6 自动升级，用户仍可在设置中调低。侧栏标题和回答提示使用可配置的站点名称，默认 NwafuChat。
 - **验收**　通过 `npm run check` 和 `npm run test:browser`。核对 1280 和 390 像素下首页、展开的选择器、对话页和访客菜单的截图。
-

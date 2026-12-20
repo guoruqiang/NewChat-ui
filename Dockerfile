@@ -4,8 +4,8 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --replace-registry-host=registry.npmmirror.com --no-audit --no-fund
 
-COPY index.html vite.config.ts tsconfig*.json ./
-COPY scripts/ ./scripts/
+COPY index.html vite.config.ts tsconfig*.json THIRD_PARTY_NOTICES.md ./
+COPY scripts/dev-config.ts scripts/public-config.ts scripts/verify-build.ts ./scripts/
 COPY src/ ./src/
 COPY public/ ./public/
 RUN npm run build
@@ -14,8 +14,18 @@ FROM node:24.24.0-alpine
 WORKDIR /app
 RUN npm install --global serve@14.2.8 --no-audit --no-fund
 ENV NO_UPDATE_CHECK=1
-COPY --from=build /app/dist/ ./dist/
-COPY deploy/serve-config.mjs ./
+
+# Keep the existing read-only config mount. Only the generated copy is writable.
+COPY --from=build /app/dist/ ./web/
+RUN mkdir dist && mv web/config.json dist/config.json \
+    && touch web/config.json && chown node:node web/config.json \
+    && printf '%s\n' '<!doctype html><title>404</title><h1>404</h1>' > web/404.html
+COPY scripts/public-config.ts scripts/public-env.ts ./scripts/
+COPY src/config/site.ts ./src/config/
+COPY src/features/auth/parse-hash.ts ./src/features/auth/
+COPY deploy/serve-config.mjs ./deploy/
 USER node
 EXPOSE 3000
-CMD ["sh", "-c", "node serve-config.mjs && exec serve dist -l 3000 -c /tmp/serve.json --no-port-switching --no-request-logging"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+    CMD node -e "fetch('http://127.0.0.1:3000/config.json').then(r => { if (!r.ok) process.exit(1); return r.json() }).catch(() => process.exit(1))"
+CMD ["sh", "-c", "node deploy/serve-config.mjs && exec serve web -l 3000 -c /tmp/serve.json --no-port-switching --no-request-logging"]

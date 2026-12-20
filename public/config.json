@@ -4,6 +4,7 @@
   "allowApiBaseEdit": false,
   "loginUrl": "",
   "oauthEnabled": false,
+  "oauthOnPreset": false,
   "oauthBase": "",
   "oauthClientId": "",
   "consoleUrl": "",

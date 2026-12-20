@@ -1,6 +1,7 @@
 import path from "node:path"
 import { gzipSync } from "node:zlib"
 import type { Plugin, Rolldown } from "vite"
+import { readPublicConfig } from "./public-config.ts"
 
 const libraries = ["katex", "shiki", "react-shiki", "beautiful-mermaid", "pdfjs-dist", "mammoth"]
 const limit = 450_000 // 与 Vite 体积报告一致，1 kB = 1000 字节。
@@ -49,6 +50,9 @@ export const verifyBuild: Plugin = {
   name: "verify-content-build",
   apply: "build",
   enforce: "post",
+  buildStart() {
+    readPublicConfig(path.resolve(import.meta.dirname, "../public/config.json"))
+  },
   generateBundle: {
     order: "post",
     handler(_options, bundle) {

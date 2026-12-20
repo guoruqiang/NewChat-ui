@@ -3,7 +3,13 @@ function endpoint(value: string, origin: string) {
   if (!/^(https?:\/\/|\/(?!\/))/i.test(value) || /[\\?#\s]/.test(value)) {
     throw new Error("地址应为完整网址或以单个斜杠开头的路径。")
   }
-  const url = new URL(value, origin)
+  let url: URL
+  try {
+    url = new URL(value, origin)
+  } catch {
+    // Avoid echoing the original URL in container logs.
+    throw new Error("服务地址格式错误。")
+  }
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
   if (url.username || url.password || (url.protocol !== "https:" && !local)) {
     throw new Error("请使用安全的服务地址。")
@@ -58,18 +64,19 @@ export function parseSite(data: unknown, origin: string) {
     return value
   }
   const apiBase = apiRoot(text("apiBase") || "/", origin)
-  if (config.allowApiBaseEdit !== undefined && typeof config.allowApiBaseEdit !== "boolean") {
-    throw new Error("allowApiBaseEdit 应为布尔值。")
+  function flag(key: string) {
+    const value = config[key]
+    if (value !== undefined && typeof value !== "boolean") throw new Error(`${key} 应为布尔值。`)
+    return value === true
   }
+  const allowApiBaseEdit = flag("allowApiBaseEdit")
   const login = text("loginUrl")
   const loginUrl = login ? endpoint(login, origin) : apiBase
-  if (config.oauthEnabled !== undefined && typeof config.oauthEnabled !== "boolean") {
-    throw new Error("oauthEnabled 应为布尔值。")
-  }
+  const oauthEnabled = flag("oauthEnabled")
   const clientId = text("oauthClientId")
-  if (config.oauthEnabled && !clientId) throw new Error("开启 OAuth 登录需要填写 oauthClientId。")
+  if (oauthEnabled && !clientId) throw new Error("开启 OAuth 登录需要填写 oauthClientId。")
   const oauthRoot = text("oauthBase")
-  const oauth = config.oauthEnabled ? {
+  const oauth = oauthEnabled ? {
     clientId,
     base: oauthRoot ? endpoint(oauthRoot, origin).replace(/\/+$/, "") : apiBase,
     redirectUri: origin + "/oauth/callback",
@@ -94,10 +101,11 @@ export function parseSite(data: unknown, origin: string) {
   return {
     name: text("siteName") || "NwafuChat",
     apiBase,
-    allowApiBaseEdit: config.allowApiBaseEdit === true,
+    allowApiBaseEdit,
     cleanupLegacyWorker: config.cleanupLegacyWorker === true,
     loginUrl,
     oauth,
+    oauthOnPreset: flag("oauthOnPreset") && !!oauth,
     // 普通登录指回聊天首页时打开密钥弹窗，避免刷新后仍停在原页。
     hasLoginRedirect: !!oauth || new URL(loginUrl).href !== new URL("/", origin).href,
     consoleUrl: consolePage && endpoint(consolePage, origin),

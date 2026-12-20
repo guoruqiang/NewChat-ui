@@ -13,6 +13,7 @@ export const oauthBase = "https://auth.example.test/new"
 const nginx = readFileSync(new URL("../../deploy/nginx.conf", import.meta.url), "utf8")
 const policy = nginx.match(/add_header\s+Content-Security-Policy\s+"([^"]+)"\s+always;/)?.[1]
   ?.replace("connect-src 'self';", `connect-src 'self' ${new URL(site.apiBase).origin} ${new URL(oauthBase).origin};`)
+  .replace("frame-src 'self';", `frame-src 'self' ${new URL(oauthBase).origin};`)
   .replace("frame-ancestors 'self';", `frame-ancestors 'self' ${new URL(site.loginUrl).origin};`)
 if (!policy) throw new Error("部署配置缺少内容安全策略。")
 const models = [site.defaultModel, "deepseek-chat"].map((id) => ({

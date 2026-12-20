@@ -1,8 +1,33 @@
 import { writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { readPublicEnv } from "../scripts/public-env.ts"
+import { readPublicConfig } from "../scripts/public-config.ts"
+import { parseSite } from "../src/config/site.ts"
 
-// 只把部署方指定的源加入 CSP，默认仅允许同源请求和嵌入。
-function allowedSources(value) {
-  return value ? `'self' ${new URL(value).origin}` : "'self'"
+// Resolve relative paths for validation only. Browsers use their own origin.
+const local = "https://chat.invalid"
+const settings = readPublicConfig("dist/config.json", readPublicEnv(process.env))
+const site = parseSite(settings, local)
+
+function extraOrigin(name) {
+  const value = process.env[name]?.trim()
+  if (!value) return
+  const url = URL.parse(value)
+  if (!url || !["https:", "http:"].includes(url.protocol) || url.username || url.password) {
+    throw new Error(`${name} must be an HTTP(S) origin.`)
+  }
+  return url.origin
+}
+
+function allowedSources(...urls) {
+  const sources = new Set(["'self'"])
+  for (const url of urls) {
+    if (!url) continue
+    const { origin } = new URL(url)
+    if (origin !== local) sources.add(origin)
+  }
+  return [...sources].join(" ")
 }
 
 const policy = [
@@ -12,9 +37,10 @@ const policy = [
   "font-src 'self'",
   "img-src 'self' data: blob: https:",
   "media-src 'self' data: blob:",
-  `connect-src ${allowedSources(process.env.API_ORIGIN)}`,
+  `connect-src ${allowedSources(site.apiBase, site.oauth?.base, extraOrigin("API_ORIGIN"))}`,
+  site.oauthOnPreset ? `frame-src ${allowedSources(site.oauth.base)}` : "frame-src 'none'",
   "worker-src 'self'",
-  `frame-ancestors ${allowedSources(process.env.CONSOLE_ORIGIN)}`,
+  `frame-ancestors ${allowedSources(extraOrigin("CONSOLE_ORIGIN"))}`,
   "base-uri 'none'",
   "form-action 'self'",
   "object-src 'none'",
@@ -22,7 +48,8 @@ const policy = [
 
 const config = {
   directoryListing: false,
-  // 只回退页面路由，缺失的脚本和配置文件仍返回 404。
+  cleanUrls: false,
+  // SPA routes include /oauth/callback. Missing assets must still return 404.
   rewrites: [{ source: "/:route([^.]+)?", destination: "/index.html" }],
   headers: [
     { source: "**", headers: [
@@ -34,7 +61,7 @@ const config = {
     { source: "assets/**", headers: [
       { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
     ] },
-    // 站点图标的文件名不带哈希，缓存一天，更换后最迟一天生效。
+    // Icons have stable filenames and a one-day cache lifetime.
     { source: "{favicon.ico,favicon-32.png,icon-192.png,apple-touch-icon.png}", headers: [
       { key: "Cache-Control", value: "public, max-age=86400" },
     ] },
@@ -44,4 +71,5 @@ const config = {
   ],
 }
 
-writeFileSync("/tmp/serve.json", JSON.stringify(config))
+writeFileSync("web/config.json", JSON.stringify(settings))
+writeFileSync(join(tmpdir(), "serve.json"), JSON.stringify(config))

@@ -41,6 +41,15 @@ test("普通站点默认跳到 New API，设有独立主页时优先跳主页", 
     .toMatchObject({ loginUrl: "https://home.example.test/", oauth: null })
 })
 
+test("预设默认直接登录，只有 OAuth 和预设开关都开启才先尝试授权", () => {
+  const oauth = { oauthEnabled: true, oauthClientId: "chat" }
+  expect(parseSite({}, origin).oauthOnPreset).toBe(false)
+  expect(parseSite(oauth, origin).oauthOnPreset).toBe(false)
+  expect(parseSite({ oauthOnPreset: true }, origin).oauthOnPreset).toBe(false)
+  expect(parseSite({ ...oauth, oauthOnPreset: true }, origin).oauthOnPreset).toBe(true)
+  expect(() => parseSite({ oauthOnPreset: "true" }, origin)).toThrow("oauthOnPreset")
+})
+
 test("OAuth 地址独立于聊天接口和主页，保留路径前缀，回调指向聊天页", () => {
   const options = {
     apiBase: "/gateway", loginUrl: "https://home.example.test",

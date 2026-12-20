@@ -26,13 +26,19 @@ npm run dev
 
 The welcome screen and automated tests work without a token. To send messages, connect the client to New API.
 
-1. Edit [public/config.json](public/config.json) during development or `config.json` at the root of an existing deployment. Set `apiBase` to the New API root without `/v1`. Leave it empty for a same-origin API.
-2. The New API homepage (`loginUrl`) and OAuth server (`oauthBase`) each default to `apiBase`. Override either address independently. In development, `CHAT_LOGIN_URL` and `CHAT_OAUTH_BASE` each default to `CHAT_API_BASE`. To enable OAuth, set `oauthEnabled` and `oauthClientId` (`CHAT_OAUTH_ENABLED` and `CHAT_OAUTH_CLIENT_ID` in development). See the [deployment guide](docs/DEPLOY.md). Set `consoleUrl` to add a billing link.
-3. To enter a key manually, open **选择模型** on the right side of the input box and select **手动输入 API 密钥**. When OAuth is off and the homepage points to the chat page itself, **登录** opens the key dialog directly. Open **设置** from the account menu at the bottom of the sidebar and choose **账户** to change API keys, **模型** to manage models, or **数据** to import and export conversations. Set `CHAT_ALLOW_API_BASE_EDIT=true` in development or `allowApiBaseEdit` to `true` in `config.json` to allow users to change the API root. Chat presets using `#key={key}&url={address}` are also supported.
+1. Copy [config.example.yml](config.example.yml) to `config.yml` for local development. For a deployed static site, edit `config.json` at its root. Set `apiBase` to the New API root without `/v1`. Leave it empty for a same-origin API.
+2. The New API homepage (`loginUrl`) and OAuth server (`oauthBase`) each default to `apiBase`. Override either address independently. To enable OAuth, set `oauthEnabled` and `oauthClientId`. See the [deployment guide](docs/DEPLOY.md). Set `consoleUrl` to add a billing link.
+3. To enter a key manually, open **选择模型** on the right side of the input box and select **手动输入 API 密钥**. When OAuth is off and the homepage points to the chat page itself, **登录** opens the key dialog directly. Open **设置** from the account menu at the bottom of the sidebar and choose **账户** to change API keys, **模型** to manage models, or **数据** to import and export conversations. Set `allowApiBaseEdit` to `true` to allow users to change the API root. Chat presets using `#key={key}&url={address}` are also supported.
 
-For local development, copy `.env.example` to `.env` and fill in the variables you need. They override the matching fields of `public/config.json` while `npm run dev` is running. `.env` is never committed or included in a build. Set `CHAT_API_KEY` to sign in on your own machine with the dev login link printed in the terminal.
+To test a preset locally, set `apiBase` and the optional `apiKey` in `config.yml`, restart `npm run dev` and open the printed `/dev-login` link on the same machine. With OAuth configured, set `oauthOnPreset: true` to try it first. The key is excluded from `/config.json`. Git and Docker exclude `config.yml`. Only Docker Compose uses `.env`.
 
-Keep tokens out of the public configuration. Login links contain credentials and should stay private.
+Each user signs in through OAuth, a chat preset, or the API key dialog. The browser stores their key locally. Keep credentials out of deployment settings and keep preset links private.
+
+## Docker Compose
+
+For a new deployment, copy [`.env.example`](.env.example) to `.env` and set `CHAT_API_BASE`. Run `docker compose up -d --build` and open [http://localhost:3000](http://localhost:3000). To apply changed environment variables to the existing image, run `docker compose up -d --no-build`.
+
+With OAuth enabled and the public client ID configured, set `CHAT_OAUTH_ON_PRESET=true` to try silent sign-in once for a valid `#key={key}&url={address}` link. If it fails or takes longer than five seconds, the original preset key is used. The switch defaults to `false`. See the [deployment guide](docs/DEPLOY.md#docker-compose) for callback registration, ports and allowed origins.
 
 ## Test and deploy
 
@@ -85,13 +91,19 @@ npm run dev
 
 查看欢迎页和运行自动化测试无需令牌。要发送消息，请先接入 New API。
 
-1. 开发时编辑 [public/config.json](public/config.json)，部署后可直接修改站点根目录的 `config.json`。将 `apiBase` 设为 New API 根地址，末尾不加 `/v1`。留空时使用同源接口。
-2. New API 主页 `loginUrl` 和授权服务地址 `oauthBase` 默认使用 `apiBase`，可分别指定。开发时 `CHAT_LOGIN_URL` 和 `CHAT_OAUTH_BASE` 留空就使用 `CHAT_API_BASE`。启用 OAuth 时按[部署指南](docs/DEPLOY.md)配置 `oauthEnabled` 和 `oauthClientId`，开发时对应 `CHAT_OAUTH_ENABLED` 和 `CHAT_OAUTH_CLIENT_ID`。`consoleUrl` 可选填充值页。
-3. 点击输入框右侧的「选择模型」，选择「手动输入 API 密钥」。未启用 OAuth 且登录地址指向聊天首页时，点击「登录」直接打开密钥弹窗。从侧栏底部的账户菜单打开「设置」。在「账户」更换 API 密钥并查看账户余额和令牌额度，在「模型」管理模型，在「数据」导入导出对话。开发版设置 `CHAT_ALLOW_API_BASE_EDIT=true`，静态部署将 `allowApiBaseEdit` 设为 `true`，即可允许用户修改接口根地址。仍支持通过 `#key={key}&url={address}` 聊天预设登录。
+1. 本机开发时将 [config.example.yml](config.example.yml) 复制为 `config.yml` 并编辑，部署后可直接修改站点根目录的 `config.json`。将 `apiBase` 设为 New API 根地址，末尾不加 `/v1`。留空时使用同源接口。
+2. New API 主页 `loginUrl` 和授权服务地址 `oauthBase` 默认使用 `apiBase`，可分别指定。启用 OAuth 时按[部署指南](docs/DEPLOY.md)配置 `oauthEnabled` 和 `oauthClientId`。`consoleUrl` 可选填充值页。
+3. 点击输入框右侧的「选择模型」，选择「手动输入 API 密钥」。未启用 OAuth 且登录地址指向聊天首页时，点击「登录」直接打开密钥弹窗。从侧栏底部的账户菜单打开「设置」。在「账户」更换 API 密钥并查看账户余额和令牌额度，在「模型」管理模型，在「数据」导入导出对话。将 `allowApiBaseEdit` 设为 `true`，即可允许用户修改接口根地址。仍支持通过 `#key={key}&url={address}` 聊天预设登录。
 
-本机开发时，将 `.env.example` 复制为 `.env` 并填写需要的变量。运行 `npm run dev` 期间，这些变量会覆盖 `public/config.json` 中对应的字段。`.env` 不会被提交，也不会进入构建产物。填写 `CHAT_API_KEY` 后，在本机打开终端里显示的开发登录链接即可登录。
+本机测试预设登录时，在 `config.yml` 填写 `apiBase` 和可选的 `apiKey`，重启 `npm run dev`，用本机浏览器打开终端输出的 `/dev-login` 链接。已配置 OAuth 时可加上 `oauthOnPreset: true` 优先尝试授权。密钥不会写入 `/config.json`。Git 和 Docker 构建均排除 `config.yml`。`.env` 仅供 Docker Compose 使用。
 
-站点配置文件可以公开访问，请勿在里面填写令牌。含有登录凭据的链接请勿分享。
+每位用户通过 OAuth、聊天预设或手动输入 API 密钥登录，密钥保存在自己的浏览器中。部署配置中请勿填写密钥。含有登录凭据的链接请勿分享。
+
+### Docker Compose
+
+首次部署可将 [`.env.example`](.env.example) 复制为 `.env`，设置 `CHAT_API_BASE`。运行 `docker compose up -d --build`，打开 [http://localhost:3000](http://localhost:3000)。只改环境变量时运行 `docker compose up -d --no-build`。
+
+启用 OAuth 并填写公共客户端 ID 后，设置 `CHAT_OAUTH_ON_PRESET=true`，即可在有效的 `#key={key}&url={address}` 链接进入时先尝试一次静默授权。授权失败或 5 秒内未完成就使用原预设密钥。默认关闭。回调地址、端口和跨域设置见[部署指南](docs/DEPLOY.md#docker-compose)。
 
 ### 测试与部署
 

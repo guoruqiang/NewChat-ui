@@ -50,26 +50,35 @@ export function clearPendingOAuth() {
   sessionStorage.removeItem(pendingKey)
 }
 
-export async function authorizationUrl() {
+function newAuthorization() {
   const { oauth, apiBase } = site
   if (!oauth) throw new Error("未启用授权登录。")
   const state = base64url(crypto.getRandomValues(new Uint8Array(32)))
   const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)))
-  sessionStorage.setItem(pendingKey, JSON.stringify({
-    ...oauth, apiBase, verifier, state, startedAt: Date.now(),
-  }))
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))
-  const url = new URL(oauth.base + "/oauth2/auth")
+  return { ...oauth, apiBase, verifier, state, startedAt: Date.now() }
+}
+
+type Authorization = ReturnType<typeof newAuthorization>
+
+async function buildAuthorizationUrl(pending: Authorization) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pending.verifier))
+  const url = new URL(pending.base + "/oauth2/auth")
   url.search = new URLSearchParams({
     response_type: "code",
-    client_id: oauth.clientId,
-    redirect_uri: oauth.redirectUri,
+    client_id: pending.clientId,
+    redirect_uri: pending.redirectUri,
     scope: requestedScopes,
-    state,
+    state: pending.state,
     code_challenge: base64url(new Uint8Array(digest)),
     code_challenge_method: "S256",
   }).toString()
-  return url.href
+  return url
+}
+
+export async function authorizationUrl() {
+  const pending = newAuthorization()
+  sessionStorage.setItem(pendingKey, JSON.stringify(pending))
+  return (await buildAuthorizationUrl(pending)).href
 }
 
 // 在加载站点配置之前清理回调，避免刷新后重复使用授权码。
@@ -81,11 +90,60 @@ export function takeOAuthCallback() {
 }
 
 export async function exchangeOAuthCode(params: URLSearchParams, signal: AbortSignal) {
-  const { oauth, apiBase } = site
   const raw = sessionStorage.getItem(pendingKey)
   clearPendingOAuth()
-  if (!oauth || !raw) return { error: "invalidOAuth" } as const
-  const pending = JSON.parse(raw)
+  if (!raw) return { error: "invalidOAuth" } as const
+  return exchangeCode(JSON.parse(raw), params, signal)
+}
+
+const presetFrame = "data-chat-preset-oauth"
+const presetCallback = "chat-preset-oauth-callback"
+
+// 只有同源回调页能访问父页中的 frameElement。直接通知发起本次请求的元素，
+// 不在子页面初始化聊天、不向外层控制台广播授权码。
+export function handlePresetFrame(params: URLSearchParams | null) {
+  const frame = window.frameElement
+  if (!frame?.hasAttribute(presetFrame)) return false
+  if (params) frame.dispatchEvent(new CustomEvent(presetCallback, { detail: params.toString() }))
+  return true
+}
+
+async function waitForPresetCallback(url: URL, signal: AbortSignal) {
+  signal.throwIfAborted()
+  const frame = document.createElement("iframe")
+  frame.hidden = true
+  frame.referrerPolicy = "no-referrer"
+  frame.setAttribute(presetFrame, "")
+  frame.setAttribute("sandbox", "allow-scripts allow-same-origin")
+  frame.src = url.href
+  try {
+    return await new Promise<URLSearchParams>((resolve, reject) => {
+      frame.addEventListener(presetCallback, event => {
+        resolve(new URLSearchParams((event as CustomEvent<string>).detail))
+      }, { once: true })
+      frame.onerror = () => reject(new Error("无法加载授权页。"))
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+      document.body.append(frame)
+    })
+  } finally {
+    frame.remove()
+  }
+}
+
+// 预设密钥始终留在聊天页。后台授权的 state 和 PKCE 也只保存在这次调用中。
+export async function authorizePreset(signal: AbortSignal, isCurrent: () => boolean) {
+  const pending = newAuthorization()
+  const url = await buildAuthorizationUrl(pending)
+  url.searchParams.set("prompt", "none")
+  const params = await waitForPresetCallback(url, signal)
+  if (!isCurrent()) return { error: "invalidOAuth" } as const
+  return exchangeCode(pending, params, signal)
+}
+
+async function exchangeCode(pending: Authorization, params: URLSearchParams, signal: AbortSignal) {
+  const { oauth, apiBase } = site
+  if (!oauth) return { error: "invalidOAuth" } as const
+  signal.throwIfAborted()
   const age = Date.now() - pending?.startedAt
   if (
     pending?.apiBase !== apiBase || pending.clientId !== oauth.clientId ||

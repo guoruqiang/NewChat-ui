@@ -4,7 +4,7 @@ import { serverDetail } from "@/lib/api/errors"
 import { clearChatStorage } from "@/lib/storage"
 import { ApiError, type AuthStore, type Session } from "@/lib/types"
 import { isApiKey, parseHash } from "./parse-hash"
-import { authorizationUrl, clearPendingOAuth, exchangeOAuthCode, setBalanceAccess, type BalanceAccess } from "./oauth"
+import { authorizationUrl, authorizePreset, clearPendingOAuth, exchangeOAuthCode, setBalanceAccess, type BalanceAccess } from "./oauth"
 import { restoreOAuthProfile, saveOAuthProfile } from "./oauth-profile"
 
 const keyName = () => `new-api-chat:${site.apiBase}:apiKey`
@@ -24,6 +24,17 @@ let session: Session | null = null
 let notice: keyof typeof notices | null = null
 let noticeDetail = ""
 let loginVersion = 0
+let presetAttempt: AbortController | undefined
+
+function beginLogin() {
+  presetAttempt?.abort()
+  presetAttempt = undefined
+  return ++loginVersion
+}
+
+export function isAuthorizingPreset() {
+  return presetAttempt !== undefined
+}
 
 function update(next: Session | null, reason: keyof typeof notices | null = null, detail = "") {
   if (session && session !== next) setBalanceAccess(session, undefined)
@@ -89,7 +100,7 @@ async function createSession(apiKey: string, apiBase: string): Promise<Session> 
 export async function signInWithApiKey(input: string, signal: AbortSignal, draft?: string, address = site.apiBase) {
   const apiKey = input.trim()
   if (!isApiKey(apiKey)) throw new TypeError("API 密钥格式无效")
-  await verifyAndSave(apiKey, signal, ++loginVersion, draft, manualApiBase(address))
+  await verifyAndSave(apiKey, signal, beginLogin(), draft, manualApiBase(address))
 }
 
 async function verifyAndSave(
@@ -120,7 +131,7 @@ async function verifyAndSave(
 }
 
 export async function completeOAuth(params: URLSearchParams) {
-  const version = ++loginVersion
+  const version = beginLogin()
   const currentSite = site
   let verifying = false
   try {
@@ -142,22 +153,44 @@ export async function completeOAuth(params: URLSearchParams) {
   }
 }
 
+// 只有预设登录可以在授权失败后自动继续。新登录、退出和其他标签页的换号均优先。
+async function tryPresetOAuth(version: number) {
+  const currentSite = site
+  const previous = localStorage.getItem(keyName())
+  const current = () => version === loginVersion && site === currentSite && previous === localStorage.getItem(keyName())
+  const attempt = new AbortController()
+  presetAttempt = attempt
+  try {
+    const signal = AbortSignal.any([attempt.signal, AbortSignal.timeout(5000)])
+    const result = await authorizePreset(signal, current)
+    if (!current()) return "superseded"
+    if (!result.error) {
+      const draft = sessionStorage.getItem(draftName()) ?? undefined
+      await verifyAndSave(result.keys[0], signal, version, draft, currentSite.apiBase, result)
+      return "signedIn"
+    }
+  } catch {
+    // 被拒绝、没有回调、换码或密钥验证失败，均可使用已校验过地址的原预设。
+  } finally {
+    if (presetAttempt === attempt) presetAttempt = undefined
+  }
+  return current() ? "fallback" : "superseded"
+}
+
 export const authStore: AuthStore = {
   getSession: () => session,
   async bootstrap(hash = location.hash) {
-    const version = ++loginVersion
+    const version = beginLogin()
     const link = parseHash(hash, site.apiBase)
     if (link.kind !== "none") {
-      try {
-        if (link.kind === "invalid") {
-          return update(null, "invalid")
-        }
-        clearPendingOAuth()
-        localStorage.setItem(keyName(), link.apiKey)
-      } finally {
-        // 即使浏览器禁用了本机存储，也不要把密钥留在地址栏。
-        history.replaceState(history.state, "", location.pathname + location.search)
+      // 在任何异步操作和存储访问之前清理登录片段，包括同页切换链接的情况。
+      history.replaceState(history.state, "", location.pathname + location.search)
+      if (link.kind === "invalid") return update(null, "invalid")
+      clearPendingOAuth()
+      if (site.oauthOnPreset && !hash.startsWith("#/?")) {
+        if (await tryPresetOAuth(version) !== "fallback") return session
       }
+      localStorage.setItem(keyName(), link.apiKey)
     }
     const saved = localStorage.getItem(keyName())
     const login = readCredentials(saved)
@@ -175,7 +208,7 @@ export const authStore: AuthStore = {
     const current = session
     if (current && options?.clearLocalData) await clearChatStorage(current.accountId)
     if (current !== session) return
-    loginVersion++
+    beginLogin()
     if (current) removeKey(current)
     clearPendingOAuth()
     sessionStorage.removeItem(draftName())
@@ -189,7 +222,7 @@ export const authStore: AuthStore = {
         location.assign(site.loginUrl)
         return
       }
-      const version = ++loginVersion
+      const version = beginLogin()
       void authorizationUrl().then((url) => {
         if (version === loginVersion) location.assign(url)
       }).catch(() => {

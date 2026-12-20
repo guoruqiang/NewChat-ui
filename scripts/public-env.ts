@@ -1,0 +1,66 @@
+// Only these public Docker Compose settings may reach config.json.
+const texts = {
+  CHAT_SITE_NAME: "siteName",
+  CHAT_API_BASE: "apiBase",
+  CHAT_LOGIN_URL: "loginUrl",
+  CHAT_OAUTH_BASE: "oauthBase",
+  CHAT_OAUTH_CLIENT_ID: "oauthClientId",
+  CHAT_CONSOLE_URL: "consoleUrl",
+  CHAT_APP_URL: "appUrl",
+  CHAT_DEFAULT_MODEL: "defaultModel",
+  CHAT_QUOTA_DISPLAY_TYPE: "quotaDisplayType",
+  CHAT_IMAGE_MODEL: "imageModel",
+}
+const numbers = {
+  CHAT_MAX_FILE_MB: "maxFileMB",
+  CHAT_MAX_QUESTION_MB: "maxQuestionMB",
+  CHAT_MAX_STORAGE_MB: "maxStorageMB",
+  CHAT_QUOTA_PER_UNIT: "quotaPerUnit",
+  CHAT_USD_EXCHANGE_RATE: "usdExchangeRate",
+  CHAT_MAX_PDF_MB: "maxPdfMB",
+  CHAT_MAX_PDF_PAGES: "maxPdfPages",
+  CHAT_MAX_SCAN_PAGES: "maxScanPages",
+  CHAT_MAX_DOCUMENT_CHARS: "maxDocumentChars",
+}
+
+export function readPublicEnv(env: Record<string, string | undefined>) {
+  const overrides: Record<string, unknown> = {}
+  function value(name: string) {
+    return env[name]?.trim()
+  }
+  function readFlags(fields: Record<string, string>, target: Record<string, unknown>) {
+    for (const [name, field] of Object.entries(fields)) {
+      const flag = value(name)?.toLowerCase()
+      if (!flag) continue
+      if (flag !== "true" && flag !== "false") throw new Error(`${name} 应为 true 或 false。`)
+      target[field] = flag === "true"
+    }
+  }
+  for (const [name, field] of Object.entries(texts)) {
+    const text = value(name)
+    if (text) overrides[field] = text
+  }
+  if (env.CHAT_LOGIN_URL !== undefined) overrides.loginUrl ??= ""
+  if (env.CHAT_OAUTH_BASE !== undefined) overrides.oauthBase ??= ""
+  readFlags({
+    CHAT_OAUTH_ENABLED: "oauthEnabled", CHAT_OAUTH_ON_PRESET: "oauthOnPreset",
+    CHAT_ALLOW_API_BASE_EDIT: "allowApiBaseEdit",
+  }, overrides)
+  const features = {}
+  readFlags({
+    CHAT_DICTATION: "dictation", CHAT_VOICE_MODE: "voiceMode", CHAT_READ_ALOUD: "readAloud",
+  }, features)
+  if (Object.keys(features).length) overrides.features = features
+  for (const [name, field] of Object.entries(numbers)) {
+    const text = value(name)
+    if (!text) continue
+    const number = Number(text)
+    if (!Number.isFinite(number)) throw new Error(`${name} 应为数字。`)
+    overrides[field] = number
+  }
+  const models = value("CHAT_VISION_MODELS")
+  if (models) overrides.visionModels = models.split(",").map((id) => id.trim()).filter(Boolean)
+  const pdfModels = value("CHAT_PDF_MODELS")
+  if (pdfModels) overrides.pdfModels = pdfModels.split(",").map(id => id.trim()).filter(Boolean)
+  return overrides
+}

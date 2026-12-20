@@ -1,0 +1,57 @@
+# NwafuChat - local development only
+# Copy this file to config.yml in the project root, then run npm run dev.
+# Keep config.yml private. Do not commit it or put it under public/.
+# Docker Compose uses .env instead. These settings do not affect the build.
+
+# --- New API and local preset testing ---------------------------------------
+# Use the API root, without /v1 or a trailing slash.
+apiBase: ""
+# Optional local test key (sk-...). Open the /dev-login URL printed by Vite
+# to test the same #key={key}&url={address} flow as a New API chat preset.
+# The dev server only returns this key through the loopback login redirect.
+apiKey: ""
+allowApiBaseEdit: false
+
+# --- OAuth (public client with PKCE) ----------------------------------------
+# Register the actual dev callback, e.g. http://localhost:5173/oauth/callback.
+# Set oauthEnabled and oauthOnPreset to true to try silent OAuth first.
+# The original preset key is used if the attempt fails or times out.
+oauthEnabled: false
+oauthOnPreset: false
+oauthClientId: ""
+# Empty values for oauthBase and loginUrl follow apiBase.
+oauthBase: ""
+loginUrl: ""
+
+# --- Site and links --------------------------------------------------------
+siteName: "NwafuChat"
+consoleUrl: ""
+appUrl: ""
+
+# --- Models ----------------------------------------------------------------
+# Use YAML lists for model IDs, e.g. ["model-a", "model-b"].
+defaultModel: ""
+visionModels: []
+imageModel: "gpt-image-2.6-flare"
+pdfModels: []
+
+# --- Attachments and local storage -----------------------------------------
+maxFileMB: 20
+maxQuestionMB: 50
+maxStorageMB: 500
+maxPdfMB: 10
+maxPdfPages: 50
+maxScanPages: 10
+maxDocumentChars: 400000
+
+# --- Voice -----------------------------------------------------------------
+features:
+  dictation: false
+  voiceMode: false
+  readAloud: false
+
+# --- Balance display -------------------------------------------------------
+quotaPerUnit: 500000
+quotaDisplayType: "USD"
+usdExchangeRate: 1
+cleanupLegacyWorker: false

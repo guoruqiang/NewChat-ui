@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url"
 import { join } from "node:path"
 import { registerHooks } from "node:module"
 import { isDeepStrictEqual } from "node:util"
+import { readDevConfig } from "./dev-config.ts"
 
 const root = fileURLToPath(new URL("../", import.meta.url))
 const dir = join(root, "test-results", "probe")
@@ -37,14 +38,9 @@ let halted = false
 
 function configure() {
   process.chdir(root)
-  try {
-    process.loadEnvFile()
-  } catch {
-    console.log("未配置探查密钥")
-    return false
-  }
-  base = process.env.CHAT_API_BASE?.trim()
-  key = process.env.CHAT_API_KEY?.trim()
+  const { overrides, apiKey } = readDevConfig(root)
+  base = typeof overrides.apiBase === "string" ? overrides.apiBase.trim() : ""
+  key = apiKey
   if (!base || !key) {
     console.log("未配置探查密钥")
     return false

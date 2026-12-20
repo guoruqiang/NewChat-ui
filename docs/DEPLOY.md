@@ -14,39 +14,82 @@ npm run test:browser
 
 自动化测试只使用模拟接口。Windows 默认使用本机 Chrome，其他系统首次运行前可执行 `npx playwright install chromium`。构建会检查首屏 JS 的 gzip 体积和大型依赖的加载时机。单独运行 `npm run test:ui` 或 `npm run test:content` 前需先执行 `npm run build`。
 
+### 本机开发
+
+将 [config.example.yml](../config.example.yml) 复制为项目根目录的 `config.yml`，配置后重启 `npm run dev`。省略的字段沿用 [public/config.json](../public/config.json)。`.env` 只供 Docker Compose 使用。
+
+```yaml
+apiBase: "https://api.example.com"
+apiKey: ""
+oauthEnabled: true
+oauthClientId: "your-public-client-id"
+oauthOnPreset: true
+```
+
+仅本机测试预设时填写 `apiKey`。在本机浏览器中打开 Vite 输出的 `/dev-login`，开发服务器会跳转到带有 `#key={key}&url={address}` 片段的聊天页。只测试密钥登录时可关闭 OAuth。开发服务器不会把密钥写入公开的 `/config.json`。请将 `config.yml` 留在项目根目录，Git 和 Docker 构建都已排除这个文件。
+
+### Docker Compose
+
+使用 Docker 和 Compose 插件时，构建在容器内完成。在项目根目录准备好 `.env`。首次部署可复制 [英文配置示例](../.env.example)，已有配置只需补充需要的变量。以下示例让聊天预设先尝试 OAuth，部署时换成自己的 API 地址和公共客户端 ID。
+
+```dotenv
+CHAT_API_BASE=https://api.example.com
+CHAT_OAUTH_ENABLED=true
+CHAT_OAUTH_CLIENT_ID=your-public-client-id
+CHAT_OAUTH_ON_PRESET=true
+NEW_CHAT_PORT=3000
+```
+
+如果授权服务和 API 分开部署，另填 `CHAT_OAUTH_BASE`。先按[授权登录](#可选的-oauth-授权登录)登记回调地址。本机按默认端口启动时可登记 `http://localhost:3000/oauth/callback`。生产站点使用用户实际访问的 HTTPS 域名。
+
+```sh
+docker compose up -d --build
+docker compose ps
+```
+
+打开 [http://localhost:3000](http://localhost:3000)。`NEW_CHAT_PORT` 指定宿主机端口，容器内固定为 3000。`NEW_CHAT_IMAGE` 默认为 `new-chat:latest`。只需打包镜像时运行 `docker build -t new-chat:latest .`。
+
+- Compose 自动从项目根目录的 `.env` 和当前终端读取[清单](../docker-compose.yml)中的变量，终端的同名变量优先。用独立配置文件时，可运行 `docker compose --env-file ./chat.env up -d --build`。
+- 仅更改环境变量时运行 `docker compose up -d --no-build`。只修改了挂载的 `public/config.json` 时加上 `--force-recreate`，让容器重新生成配置。更新前端源码后再用 `--build`。
+- 容器以普通用户运行。启动时读取只读的 `/app/dist/config.json`，用公开变量覆盖对应字段，生成浏览器可见的 `/config.json`。部署配置只填公开信息，包括公共客户端 ID。请勿在 `.env` 或 `config.json` 中填写 API 密钥或 OAuth 客户端密钥。
+- 每位用户通过 OAuth 获取自己的聊天密钥，也可以从控制台预设进入或手动输入密钥。密钥由用户浏览器的 `localStorage` 保存，直接用于访问配置的聊天接口。聊天容器只提供静态文件。
+- 容器自动允许连接配置的 API 和 OAuth 源。需要额外的可信接口源时填写 `API_ORIGIN`。控制台内嵌聊天页时，填写 `CONSOLE_ORIGIN`，例如 `https://console.example.com`。这两个变量只填协议、主机和必要的端口。开启预设授权后，容器还会允许在页面内加载授权服务和同源回调。
+- HTTPS 由外层反向代理提供。同源部署时，将 API 路径和授权服务路径交给 New API，保留 `/oauth/callback` 给聊天容器。跨域部署需在 New API 开放对应的跨域请求。
+
 ## 2. 配置 New API
 
-开发时编辑 [public/config.json](../public/config.json)。构建时 Vite 将它复制到 `dist/config.json`。发布后可直接编辑服务器上的该文件，刷新页面生效。后续发布请保留部署配置。浏览器会公开读取这份文件，**不要写入令牌或其他密钥**。
+构建时 Vite 将 [public/config.json](../public/config.json) 复制到 `dist/config.json`。发布后可直接编辑服务器上的该文件，刷新页面生效。后续发布请保留部署配置。浏览器会公开读取这份文件，**不要写入令牌或其他密钥**。
 
 | 字段 | 留空时的行为或默认值 | 如何填写 |
 | --- | --- | --- |
-| `siteName` | `NwafuChat` | 显示在侧栏顶部、浏览器标题和回答下方的提示里。开发变量为 `CHAT_SITE_NAME` |
+| `siteName` | `NwafuChat` | 显示在侧栏顶部、浏览器标题和回答下方的提示里。Docker 变量为 `CHAT_SITE_NAME` |
 | `apiBase` | 使用当前页面的源 | New API 根地址，可含路径前缀，末尾不含 `/v1`。同源服务可填以 `/` 开头的路径 |
-| `allowApiBaseEdit` | `false` | 允许用户在手动登录和设置中修改接口根地址。开发版使用 `CHAT_ALLOW_API_BASE_EDIT=true` |
+| `allowApiBaseEdit` | `false` | 允许用户在手动登录和设置中修改接口根地址。Docker 使用 `CHAT_ALLOW_API_BASE_EDIT=true` |
 | `loginUrl` | `apiBase` | 普通登录使用的 New API 主页地址，可单独指定 |
 | `oauthEnabled` | `false` | 二开版 New API 已启用 OAuth 授权服务器时设为 `true` |
+| `oauthOnPreset` | `false` | 开启 OAuth 后，收到有效的 `#key={key}&url={address}` 时先在后台尝试授权一次。Docker 变量为 `CHAT_OAUTH_ON_PRESET` |
 | `oauthBase` | `apiBase` | OAuth 服务根地址，可与聊天接口、聊天网页同址，可带路径前缀 |
 | `oauthClientId` | 空 | 开启 OAuth 时必填，使用公共客户端的 Client ID |
 | `consoleUrl` | 隐藏充值链接 | 该实例的额度管理或充值页 |
-| `appUrl` | 隐藏大文件提示中的链接 | app 下载或介绍页，开发变量为 `CHAT_APP_URL` |
-| `maxFileMB` | `20` | 单个原件上限，开发变量为 `CHAT_MAX_FILE_MB` |
-| `maxQuestionMB` | `50` | 一次提问中手动添加的全部附件上限，开发变量为 `CHAT_MAX_QUESTION_MB` |
-| `maxStorageMB` | `500` | 每个账号在当前浏览器保存的原件总量，开发变量为 `CHAT_MAX_STORAGE_MB` |
+| `appUrl` | 隐藏大文件提示中的链接 | app 下载或介绍页，Docker 变量为 `CHAT_APP_URL` |
+| `maxFileMB` | `20` | 单个原件上限，Docker 变量为 `CHAT_MAX_FILE_MB` |
+| `maxQuestionMB` | `50` | 一次提问中手动添加的全部附件上限，Docker 变量为 `CHAT_MAX_QUESTION_MB` |
+| `maxStorageMB` | `500` | 每个账号在当前浏览器保存的原件总量，Docker 变量为 `CHAT_MAX_STORAGE_MB` |
 | `defaultModel` | 选择返回的第一个可用模型 | 填写模型 ID。用户上次选中的可用模型优先 |
 | `visionModels` | 空数组 | 留空时为全部对话模型开启图片输入。指定列表时为列出的 ID、GPT-4o、GPT-4.1 及更高版本默认开启。可在编辑模型时逐个修改 |
-| `features.dictation` | `false` | 开启中文语音输入，开发变量为 `CHAT_DICTATION` |
-| `features.voiceMode` | `false` | 显示禁用的语音模式按钮，开发变量为 `CHAT_VOICE_MODE` |
-| `features.readAloud` | `false` | 开启助手回答朗读，开发变量为 `CHAT_READ_ALOUD` |
+| `features.dictation` | `false` | 开启中文语音输入，Docker 变量为 `CHAT_DICTATION` |
+| `features.voiceMode` | `false` | 显示禁用的语音模式按钮，Docker 变量为 `CHAT_VOICE_MODE` |
+| `features.readAloud` | `false` | 开启助手回答朗读，Docker 变量为 `CHAT_READ_ALOUD` |
 | `quotaPerUnit` | `500000` | 与实例中的单位额度一致，必须为正数 |
 | `quotaDisplayType` | `USD` | 可选 `USD` 或 `CNY` |
 | `usdExchangeRate` | `1` | 以人民币显示时采用的换算率 |
 | `cleanupLegacyWorker` | `false` | 仅在确认需注销本站旧版 `/serviceWorker.js` 注册时开启 |
-| `imageModel` | `gpt-image-2.6-flare` | 图像生成和编辑共用的模型 ID，开发环境可用 `CHAT_IMAGE_MODEL` 覆盖 |
-| `pdfModels` | `[]` | 默认开启「直接读取 PDF」的模型 ID 数组。开发变量 `CHAT_PDF_MODELS` 用英文逗号分隔 |
-| `maxPdfMB` | `10` | 单份 PDF 直读的大小上限，正数，单位 MB。开发变量为 `CHAT_MAX_PDF_MB` |
-| `maxPdfPages` | `50` | 单份 PDF 直读的页数上限，正整数。开发变量为 `CHAT_MAX_PDF_PAGES` |
-| `maxScanPages` | `10` | 无文字层的 PDF 从首页起转为图片的页数上限，正整数。开发变量为 `CHAT_MAX_SCAN_PAGES` |
-| `maxDocumentChars` | `400000` | 每个文件提取文字的上限（字符数），超过才截取，正整数。开发变量为 `CHAT_MAX_DOCUMENT_CHARS` |
+| `imageModel` | `gpt-image-2.6-flare` | 图像生成和编辑共用的模型 ID，Docker 可用 `CHAT_IMAGE_MODEL` 覆盖 |
+| `pdfModels` | `[]` | 默认开启「直接读取 PDF」的模型 ID 数组。Docker 变量 `CHAT_PDF_MODELS` 用英文逗号分隔 |
+| `maxPdfMB` | `10` | 单份 PDF 直读的大小上限，正数，单位 MB。Docker 变量为 `CHAT_MAX_PDF_MB` |
+| `maxPdfPages` | `50` | 单份 PDF 直读的页数上限，正整数。Docker 变量为 `CHAT_MAX_PDF_PAGES` |
+| `maxScanPages` | `10` | 无文字层的 PDF 从首页起转为图片的页数上限，正整数。Docker 变量为 `CHAT_MAX_SCAN_PAGES` |
+| `maxDocumentChars` | `400000` | 每个文件提取文字的上限（字符数），超过才截取，正整数。Docker 变量为 `CHAT_MAX_DOCUMENT_CHARS` |
 
 地址字段接受 HTTPS 完整地址或本站绝对路径。本机调试还可使用回环地址的 HTTP 服务。不要包含用户名、密码、查询串或片段。配置加载或校验失败时，页面停止登录并提示检查配置。
 
@@ -78,7 +121,7 @@ npm run test:browser
 }
 ```
 
-三个字段都使用 JSON 布尔值，省略的字段按 `false` 处理。静态站点保存后刷新页面。开发时可在本机环境中逐项设置 `CHAT_DICTATION=true`、`CHAT_VOICE_MODE=true` 或 `CHAT_READ_ALOUD=true`，重启 `npm run dev` 生效。留空的变量沿用站点配置，显式填写 `false` 可关闭某一项。
+三个字段都使用 JSON 布尔值，省略的字段按 `false` 处理。静态站点保存后刷新页面。开发时在 `config.yml` 中修改 `features` 下的同名字段并重启开发服务器。Docker 中可逐项设置 `CHAT_DICTATION=true`、`CHAT_VOICE_MODE=true` 或 `CHAT_READ_ALOUD=true`。留空的变量沿用站点配置，显式填写 `false` 可关闭某一项。
 
 - 空输入框中的麦克风使用浏览器的语音识别，语言为普通话。按需授权麦克风，停止后可修改草稿并手动发送。
 - 助手消息下的喇叭调用浏览器的语音合成，点击停止可结束朗读。浏览器不支持对应能力时隐藏该按钮。关闭功能时不注册对应的适配器。
@@ -93,7 +136,7 @@ npm run test:browser
 
 ### 自定义接口和本机设置
 
-开发版将 `CHAT_ALLOW_API_BASE_EDIT` 设为 `true` 后重启开发服务器。静态部署把 `config.json` 的 `allowApiBaseEdit` 设为 `true`。默认关闭，关闭后只显示站点指定的接口地址，并忽略已保存的自定义登录。
+开发时在 `config.yml` 设置 `allowApiBaseEdit: true` 后重启开发服务器。Docker 使用 `CHAT_ALLOW_API_BASE_EDIT=true`。静态部署把 `config.json` 的 `allowApiBaseEdit` 设为 `true`。默认关闭，关闭后只显示站点指定的接口地址，并忽略已保存的自定义登录。
 
 打开「设置 → 账户」，填写可信的接口根地址和对应的 API 密钥，点击「验证并更换」。根地址应为完整的 HTTPS 地址，本机开发可使用 HTTP 回环地址。末尾不要加 `/v1`。旧 API 密钥不会自动发送到新地址，验证失败时原会话仍可用。「恢复默认」会填入站点地址，验证通过才切换。聊天预设和 OAuth 登录始终使用部署配置里的 `apiBase`。若部署设置了 CSP，请将可信接口的源加入 `connect-src` 并确认接口允许跨域访问。自定义接口沿用站点的额度换算参数，隐藏原站充值链接。
 
@@ -108,17 +151,17 @@ npm run test:browser
 
 ### 可选的 OAuth 授权登录
 
-仅适用于提供以下授权服务器接口的 New API。开发时可在本机设置以下环境变量，重启开发服务器后生效。静态部署使用上表中的配置字段。
+仅适用于提供以下授权服务器接口的 New API。Docker Compose 使用以下公开变量。本机开发见[本机开发](#本机开发)，静态部署使用上表中的配置字段。
 
 ```dotenv
 CHAT_API_BASE=https://api.example.com
 CHAT_LOGIN_URL=
 CHAT_OAUTH_ENABLED=true
 CHAT_OAUTH_BASE=
-CHAT_OAUTH_CLIENT_ID=替换为公共客户端的ID
+CHAT_OAUTH_CLIENT_ID=your-public-client-id
 ```
 
-设置 `CHAT_API_BASE` 后，`CHAT_LOGIN_URL` 和 `CHAT_OAUTH_BASE` 各自默认使用它，单独填写只影响对应地址。显式留空也会覆盖 `public/config.json` 中对应的旧地址。三个开发地址变量都未设置时，沿用文件配置。
+设置 `CHAT_API_BASE` 后，`CHAT_LOGIN_URL` 和 `CHAT_OAUTH_BASE` 各自默认使用它，单独填写只影响对应地址。显式留空也会覆盖 `public/config.json` 中对应的旧地址。三个地址变量都未设置时，沿用文件配置。
 
 1. 在 New API 的「OAuth 授权服务器」启用公共客户端和 PKCE，允许 `openid profile email balance:read tokens:read`。客户端密钥留空。无需申请 `offline_access`、`usage:read` 或 `tokens:write`。旧版只申请了读取令牌的权限，升级后请退出并重新授权一次。
 2. 在「重定向 URI」中为每个聊天站点单独添加一行。填写完整的聊天页源加 `/oauth/callback`，例如 `http://localhost:5173/oauth/callback` 或 `https://chat.example.com/oauth/callback`。协议、主机名、端口和路径必须与浏览器实际访问地址一致。保留其他客户端的回调地址。
@@ -147,12 +190,18 @@ CHAT_OAUTH_CLIENT_ID=替换为公共客户端的ID
 
 从控制台的聊天预设打开本站即可登录。未登录时用户输入的问题会在跳转前保存在当前标签页，回到同一站点后恢复，等待用户确认发送。
 
+如需优先使用已有的 OAuth 登录态，启用 OAuth 后在 Docker Compose 设置 `CHAT_OAUTH_ON_PRESET=true`，本机开发设置 `oauthOnPreset: true`，静态站点设置 `"oauthOnPreset": true`。仅开启这个开关、没有启用 OAuth 时，仍直接使用预设。旧版 `#/?settings=…` 链接和手动填写密钥的流程保持原样。
+
+网页先移除片段并校验地址，再通过隐藏的内嵌页发起一次 `prompt=none` 授权。整个尝试最多等待 5 秒。授权成功且模型接口验证通过后，保存 OAuth 返回的首个格式有效的密钥，按这把密钥显示本机记录。原预设密钥只在当前页内存中等待，不会传给授权服务。
+
+需要重新登录或确认授权、浏览器限制跨站登录态、授权页禁止内嵌、换码或密钥验证失败、超时等情况都会自动使用原预设。普通刷新不会再次尝试。授权服务器需要允许聊天站点嵌入授权页。若聊天页本身在控制台中，还要允许外层控制台的源。需交互授权时仍可通过「登录」手动完成。
+
 ## 3. 发布静态文件
 
 1. 将 `dist/` 的全部内容发布到站点根目录，包括 `index.html`、`config.json` 和完整的 `assets/` 子目录。保留 PDF 工作线程、字符映射和公式字体的文件名与目录结构。
 2. 使用 HTTPS。若聊天页和 New API 同源，请确保服务器将接口请求交给已有的 New API 服务，避免这些请求落到静态页面的 SPA 回退规则。跨域时，由 New API 允许聊天页的源、`GET`、`POST`、预检请求，以及 `Authorization` 和 `Content-Type` 请求头。
 3. 使用 [Nginx 模板](../deploy/nginx.conf) 时，将 `<CHAT_HOST>`、`<CERTIFICATE>`、`<PRIVATE_KEY>` 和 `<WEB_ROOT>` 分别换成站点主机名、证书链路径、私钥路径和发布目录。将模板放在 `http` 块中。若已有站点配置，可合入对应的响应头和静态资源规则。
-4. 模板的 CSP 默认只允许同源接口和同源嵌入。跨域时，在 `connect-src 'self'` 后加上聊天 API 的源，启用 OAuth 时还要加上授权服务器的源。控制台需要嵌入聊天页时，在 `frame-ancestors 'self'` 后加上控制台的源。只填写协议、主机和必要的端口。保留 `worker-src 'self'` 供 PDF 解析使用。
+4. 模板的 CSP 默认只允许同源接口和同源嵌入。跨域时，在 `connect-src 'self'` 后加上聊天 API 的源，启用 OAuth 时还要加上授权服务器的源。开启预设授权时，在 `frame-src 'self'` 后加上授权服务器的源。控制台需要嵌入聊天页时，在 `frame-ancestors 'self'` 后加上控制台的源。只填写协议、主机和必要的端口。保留 `worker-src 'self'` 供 PDF 解析使用。
 5. 检查配置并重载 Nginx。后续发布请保留上一版文件，回退时一并恢复静态资源、站点配置和控制台预设。
 
 ```sh

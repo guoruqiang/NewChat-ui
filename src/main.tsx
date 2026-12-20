@@ -4,14 +4,19 @@ import "./index.css"
 import App from "./app/App"
 import { unregisterLegacyWorker } from "./app/legacy-worker"
 import { configureSite, site } from "./config/site"
-import { authStore, completeOAuth } from "./features/auth/auth-store"
-import { takeOAuthCallback } from "./features/auth/oauth"
+import { authStore, completeOAuth, isAuthorizingPreset } from "./features/auth/auth-store"
+import { handlePresetFrame, takeOAuthCallback } from "./features/auth/oauth"
 import { parseHash } from "./features/auth/parse-hash"
 
 const root = createRoot(document.getElementById("root")!)
+const authorizing = <p role="status" className="grid min-h-dvh place-items-center">正在完成授权登录…</p>
 function start(hash: string) {
-  void authStore.bootstrap(hash).then(
-    () => root.render(<StrictMode><App /></StrictMode>),
+  const login = authStore.bootstrap(hash)
+  if (isAuthorizingPreset()) root.render(authorizing)
+  void login.then(
+    () => {
+      if (!isAuthorizingPreset()) root.render(<StrictMode><App /></StrictMode>)
+    },
     () => root.render(<p role="alert">无法读取登录信息，请检查浏览器的本机存储权限后刷新。</p>),
   )
 }
@@ -19,6 +24,7 @@ function start(hash: string) {
 async function init() {
   // 在请求配置前移除地址栏里的登录片段，等拿到可信的 API 根地址后再校验。
   const callback = takeOAuthCallback()
+  if (handlePresetFrame(callback)) return
   const hash = location.hash
   if (parseHash(hash, "").kind !== "none") {
     history.replaceState(history.state, "", location.pathname + location.search)
@@ -35,7 +41,7 @@ async function init() {
     return
   }
   if (callback) {
-    root.render(<p role="status" className="grid min-h-dvh place-items-center">正在完成授权登录…</p>)
+    root.render(authorizing)
     await completeOAuth(callback)
     root.render(<StrictMode><App /></StrictMode>)
   } else {
