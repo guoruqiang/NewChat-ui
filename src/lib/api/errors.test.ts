@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { ApiError } from "@/lib/types";
-import { apiError, isAbortError, networkError, responseError } from "./errors";
+import { apiError, isAbortError, limitError, networkError, readToolPayload, responseError } from "./errors";
 
 test.each([
   { status: 401, code: "model_not_found", kind: "auth" },
@@ -28,6 +28,51 @@ test("P5 原文或错误码能识别上下文超限，普通消息和重复请�
   expect(apiError({ code: "context_length_exceeded" }, 200).kind).toBe("context");
   expect(apiError({ code: "duplicate_request_blocked", message: "重复请求" }, 400).kind).toBe("server");
   expect(apiError({ error: { message: "unknown context" } }, 500).kind).toBe("server");
+});
+
+test.each(["200", 200, "ok", "info", "success"])("限额说明附带代码 %j 时保留实际拒绝，排除成功或用量文字", code => {
+  for (const [limit, kind] of [
+    ["context_length_exceeded", "context"], ["insufficient_user_quota", "quota"], ["pre_consume_token_quota_failed", "quota"],
+  ]) {
+    const error = { code: limit };
+    const denial = { code, message: "credit exhausted sk-secret" };
+    const expected = { kind, status: 200, serverMessage: "credit exhausted [已隐藏]" };
+    // 限额码有配对原文时先保留它，缺失时才用另一层的具体说明。
+    const summary = { ...expected, serverMessage: "外层概述" };
+    expect(limitError(200, [{ code: limit, error: denial, message: "外层概述" }])).toMatchObject(summary);
+    expect(limitError(200, [{ ...denial, error: { code: limit, message: "外层概述" } }])).toMatchObject(summary);
+    expect(limitError(200, [{ code: limit, error: denial }])).toMatchObject(expected);
+    expect(limitError(200, [{ ...denial, error }])).toMatchObject(expected);
+    expect(limitError(200, [{ code: limit, error: { message: denial.message } }, { message: "其他说明" }])).toMatchObject(expected);
+    expect(limitError(200, [{ code: limit, error: { message: denial.message }, message: "外层说明" }])).toMatchObject(expected);
+    const usage = { error: { code, message: "usage: 25 tokens" } };
+    for (const detail of [{ ...error, message: denial.message }, { error: { ...error, message: denial.message } }]) {
+      expect(limitError(200, [usage, detail])).toMatchObject(expected);
+      expect(limitError(200, [detail, usage])).toMatchObject(expected);
+    }
+    for (const message of ["成功", "ok", "success", "计费用量"]) {
+      const meta = { code, message };
+      expect(limitError(200, [{ error, ...denial }, meta])).toMatchObject(expected);
+      expect(limitError(200, [{ error, ...meta }, denial])).toMatchObject(expected);
+      expect(limitError(200, [{ error, ...meta }])).toMatchObject({ ...expected, serverMessage: limit });
+    }
+  }
+});
+
+test.each(["200", 200, "ok", "info", "success"])("图片失败附带代码 %j 时先选具体拒绝，再选元数据说明", async code => {
+  const stale = { status: "failed", code, message: "系统用量" };
+  const nested = { message: "服务概述", error: { code, message: "系统用量" } };
+  for (const reason of [undefined, "image_denied"]) {
+    const detail = { code: reason, message: "仅显示这条失败 sk-unavailable" };
+    for (const denial of [detail, { error: detail }, { ...detail, error: { code: "insufficient_user_quota" } }]) {
+      for (const [outer, item] of [[stale, denial], [denial, stale], [nested, denial], [denial, nested]]) {
+        const response = Response.json({ ...outer, data: [{ ...item, url: "https://example.test/old" }] });
+        await expect(readToolPayload(response, "image")).rejects.toMatchObject({
+          status: 200, serverMessage: "仅显示这条失败 [已隐藏]",
+        });
+      }
+    }
+  }
 });
 
 test("事件只补充缺少的错误字段，已有错误码和脱敏说明保持两参数调用的优先级", () => {

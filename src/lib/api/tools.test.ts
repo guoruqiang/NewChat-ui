@@ -2021,6 +2021,332 @@ const failedHosted = { ...hostedCall, status: "failed", error: { message: "自�
 const startedSearch = { type: "response.web_search_call.in_progress", item_id: "ws", output_index: 0 }
 const rejectedSearch = { type: "response.web_search_call.failed", error: { message: "检索失败 sk-hidden (request id: dropMe)" } }
 
+const hostedStart = { type: "response.output_item.added", item: { ...hostedCall, status: "in_progress" }, output_index: 0 }
+const hostedDenial = { message: "自带检索被拒 sk-dummy (request id: secret)" }
+const phases = ["failed", "incomplete", "cancelled", "canceled", "error"]
+const responseCodes = ["200", 200, "ok", "info", "success"]
+
+test.each(responseCodes)("两协议限额码和原文同层时优先于其他 error 内的 %j 用量说明", async code => {
+  const usage = { error: { code, message: "usage: 25 tokens" } }
+  for (const denial of [quotaDetail, { error: quotaDetail }]) {
+    for (const [outer, inner] of [[usage, denial], [denial, usage]]) {
+      const response = { type: "response.failed", response: { status: "failed", ...inner }, ...outer }
+      const chat = { choices: [inner], ...outer }
+      await expectRejectedTurn("responses", new Response(sse([response])), quotaReason)
+      await expectRejectedTurn("chat", new Response(sse([chat])), quotaReason)
+    }
+  }
+})
+
+test.each(responseCodes)("自带搜索元数据代码 %j 和普通说明并列时保留具体拒绝", async code => {
+  const stale = { status: "failed", code, message: "系统用量" }
+  for (const [outer, inner] of [[stale, hostedDenial], [hostedDenial, stale]]) {
+    const event = { type: rejectedSearch.type, ...outer, item: { ...hostedCall, ...inner } }
+    const post = vi.fn().mockResolvedValueOnce(responses(web)).mockResolvedValueOnce(new Response(sse([
+      event, complete(hostedCall, answer),
+    ])))
+    const chunks = await collect(streamResponses(options({ tool: "web_search" }), post, async () => unsupported()))
+    const notice = chunks.map(c => c.activity).join("")
+    expect(notice).toContain("自带搜索：HTTP 200 自带检索被拒 [已隐藏]")
+    expect(notice).not.toMatch(/系统用量|sk-dummy|request id/)
+    expect(chunks.filter(c => c.text)).toEqual([{ text: "回答" }])
+    expect(post).toHaveBeenCalledTimes(2)
+  }
+})
+
+test.each(responseCodes)("独立搜索明确拒绝且代码为 %j 时依说明切换，保留必用要求和来源", async code => {
+  const reason = { code, message: "channel does not support /v1/alpha/search sk-private" }
+  for (const payload of [{ success: false, ...reason }, { error: reason }]) {
+    const onSearchMode = vi.fn()
+    const post = vi.fn().mockResolvedValueOnce(responses(web)).mockResolvedValueOnce(responses(cited))
+    const search = vi.fn(async () => Response.json(payload))
+    const chunks = await collect(streamResponses(options({ tool: "web_search", onSearchMode }), post, search))
+    expect(onSearchMode).toHaveBeenCalledExactlyOnceWith("builtin")
+    expect(search).toHaveBeenCalledOnce()
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(post.mock.calls[1][0].tool_choice).toEqual({ type: "web_search" })
+    expect(chunks).toContainEqual({ source: { title: annotation.title, url: annotation.url } })
+    expect(JSON.stringify(chunks) + JSON.stringify(post.mock.calls)).not.toContain("sk-private")
+  }
+})
+
+const unavailable = "channel does not support /v1/alpha/search"
+test.each(responseCodes.flatMap(code => [
+  { code, message: "search failed", detail: unavailable, fallback: true },
+  { code, message: unavailable, detail: "parameter recency not supported", fallback: false },
+]))("独立搜索按同一对象内的具体 error 决定是否记住切换（$code，切换 $fallback）",
+  async ({ code, message, detail, fallback }) => {
+    const payload = { message, error: { code, message: detail + " sk-private (request id: hidden)" } }
+    const post = vi.fn().mockResolvedValueOnce(responses(web)).mockResolvedValueOnce(responses(fallback ? cited : answer))
+    const onSearchMode = vi.fn()
+    const search = vi.fn(async () => Response.json(payload))
+    const chunks = await collect(streamResponses(options({ tool: "web_search", onSearchMode }), post, search))
+    expect(search).toHaveBeenCalledOnce()
+    expect(post).toHaveBeenCalledTimes(2)
+    const next = post.mock.calls[1][0]
+    if (fallback) {
+      expect(onSearchMode).toHaveBeenCalledExactlyOnceWith("builtin")
+      expect(next.tool_choice).toEqual({ type: "web_search" })
+      expect(chunks).toContainEqual({ source: { title: annotation.title, url: annotation.url } })
+    } else {
+      expect(onSearchMode).not.toHaveBeenCalled()
+      expect(next.tools).not.toContainEqual({ type: "web_search" })
+      expect(chunks.map(c => c.activity).join("")).toContain("HTTP 200 " + detail + " [已隐藏]")
+      expect(JSON.stringify(next.input)).toContain(detail + " [已隐藏]")
+    }
+    expect(JSON.stringify(chunks) + JSON.stringify(next)).not.toMatch(/sk-private|request id|hidden/)
+  })
+
+test.each(responseCodes)("代码 %j 不遮挡检索失败、授权及跨层限额的具体说明", async code => {
+  const reason = { code, message: "未获授权 sk-private" }
+  const credit = { error: { code: quotaDetail.code }, code, message: "credit exhausted sk-private" }
+  for (const [denial, expected, kind] of [
+    [{ success: false, ...reason }, "未获授权 [已隐藏]", "server"],
+    [{ error: reason }, "未获授权 [已隐藏]", "server"],
+    [{ error: reason, message: "检索出错" }, "未获授权 [已隐藏]", "server"],
+    [credit, "credit exhausted [已隐藏]", "quota"],
+  ] as const) {
+    await expect(readSearch(Response.json({ ...denial, output: "旧结果" })))
+      .rejects.toMatchObject({ status: 200, kind, serverMessage: expected })
+    for (const [outer, inner] of [[denial, metadata[0]], [metadata[1], denial]]) {
+      const event = { type: rejectedSearch.type, ...outer, item: { ...hostedCall, ...inner } }
+      const post = vi.fn().mockResolvedValueOnce(responses(web)).mockResolvedValueOnce(new Response(sse([
+        event, complete(hostedCall, answer),
+      ])))
+      const chunks = await collect(streamResponses(options({ tool: "web_search" }), post, async () => unsupported()))
+      const notice = chunks.map(c => c.activity).join("")
+      expect(notice).toContain("自带搜索：HTTP 200")
+      expect(notice).toContain(expected)
+      expect(notice).not.toMatch(/成功|计费用量|sk-private/)
+      expect(chunks.filter(c => c.text)).toEqual([{ text: "回答" }])
+      expect(post).toHaveBeenCalledTimes(2)
+    }
+  }
+})
+
+test.each(metadata)("自带搜索拒绝时优先保留真实说明，排除另一层的 $code 旧元数据", async meta => {
+  const denied = { status: "failed", ...hostedDenial }
+  const stale = { status: "in_progress", ...meta }
+  for (const [event, item] of [
+    [denied, stale], [stale, denied], [denied, { ...stale, message: "此前状态" }],
+    [{ ...denied, message: "外层简述" }, { error: hostedDenial }], [{ error: hostedDenial }, stale],
+  ]) {
+    const failure = { type: rejectedSearch.type, ...event, item: { ...hostedCall, ...item } }
+    const post = vi.fn().mockResolvedValueOnce(responses(web)).mockResolvedValueOnce(new Response(sse([
+      failure, complete(hostedCall, answer),
+    ])))
+    const chunks = await collect(streamResponses(options({ tool: "web_search" }), post, async () => unsupported()))
+    const notice = chunks.map(c => c.activity).join("")
+    expect(notice).toMatch(/HTTP 500 channel does not support.*自带搜索：HTTP 200 自带检索被拒 \[已隐藏\]/)
+    expect(notice).not.toMatch(/sk-dummy|secret|request id|外层简述|此前状态|成功|计费用量/)
+    expect(chunks.filter(c => c.text)).toEqual([{ text: "回答" }])
+    expect(post).toHaveBeenCalledTimes(2)
+  }
+})
+
+test.each(metadata)("失败搜索仅带 $code 旧元数据时不把成功说明当成拒绝原因", async meta => {
+  const failure = { type: rejectedSearch.type, item: { ...hostedCall, ...meta } }
+  const post = vi.fn().mockResolvedValueOnce(responses(web)).mockResolvedValueOnce(new Response(sse([
+    failure, complete(answer),
+  ])))
+  const chunks = await collect(streamResponses(options(), post, async () => unsupported()))
+  expect(chunks.map(c => c.activity).join("")).toContain("自带搜索：HTTP 200 搜索失败，无法确认已联网。")
+  await expect(readSearch(Response.json({ status: "failed", ...meta, output: "旧结果" })))
+    .rejects.toMatchObject({ kind: "server", status: 200, serverMessage: undefined })
+  await expect(readSearch(Response.json({ ...meta, error: { message: "未获授权 sk-secret" } })))
+    .rejects.toMatchObject({ kind: "server", status: 200, serverMessage: "未获授权 [已隐藏]" })
+})
+
+test.each([
+  ...limits.flatMap(({ code, detail, reason }) => [
+    { name: code, response: detail, reason }, { name: "error " + code, response: { error: detail }, reason },
+  ]),
+  ...["incomplete", "cancelled", "canceled"].map(status => ({
+    name: status, response: { status, message: "对话已中断 sk-dummy" },
+    reason: { kind: "server", serverMessage: "对话已中断 [已隐藏]" },
+  })),
+])("检索失败与整轮 $name 同帧时同时保留三项说明，禁止执行旧生图和重复对话", async ({ response, reason }) => {
+  for (const type of [rejectedSearch.type, "response.output_item.failed"]) {
+    const failure = { type, item_id: hostedCall.id, ...hostedDenial, response }
+    const post = vi.fn().mockResolvedValueOnce(responses(web)).mockResolvedValueOnce(new Response(sse([
+      hostedStart, failure, complete(hostedCall, drawCall),
+    ]))).mockResolvedValueOnce(responses(answer))
+    const images = { generate: vi.fn(), edit: vi.fn() }
+    const chunks: ChatDelta[] = []
+    await expect(async () => {
+      for await (const chunk of streamResponses(options(), post, async () => unsupported(), images)) chunks.push(chunk)
+    }).rejects.toMatchObject({ ...reason, status: 200 })
+    const notice = chunks.map(c => c.activity).join("")
+    expect(notice).toMatch(/HTTP 500 channel does not support.*自带搜索：HTTP 200 自带检索被拒 \[已隐藏\]/)
+    expect(notice).not.toMatch(/sk-dummy|secret|request id/)
+    expect(images.generate).not.toHaveBeenCalled()
+    expect(post).toHaveBeenCalledTimes(2)
+  }
+})
+
+test.each(phases)("仅有索引的自带搜索可在 %s 事件补编号，位置相同的已知其他编号不受影响", async phase => {
+  for (const id of [undefined, hostedCall.id, "another"]) {
+    const start = { ...hostedStart, item: { ...hostedStart.item, id } }
+    const event = { type: "response.output_item." + phase, output_index: 0, item_id: hostedCall.id, ...hostedDenial }
+    const post = vi.fn().mockResolvedValueOnce(responses(web)).mockResolvedValueOnce(new Response(sse([
+      start, event, complete({ ...hostedCall, id: id ?? hostedCall.id }, answer),
+    ])))
+    const chunks = await collect(streamResponses(options({ tool: "web_search" }), post, async () => unsupported()))
+    const notice = chunks.map(c => c.activity).join("")
+    if (id === "another") expect(notice).toBe("")
+    else expect(notice).toMatch(/HTTP 500 channel does not support.*自带搜索：HTTP 200 自带检索被拒 \[已隐藏\]/)
+    expect(chunks.filter(c => c.text)).toEqual([{ text: "回答" }])
+    expect(post).toHaveBeenCalledTimes(2)
+  }
+})
+
+test("不同编号的明确完成事件优先于旧进度，同编号的失败仍不可覆盖", async () => {
+  for (const item_id of [hostedCall.id, "another"]) {
+    const event = { type: "response.web_search_call.completed", item_id, status: "in_progress" }
+    const post = vi.fn().mockResolvedValueOnce(responses(web)).mockResolvedValueOnce(new Response(sse([
+      { ...rejectedSearch, item_id: hostedCall.id }, event, complete(answer),
+    ])))
+    const chunks = await collect(streamResponses(options({ tool: "web_search" }), post, async () => unsupported()))
+    const notice = chunks.map(c => c.activity).join("")
+    if (item_id === "another") expect(notice).toBe("")
+    else expect(notice).toMatch(/HTTP 500 channel does not support.*HTTP 200 检索失败 \[已隐藏\]/)
+    expect(chunks.filter(c => c.text)).toEqual([{ text: "回答" }])
+    expect(post).toHaveBeenCalledTimes(2)
+  }
+})
+
+test.each(phases)("自带搜索 %s 事件优先于同一项旧进度及完成状态，保留两次失败和原回答", async phase => {
+  for (const status of ["in_progress", "completed"]) {
+    const item = { ...hostedCall, status }
+    for (const event of [
+      { type: "response.web_search_call." + phase, item_id: item.id, status },
+      { type: "response.web_search_call." + phase, item },
+      { type: "response.output_item." + phase, item },
+      { type: "response.output_item." + phase, item_id: item.id, status },
+      { type: "response.output_item." + phase, output_index: 0, status },
+    ]) {
+      const post = vi.fn().mockResolvedValueOnce(responses(web)).mockResolvedValueOnce(new Response(sse([
+        hostedStart, { ...event, ...hostedDenial }, complete(hostedCall, answer),
+      ])))
+      const chunks = await collect(streamResponses(options({ tool: "web_search" }), post, async () => unsupported()))
+      expect(post).toHaveBeenCalledTimes(2)
+      expect(post.mock.calls[1][0].tool_choice).toEqual({ type: "web_search" })
+      expect(chunks.map(c => c.activity).join("")).toMatch(/HTTP 500 channel does not support.*自带搜索：HTTP 200 自带检索被拒 \[已隐藏\]/)
+      expect(chunks.filter(c => c.text)).toEqual([{ text: "回答" }])
+      expect(JSON.stringify(chunks)).not.toMatch(/sk-dummy|secret|request id/)
+    }
+  }
+})
+
+test.each(["item_id", "output_index"])("仅靠 %s 关联的搜索失败没有正文时关闭搜索续答，其他调用的错误不能当成搜索", async key => {
+  const ref = key === "item_id" ? { item_id: hostedCall.id } : { output_index: 0 }
+  const event = { type: "response.output_item.failed", ...ref, ...hostedDenial }
+  const post = vi.fn().mockResolvedValueOnce(responses(web)).mockResolvedValueOnce(new Response(sse([
+    hostedStart, event, complete(),
+  ]))).mockResolvedValueOnce(responses(answer))
+  const chunks = await collect(streamResponses(options(), post, async () => unsupported()))
+  expect(chunks.map(c => c.activity).join("")).toMatch(/HTTP 500 channel does not support.*HTTP 200 自带检索被拒 \[已隐藏\]/)
+  expect(chunks.at(-1)).toEqual({ text: "回答" })
+  expect(post).toHaveBeenCalledTimes(3)
+  const last = post.mock.calls[2][0]
+  expect(last.tools).not.toContainEqual({ type: "web_search" })
+  expect(JSON.stringify(last.input)).not.toMatch(/sk-dummy|secret|request id|web_search_call/)
+
+  const draw = { ...drawCall, id: "other" }
+  const failed = { ...event, ...key === "item_id" ? { item_id: draw.id } : { output_index: 1 } }
+  const separate = vi.fn(async () => new Response(sse([
+    hostedStart, { type: "response.output_item.added", item: draw, output_index: 1 },
+    failed, complete(hostedCall, draw),
+  ])))
+  const generate = vi.fn()
+  await expect(collect(streamResponses(options({ builtinSearch: true }), separate, vi.fn(), { generate, edit: vi.fn() })))
+    .rejects.toMatchObject({ kind: "server", status: 200, serverMessage: "自带检索被拒 [已隐藏] (request id: secret)" })
+  expect(generate).not.toHaveBeenCalled()
+  expect(separate).toHaveBeenCalledOnce()
+})
+
+test("搜索项开始时只给编号，失败事件可按其实际输出位置识别", async () => {
+  for (const leading of [[], [{ type: "response.output_item.added", item: { type: "reasoning", id: "r1" } }]]) {
+    const events = [
+      ...leading, { type: "response.output_item.added", item: hostedStart.item },
+      { type: "response.output_item.failed", output_index: leading.length, ...hostedDenial },
+      complete(...leading.map(event => event.item), hostedCall, answer),
+    ]
+    const post = vi.fn().mockResolvedValueOnce(responses(web)).mockResolvedValueOnce(new Response(sse(events)))
+    const chunks = await collect(streamResponses(options({ tool: "web_search" }), post, async () => unsupported()))
+    expect(chunks.map(c => c.activity).join("")).toMatch(/HTTP 500 channel does not support.*HTTP 200 自带检索被拒 \[已隐藏\]/)
+    expect(chunks.filter(c => c.text)).toEqual([{ text: "回答" }])
+    expect(post).toHaveBeenCalledTimes(2)
+  }
+})
+
+test("搜索失败后其他编号成功或有效来源仍可证明联网，工具续答不含检索诊断", async () => {
+  const failure = { type: "response.output_item.error", item_id: hostedCall.id, status: "completed", ...hostedDenial }
+  const other = { ...hostedCall, id: "good", code: "info", message: "内部诊断 sk-other", success: true }
+  for (const evidence of [other, cited]) {
+    const post = vi.fn().mockResolvedValueOnce(responses(web)).mockResolvedValueOnce(new Response(sse([
+      hostedStart, failure, complete(hostedCall, evidence, count),
+    ]))).mockResolvedValueOnce(responses(answer))
+    const chunks = await collect(streamResponses(options(), post, async () => unsupported()))
+    const input = post.mock.calls[2][0].input
+    expect(chunks.map(c => c.activity).join("")).not.toContain("联网搜索不可用")
+    if (evidence === cited) expect(chunks).toContainEqual({ source: { title: annotation.title, url: annotation.url } })
+    expect(input.filter((i: { type: string }) => i.type === "web_search_call"))
+      .toEqual(evidence === other ? [{ type: "web_search_call", status: "completed" }] : [])
+    expect(JSON.stringify(input) + JSON.stringify(chunks)).not.toMatch(/sk-other|sk-dummy|内部诊断|secret/)
+    expect(input.at(-1)).toMatchObject({ type: "function_call_output", call_id: count.call_id })
+  }
+})
+
+test.each(limits)("平铺限额 $code 优先于自带搜索的旧完成标记，正常附加说明仍可确认联网", async ({ detail, reason }) => {
+  for (const info of [detail, ...metadata]) {
+    const item = { ...hostedCall, ...info }
+    for (const events of [
+      [{ type: "response.web_search_call.completed", item_id: hostedCall.id, ...info }, complete(answer)],
+      [{ type: "response.output_item.done", item }, complete(hostedCall, answer)],
+      [complete(item, answer)],
+    ]) {
+      const post = vi.fn().mockResolvedValueOnce(responses(web)).mockResolvedValueOnce(new Response(sse(events)))
+      const chunks = await collect(streamResponses(options({ tool: "web_search" }), post, async () => unsupported()))
+      const notice = chunks.map(c => c.activity).join("")
+      if (info === detail) {
+        expect(notice).toMatch(/HTTP 500 channel does not support.*自带搜索：HTTP 200/)
+        expect(notice).toContain(reason.serverMessage)
+      } else expect(notice).toBe("")
+      expect(chunks).toContainEqual({ text: "回答" })
+      expect(post).toHaveBeenCalledTimes(2)
+    }
+  }
+})
+
+test.each(limits)("独立搜索返回 $code 和旧结果时两协议只使用脱敏失败原因", async ({ detail, reason }) => {
+  for (const protocol of protocols) {
+    const stream = protocol === "chat" ? streamChatCompletions : streamResponses
+    const post = vi.fn().mockResolvedValueOnce(turn(protocol, searchCall)).mockResolvedValueOnce(turn(protocol))
+    const search = vi.fn(async () => Response.json({ ...detail, output: "已失效的搜索结果", results: [annotation] }))
+    const onSearchMode = vi.fn()
+    const chunks = await collect(stream(options({ protocol, onSearchMode }), post, search))
+    const notice = chunks.map(c => c.activity).join("")
+    expect(notice).toContain("HTTP 200")
+    expect(notice).toContain(reason.serverMessage)
+    expect(chunks.filter(c => c.source)).toHaveLength(0)
+    const body = JSON.stringify(post.mock.calls[1][0])
+    expect(body).toContain(reason.serverMessage)
+    expect(body + JSON.stringify(chunks)).not.toMatch(/已失效的搜索结果|sk-fake/)
+    expect(search).toHaveBeenCalledOnce()
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(onSearchMode).not.toHaveBeenCalled()
+  }
+})
+
+test("独立搜索的正常结果中允许出现限额字样和作为引用内容的完整 P5 句子", async () => {
+  const output = "context_length_exceeded insufficient_user_quota " + p5Message
+  const payload = { ...metadata[0], output, results: [{ ...annotation, snippet: p5Message, code: quotaDetail.code }] }
+  expect(await readSearch(Response.json(payload))).toEqual({
+    output, sources: [{ title: annotation.title, url: annotation.url }],
+  })
+})
+
 test.each([true, false].flatMap(fallback => [true, false].map(before => ({ fallback, before }))))(
   "自带搜索子事件的失败不终止正文或重试（回退 $fallback，已有正文 $before）", async ({ fallback, before }) => {
     const { message } = rejectedSearch.error

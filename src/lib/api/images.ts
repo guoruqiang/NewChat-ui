@@ -1,6 +1,6 @@
 import { site } from "@/config/site"
 import { ApiError, type ChatRequest } from "@/lib/types"
-import { apiError, emptyResultError, isAbortError, isCallFailure, readToolPayload } from "./errors"
+import { emptyResultError, isAbortError, readToolPayload } from "./errors"
 import type { FunctionCall, Post } from "./tools"
 
 export type ImageEndpoints = { generate: Post; edit: Post }
@@ -105,8 +105,6 @@ export async function requestImage(task: ImageTask, options: ChatRequest, endpoi
     : await endpoints.generate({ model, ...params, n: 1 })
   const payload = await readToolPayload(response, "image")
   const item = Array.isArray(payload?.data) ? payload.data[0] : undefined
-  // 先判断这一项是否被拒绝，不能把同时出现的旧图片或地址用作结果。
-  if (isCallFailure(item)) throw apiError(item, response.status, payload)
   let url: URL
   try {
     if (typeof item?.b64_json === "string" && item.b64_json) return { image: localImage(item.b64_json) }

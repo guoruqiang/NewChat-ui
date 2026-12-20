@@ -1,6 +1,6 @@
 import { ApiError, type ChatDelta, type ChatRequest } from "@/lib/types"
 import type { ImageEndpoints } from "./images"
-import { apiError, emptyResultError, isAbortError, isCallFailure, isFailure, limitError, networkError, readJson, ReportedNetworkError, responseError, type FailureFields } from "./errors"
+import { apiError, emptyResultError, isAbortError, isCallFailure, isFailure, limitError, networkError, readJson, ReportedNetworkError, responseError, toolError, type FailureFields } from "./errors"
 import { sourceLink } from "./search"
 import { readEvents } from "./sse"
 import { createToolRun, inOutputOrder, maxRounds, mergeArguments, replayCall, type Post } from "./tools"
@@ -90,7 +90,9 @@ function trackOutput(status: number) {
     const damaged = invalidType && (event.arguments !== undefined || item?.arguments !== undefined || item?.type === "function_call")
     if (!target || args || damaged) pending.push({ event, initial: previous?.arguments, damaged })
     if (item && (type === "response.output_item.added" || type === "response.output_item.done")) {
-      items.set(index ?? items.size, mergeItem(previous, item))
+      const position = index ?? items.size
+      items.set(position, mergeItem(previous, item))
+      return position
     }
   }
 
@@ -151,6 +153,18 @@ function trackSearch(tools: ReturnType<typeof createToolRun>) {
   const citationsByUrl = new Map<string, unknown>()
   let hadFailure = false
 
+  function isSearchEvent(event: Event) {
+    if (event.type?.startsWith("response.web_search_call.")) return true
+    if (!event.type?.startsWith("response.output_item.")) return false
+    // 有明确类型或编号时不能把同一位置的其他消息或函数当成检索。
+    if (event.item?.type) return event.item.type === "web_search_call"
+    const id = event.item?.id ?? event.item_id
+    const index = event.output_index
+    // added 可能先只给位置，失败时才补编号。已有其他编号的位置不能重新绑定。
+    if (id) return calls.has(id) || index !== undefined && calls.has(index)
+    return index !== undefined && (ids.has(index) || calls.has(index))
+  }
+
   function record(status: number, item?: Item, event?: Event, index = event?.output_index) {
     const explicit = item?.id ?? event?.item_id
     if (explicit && index !== undefined) {
@@ -160,14 +174,18 @@ function trackSearch(tools: ReturnType<typeof createToolRun>) {
       calls.delete(index)
     }
     const id = explicit ?? (index === undefined ? "" : ids.get(index) ?? index)
-    const state = item?.status ?? event?.status ?? event?.type?.split(".").at(-1)
+    const phase = event?.type?.split(".").at(-1)
     const failed = calls.get(id) instanceof ApiError
-    if (isFailure(item) || isFailure(event) || state && ["failed", "cancelled", "canceled", "incomplete"].includes(state)) {
+    // 失败事件可能仍带着先前的进度或完成状态。检索子项的拒绝只影响这一编号。
+    const rejected = phase === "error" || isCallFailure({ status: phase }) || isCallFailure(event)
+    const parts = rejected && !isCallFailure(item) ? [event, item] : [item, event]
+    const denied = limitError(status, parts)
+    if (denied || rejected || isCallFailure(item)) {
       hadFailure = true
-      const error = apiError(item, status, event)
+      const error = denied ?? toolError(status, parts[0], parts[1])
       if (error.serverMessage) calls.set(id, error)
       else if (!failed) calls.set(id, new ApiError("server", "搜索失败，无法确认已联网。", status))
-    } else if (state === "completed" && !failed) calls.set(id, "completed")
+    } else if (!failed && [phase, item?.status, event?.status].includes("completed")) calls.set(id, "completed")
     else if (!calls.has(id)) calls.set(id, "progress")
   }
 
@@ -206,7 +224,7 @@ function trackSearch(tools: ReturnType<typeof createToolRun>) {
     const state = calls.get(id ?? ids.get(index) ?? index)
     return state instanceof ApiError || hadFailure && state === "progress"
   }
-  return { record, citations, confirmed, error, finish, replay, failed }
+  return { isSearchEvent, record, citations, confirmed, error, finish, replay, failed }
 }
 
 export async function* streamResponses(options: ChatRequest, post: Post, search?: Post, images?: ImageEndpoints): AsyncGenerator<ChatDelta> {
@@ -237,36 +255,39 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
         const invalidType = event.type !== undefined && typeof event.type !== "string"
         if (invalidType) delete event.type
         const type = event.type
-        const hosted = type?.startsWith("response.web_search_call.") ||
-          type?.startsWith("response.output_item.") && event.item?.type === "web_search_call"
+        const hosted = searchRound.isSearchEvent(event)
         const response = event.response
-        if (!hosted) {
-          // 先保留同帧自带搜索的失败，再检查整轮限额。两者不能互相掩盖或误触发重试。
-          const layers: unknown[] = [response, event, event.item]
-          if (Array.isArray(response?.output)) {
-            for (const [index, item] of response.output.entries()) {
-              if (item?.type !== "web_search_call") layers.push(item)
-              else if (type === "response.completed" || isCallFailure(item)) searchRound.record(res.status, item, undefined, index)
-            }
+        // 检索子事件只决定该次检索是否成功，同帧的 response 仍可独立拒绝整轮对话。
+        const layers: unknown[] = [response]
+        if (hosted) {
+          const position = collected.collect(event, invalidType)
+          searchRound.record(res.status, event.item, event, position)
+        } else layers.push(event, event.item)
+        if (Array.isArray(response?.output)) {
+          for (const [index, item] of response.output.entries()) {
+            if (item?.type !== "web_search_call") layers.push(item)
+            else if (type === "response.completed" || isCallFailure(item)) searchRound.record(res.status, item, undefined, index)
           }
-          const denied = limitError(res.status, layers)
-          if (denied) throw denied
-          if (event.item?.type === "message" && isCallFailure(event.item)) throw apiError(event.item, res.status, response, event)
         }
-        collected.collect(event, invalidType)
+        const denied = limitError(res.status, layers)
+        if (denied) throw denied
+        if (!hosted) {
+          if (event.item?.type === "message" && isCallFailure(event.item)) throw apiError(event.item, res.status, response, event)
+          collected.collect(event, invalidType)
+        }
         if (isFailure(event) && !hosted || type === "error" || type === "response.failed" || isFailure(response)) {
           rejected = true
           const error = type === "response.failed" || isFailure(response)
-            ? apiError(response, res.status, event) : apiError(event, res.status)
+            ? apiError(response, res.status, hosted ? undefined : event) : apiError(event, res.status)
           if (!error.serverMessage && response?.status === "failed") {
             throw new ApiError("server", "回复未完成，已保留收到的内容。", res.status)
           }
           throw error
         }
         if (type === "response.incomplete" || type === "response.cancelled" || type === "response.canceled" ||
-            !hosted && (isCallFailure(event) || isCallFailure(response)) ||
+            !hosted && isCallFailure(event) || isCallFailure(response) ||
             type === "response.completed" && response?.status && response.status !== "completed") {
-          const error = apiError(response, res.status, event)
+          const error = apiError(response, res.status, hosted ? undefined : event)
           if (error.serverMessage) throw error
           throw new ApiError("server", "回复未完成，已保留收到的内容。", res.status)
         }
@@ -285,12 +306,9 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
         if (event.item?.type === "message") {
           for (const part of messageParts(event.item)) yield* searchRound.citations(part.annotations)
         }
-        if (hosted) {
-          searchRound.record(res.status, event.item, event)
-          if (!searching && !text) {
-            searching = true
-            yield { searching: "网页" }
-          }
+        if (hosted && !searching && !text) {
+          searching = true
+          yield { searching: "网页" }
         }
         if (searching && (text || type === "response.completed")) {
           searching = false
@@ -389,11 +407,11 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
     // store:false，只回放本次提问里续答必需的输出项，保留调用编号和加密推理状态。
     const results = calls.length ? yield* tools.execute(calls, round) : []
     for (const [index, { id, error: _error, ...item }] of output.entries()) {
-      if (item.type === "function_call") {
+      if (item.type === "function_call" || item.type === "web_search_call") {
         const { code: _code, message: _message, success: _success, ...call } = item
-        base.input.push(replayCall(call))
-      } else if (item.type === "message" && !resume || item.type === "reasoning" ||
-               item.type === "web_search_call" && !searchRound.failed(id, index)) base.input.push(item)
+        if (item.type === "function_call") base.input.push(replayCall(call))
+        else if (!searchRound.failed(id, index)) base.input.push(call)
+      } else if (item.type === "message" && !resume || item.type === "reasoning") base.input.push(item)
     }
     if (resume && hasAnswer) base.input.push(searchRound.replay(answer))
     for (const result of results) base.input.push({ type: "function_call_output", ...result })

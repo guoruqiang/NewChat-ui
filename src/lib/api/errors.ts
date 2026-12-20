@@ -35,22 +35,23 @@ function limitKind(code: string, message?: string) {
 // 保留 <temperature> 等参数占位符。网页标签、闭合标签和包含属性的标签不能作为错误说明。
 const html = /<(?:!|\/|(?:html|head|body|title|script|style|h[1-6]|p|div|table|img|a|iframe|br|span|pre)\b|[a-z][\w-]*\s+[^>]*>)/i;
 
-function errorFields(payload: unknown) {
+function errorFields(payload: unknown, keepMetadata = false) {
   const outer = typeof payload === "object" && payload !== null ? payload : {};
   const detail = "error" in outer ? outer.error : undefined;
   const inner = typeof detail === "object" && detail !== null ? detail : {};
   const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
+  const code = (value: unknown) => keepMetadata && value === 200 ? "200" : text(value);
   return {
-    errorCode: text("code" in inner && inner.code),
+    errorCode: code("code" in inner && inner.code),
     errorMessage: text("message" in inner ? inner.message : detail),
-    code: text("code" in outer && outer.code),
+    code: code("code" in outer && outer.code),
     message: text("message" in outer ? outer.message : payload),
   };
 }
 
 // 逐项优先采用显式 error 中的字段，缺失时再读取平铺字段。各层按传入顺序补全。
 export function apiError(payload: unknown, status?: number, ...fallback: unknown[]): ApiError {
-  const fields = [payload, ...fallback].map(errorFields);
+  const fields = [payload, ...fallback].map(part => errorFields(part));
   const first = (key: keyof ReturnType<typeof errorFields>) => fields.find(value => value[key])?.[key] ?? "";
   const code = first("errorCode") || first("code");
   const message = first("errorMessage") || first("message");
@@ -112,32 +113,56 @@ export function isCallFailure(value?: Pick<FailureFields, "error" | "status" | "
   return isFailure(value) || value?.status === "incomplete" || value?.status === "cancelled" || value?.status === "canceled";
 }
 
+const metadataCode = /^(?:info|ok|200|success)$/i;
+const successMessage = /^(?:ok|success|成功)[。.!！]?$/i;
+
+// 已拒绝的响应或工具中，嵌套 error 排在平铺字段前面。数字 200 和字符串 "200" 都作为元数据。
+function rejectionFields(parts: unknown[]) {
+  const fields = parts.filter(part => part && typeof part === "object" &&
+    ("code" in part || "error" in part || "message" in part && typeof part.message === "string")).map(part => errorFields(part, true));
+  if (!fields.length) return [];
+  const nested = fields.map(({ errorCode, errorMessage, code }) => ({ code: errorCode, message: errorMessage, outerCode: code }));
+  return [...nested, ...fields];
+}
+
+// 先保留与限额码对应的原文，再用其他说明补缺。元数据代码也可能带有唯一的拒绝原因。
+function rejectionMessage(all: ReturnType<typeof rejectionFields>, limit?: string) {
+  const hasDetail = (message: string) => message &&
+    !successMessage.test(message) && !/^(?:计费用量|用量|usage)[。.!！]?$/i.test(message);
+  const details = all.filter(field => hasDetail(field.message));
+  if (limit) {
+    // 同一对象的 error 只给说明时，沿用其外层限额码，仍优先于该对象的普通 message。
+    const matching = details.find(field => field.code === limit ||
+      !field.code && "outerCode" in field && field.outerCode === limit);
+    if (matching) return matching.message;
+  }
+  // 同一对象的 error.message 优先于概述。跨对象比较时才把元数据说明放在最后。
+  const reasons = details.filter(field => !("errorMessage" in field && hasDetail(field.errorMessage)));
+  return (reasons.find(field => !metadataCode.test(field.code)) ?? reasons[0])?.message;
+}
+
+export function toolError(status: number, primary: unknown, secondary?: unknown) {
+  const all = rejectionFields([primary, secondary]);
+  const code = all.find(field => field.code && !metadataCode.test(field.code))?.code;
+  return apiError({ code, message: rejectionMessage(all) }, status);
+}
+
 // 即使同帧还有可用的调用，也不能执行已被明确拒绝的请求。只看协议字段，不扫描回答和参数。
 export function limitError(status: number, parts: unknown[]) {
-  const fields = parts.filter(part => part && typeof part === "object" &&
-    ("code" in part || "error" in part || "message" in part && typeof part.message === "string")).map(errorFields);
-  if (!fields.length) return;
-  const nested = fields.map(({ errorCode: code, errorMessage: message }) => ({ code, message }));
-  const all = [...nested, ...fields];
+  const all = rejectionFields(parts);
   const limit = all.find(field => limitKind(field.code, field.message));
   if (!limit) return;
   // 单凭 P5 原句识别的拒绝，不能再把原句当成附带的成功或用量说明排除。
   if (!limitKind(limit.code)) return apiError(limit, status);
-  // 优先对应限额的说明，显式 error 可与平铺错误码互补。保留另一层的服务端原因，排除用量和成功标记。
-  const hasDetail = (field: { code: string; message: string }) => field.message && !/^(?:info|ok|200|success)$/i.test(field.code) &&
-    !/^(?:ok|success|成功)[。.!！]?$/i.test(field.message);
-  const explicit = nested.find(field => hasDetail(field) && (!field.code || field.code === limit.code));
-  const detail = explicit ?? (hasDetail(limit) ? limit : undefined) ??
-    all.find(field => !field.code && hasDetail(field)) ?? all.find(hasDetail);
-  return apiError({ code: limit.code, message: detail?.message }, status);
+  return apiError({ code: limit.code, message: rejectionMessage(all, limit.code) }, status);
 }
 
 // code 和 message 也可能出现在成功结果或用量帧中。仅在缺少有效结果时采用这份说明。
 export function emptyResultError(status: number, ...parts: unknown[]) {
   // 成功标记可能与另一层的拒绝同时出现。逐项排除它们，避免把限额错误覆盖为“成功”。
-  const fields = parts.filter(part => part && typeof part === "object").map(errorFields).map(({ code, message }) => ({
+  const fields = parts.filter(part => part && typeof part === "object").map(part => errorFields(part)).map(({ code, message }) => ({
     code: /^(?:ok|200|success)$/i.test(code) ? "" : code,
-    message: /^(?:ok|success|成功)[。.!！]?$/i.test(message) ? "" : message,
+    message: successMessage.test(message) ? "" : message,
   })).filter(field => field.code || field.message);
   if (!fields.length) return;
   // 已识别的拒绝及其说明优先于其他层的未知代码，避免在额度不足时恢复旧调用。
@@ -148,9 +173,11 @@ export function emptyResultError(status: number, ...parts: unknown[]) {
 
 export async function readToolPayload(response: Response, tool: "search" | "image" = "search") {
   const payload = await readJson(response);
-  if (isCallFailure(payload)) {
-    const first = tool === "image" && Array.isArray(payload?.data) ? payload.data[0] : undefined;
-    throw apiError(payload, response.status, typeof first === "object" ? first : undefined);
-  }
+  const first = tool === "image" && Array.isArray(payload?.data) ? payload.data[0] : undefined;
+  // 工具接口也可能在限额说明旁附带旧结果。先检查响应和当前图片项，再读取正文或下载地址。
+  const denied = limitError(response.status, [payload, first]);
+  if (denied) throw denied;
+  if (isCallFailure(payload)) throw toolError(response.status, payload, first);
+  if (isCallFailure(first)) throw toolError(response.status, first, payload);
   return payload;
 }

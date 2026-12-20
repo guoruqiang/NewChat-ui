@@ -385,6 +385,7 @@ test("图像接口返回 HTTP 200 错误时显示脱敏说明，无图片且无�
 })
 
 const denied = { code: "image_denied", message: "图像已拒绝 sk-dummy (request id: private)" }
+const responseCodes = ["200", 200, "info", "ok", "success"]
 const emptyImages = [
   { name: "仅说明", payload: { message: denied.message } },
   { name: "数组缺失", payload: denied },
@@ -404,6 +405,24 @@ const emptyImages = [
   { name: "失败项引用外层说明", payload: { data: [{ status: "failed", b64_json: png }], ...denied } },
   { name: "外层失败引用项内错误", payload: { status: "failed", data: [{ error: denied, b64_json: png }] } },
   { name: "外层失败引用项内说明", payload: { success: false, data: [{ ...denied, url: "https://images.example.test/stale" }] } },
+  { name: "外层用量与项内说明", payload: { status: "failed", code: "info", message: "系统用量", data: [{ ...denied, b64_json: png }] } },
+  { name: "项内用量与外层说明", payload: { message: denied.message, data: [{
+    status: "failed", code: 200, message: "系统用量", url: "https://images.example.test/stale",
+  }] } },
+  ...[{ code: "ok", message: "成功" }, { code: "info", message: "计费用量" }].flatMap(meta => [
+    { name: "外层失败排除旧 " + meta.code, payload: { status: "failed", ...meta, data: [{ ...denied, b64_json: png }] } },
+    { name: "项内失败排除旧 " + meta.code, payload: { ...denied, data: [{ success: false, ...meta, b64_json: png }] } },
+  ]),
+  ...responseCodes.flatMap(code => [
+    { name: "外层拒绝 " + JSON.stringify(code), payload: { status: "failed", ...denied, code, data: [{ b64_json: png }] } },
+    { name: "项内错误 " + JSON.stringify(code), payload: { data: [{ error: { ...denied, code }, b64_json: png }] } },
+    { name: "图片总错误优先于概述 " + JSON.stringify(code), payload: {
+      message: "图像出错", error: { ...denied, code }, data: [{ b64_json: png }],
+    } },
+    { name: "图片项错误优先于概述 " + JSON.stringify(code), payload: { data: [{
+      message: "图像出错", error: { ...denied, code }, url: "https://images.example.test/stale",
+    }] } },
+  ]),
 ]
 
 test.each(emptyImages)("生图与编辑的「$name」均保留 HTTP 和脱敏说明，不能展示或下载已拒绝的图像", async ({ payload }) => {
@@ -443,6 +462,63 @@ test("图片与续答携带正常状态说明，仍保留仅给图的成功响�
     expect(generate).toHaveBeenCalledOnce()
   }
 })
+
+test.each(responseCodes)("图片接口限额与说明分层时不因代码 %j 丢失原因", async code => {
+  const limit = { error: { code: "insufficient_user_quota" }, code, message: "credit exhausted sk-secret" }
+  for (const payload of [{ ...limit, data: [{ b64_json: png }] }, { data: [{ ...limit, b64_json: png }] }]) {
+    const post = vi.fn().mockResolvedValueOnce(output(draw)).mockResolvedValueOnce(output(answer))
+    const generate = vi.fn(async () => Response.json(payload))
+    const chunks = await collect(streamResponses(options(), post, undefined, { generate, edit: vi.fn() }))
+    const notice = chunks.map(c => c.activity).join("")
+    expect(notice).toMatch(/HTTP 200.*余额不足.*credit exhausted \[已隐藏\]/)
+    expect(chunks.some(chunk => chunk.image || chunk.previewUrl)).toBe(false)
+    const body = JSON.stringify(post.mock.calls[1][0])
+    expect(body).toContain("credit exhausted [已隐藏]")
+    expect(body + notice).not.toMatch(/sk-secret|iVBOR/)
+    expect(generate).toHaveBeenCalledOnce()
+  }
+})
+
+const imageLimits = ["context_length_exceeded", "insufficient_user_quota", "pre_consume_token_quota_failed"]
+  .flatMap(code => ["外层", "图片项"].map(layer => ({ code, layer })))
+  .flatMap(entry => [
+    { ...entry, form: "内容", result: { b64_json: png } },
+    { ...entry, form: "地址", result: { url: "https://images.example.test/stale" } },
+  ])
+test.each(imageLimits)(
+  "生图和编辑的「$layer」限额 $code 阻止两协议展示、下载或回传旧图片「$form」", async ({ code, layer, result }) => {
+    const download = vi.fn()
+    vi.stubGlobal("fetch", download)
+    const failure = { code, message: "拒绝旧结果 sk-leak (request id: private)" }
+    const ok = { code: "ok", message: "成功" }
+    for (const protocol of ["chat", "responses"] as const) {
+      for (const call of [draw, edit]) {
+        const request = options({ protocol, editableImages: [{ role: "user", image }] })
+        const payload = {
+          ...layer === "外层" ? failure : ok,
+          data: [{ ...result, ...layer === "图片项" ? failure : ok }],
+        }
+        const chat = protocol === "chat"
+        const stream = chat ? streamChatCompletions : streamResponses
+        const first = chat ? Response.json({ choices: [{ finish_reason: "tool_calls", message: { tool_calls: [
+          { id: call.call_id, type: "function", function: { name: call.name, arguments: call.arguments } },
+        ] } }] }) : output(call)
+        const final = chat ? Response.json({ choices: [{ message: { content: "继续回答" } }] }) : output(answer)
+        const post = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(final)
+        const endpoint = vi.fn(async () => Response.json(payload))
+        const chunks = await collect(stream(request, post, vi.fn(), { generate: endpoint, edit: endpoint }))
+        expect(download).not.toHaveBeenCalled()
+        expect(chunks.some(c => c.image || c.previewUrl)).toBe(false)
+        expect(chunks.map(c => c.activity).join("")).toMatch(/HTTP 200.*拒绝旧结果 \[已隐藏\]/)
+        const body = JSON.stringify(post.mock.calls[1][0])
+        expect(body).toContain("拒绝旧结果 [已隐藏]")
+        expect(body + JSON.stringify(chunks)).not.toMatch(/sk-leak|request id|private|images\.example|iVBOR/)
+        expect(endpoint).toHaveBeenCalledOnce()
+        expect(post).toHaveBeenCalledTimes(2)
+        expect(chunks.at(-1)).toEqual({ text: "继续回答" })
+      }
+    }
+  })
 
 test("本问生图上限以首次有效声明为准，后续同批与跨轮的更大数量不能提额", async () => {
   for (const count of [undefined, 2]) {
