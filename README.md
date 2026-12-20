@@ -36,7 +36,9 @@ Each user signs in through OAuth, a chat preset, or the API key dialog. The brow
 
 ## Docker Compose
 
-For a new deployment, copy [`.env.example`](.env.example) to `.env` and set `CHAT_API_BASE`. Run `docker compose up -d --build` and open [http://localhost:3000](http://localhost:3000). To apply changed environment variables to the existing image, run `docker compose up -d --no-build`.
+Choose one option in [docker-compose.yml](docker-compose.yml). By default, copy [`.env.example`](.env.example) to a deployment-only `.env` and set `CHAT_API_BASE`. To configure the API and OAuth inline, comment out `env_file` and uncomment the `environment` block. Keep both options free of credentials.
+
+Run `docker compose up -d --build` and open [http://localhost:3000](http://localhost:3000). To apply changed settings to the existing image, run `docker compose up -d --no-build`.
 
 With OAuth enabled and the public client ID configured, set `CHAT_OAUTH_ON_PRESET=true` to try silent sign-in once for a valid `#key={key}&url={address}` link. If it fails or takes longer than five seconds, the original preset key is used. The switch defaults to `false`. See the [deployment guide](docs/DEPLOY.md#docker-compose) for callback registration, ports and allowed origins.
 
@@ -101,7 +103,9 @@ npm run dev
 
 ### Docker Compose
 
-首次部署可将 [`.env.example`](.env.example) 复制为 `.env`，设置 `CHAT_API_BASE`。运行 `docker compose up -d --build`，打开 [http://localhost:3000](http://localhost:3000)。只改环境变量时运行 `docker compose up -d --no-build`。
+[docker-compose.yml](docker-compose.yml) 提供两种写法，任选其一。默认将 [`.env.example`](.env.example) 复制为部署专用的 `.env`，填写 `CHAT_API_BASE`。也可以注释掉 `env_file`，取消下方 `environment` 块的注释，直接填写 API 和 OAuth 设置。两种写法都只填公开信息。
+
+运行 `docker compose up -d --build`，打开 [http://localhost:3000](http://localhost:3000)。只改配置时运行 `docker compose up -d --no-build`。
 
 启用 OAuth 并填写公共客户端 ID 后，设置 `CHAT_OAUTH_ON_PRESET=true`，即可在有效的 `#key={key}&url={address}` 链接进入时先尝试一次静默授权。授权失败或 5 秒内未完成就使用原预设密钥。默认关闭。回调地址、端口和跨域设置见[部署指南](docs/DEPLOY.md#docker-compose)。
 

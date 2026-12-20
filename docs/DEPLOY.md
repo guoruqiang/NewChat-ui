@@ -30,7 +30,12 @@ oauthOnPreset: true
 
 ### Docker Compose
 
-使用 Docker 和 Compose 插件时，构建在容器内完成。在项目根目录准备好 `.env`。首次部署可复制 [英文配置示例](../.env.example)，已有配置只需补充需要的变量。以下示例让聊天预设先尝试 OAuth，部署时换成自己的 API 地址和公共客户端 ID。
+[docker-compose.yml](../docker-compose.yml) 中的两种写法任选其一。
+
+1. **使用环境文件**。默认的 `env_file: .env` 会把文件里的所有变量传入容器。从 [`.env.example`](../.env.example) 新建部署专用的 `.env`，只填写公开设置。不要复用含开发密钥的旧文件。
+2. **直接填写**。注释掉 `env_file`，取消下方 `environment` 块的注释，替换 API 地址。OAuth 默认关闭，开启时填入公共客户端 ID。其他可选变量见 [`.env.example`](../.env.example)。
+
+以下是让聊天预设优先尝试 OAuth 的环境文件示例。部署时换成自己的 API 地址和公共客户端 ID。
 
 ```dotenv
 CHAT_API_BASE=https://api.example.com
@@ -49,7 +54,6 @@ docker compose ps
 
 打开 [http://localhost:3000](http://localhost:3000)。`NEW_CHAT_PORT` 指定宿主机端口，容器内固定为 3000。`NEW_CHAT_IMAGE` 默认为 `new-chat:latest`。只需打包镜像时运行 `docker build -t new-chat:latest .`。
 
-- Compose 自动从项目根目录的 `.env` 和当前终端读取[清单](../docker-compose.yml)中的变量，终端的同名变量优先。用独立配置文件时，可运行 `docker compose --env-file ./chat.env up -d --build`。
 - 仅更改环境变量时运行 `docker compose up -d --no-build`。只修改了挂载的 `public/config.json` 时加上 `--force-recreate`，让容器重新生成配置。更新前端源码后再用 `--build`。
 - 容器以普通用户运行。启动时读取只读的 `/app/dist/config.json`，用公开变量覆盖对应字段，生成浏览器可见的 `/config.json`。部署配置只填公开信息，包括公共客户端 ID。请勿在 `.env` 或 `config.json` 中填写 API 密钥或 OAuth 客户端密钥。
 - 每位用户通过 OAuth 获取自己的聊天密钥，也可以从控制台预设进入或手动输入密钥。密钥由用户浏览器的 `localStorage` 保存，直接用于访问配置的聊天接口。聊天容器只提供静态文件。

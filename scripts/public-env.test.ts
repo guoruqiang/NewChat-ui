@@ -3,18 +3,34 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { join, resolve } from "node:path"
 import { parseEnv } from "node:util"
 import { expect, test } from "vitest"
+import { parse } from "yaml"
 import { parseSite } from "../src/config/site.ts"
 import { mergePublicConfig } from "./public-config.ts"
 import { readPublicEnv } from "./public-env.ts"
 
-test("示例列出全部公开变量，Compose 不传开发密钥或整个环境文件", () => {
-  const example = readFileSync(".env.example", "utf8")
+test("同一份 Compose 配置默认引用 .env，也可切换为四项公开设置", () => {
   const compose = readFileSync("docker-compose.yml", "utf8")
+  const { env_file, environment, ...service } = parse(compose).services["new-chat"]
+  expect(env_file).toBe(".env")
+  expect(environment).toBeUndefined()
+
+  const inline = compose.replace("env_file: .env", "# env_file: .env")
+    .replace(/^    # (environment:|  CHAT_)/gm, "    $1")
+  expect(parse(inline).services["new-chat"]).toEqual({
+    ...service,
+    environment: {
+      CHAT_API_BASE: "https://api.example.com",
+      CHAT_OAUTH_ENABLED: "false",
+      CHAT_OAUTH_CLIENT_ID: "",
+      CHAT_OAUTH_ON_PRESET: "false",
+    },
+  })
+  expect(compose).not.toMatch(/CHAT_API_KEY|CLIENT_SECRET/)
+})
+
+test("部署示例只配置公开设置，运行时忽略密钥变量", () => {
+  const example = readFileSync(".env.example", "utf8")
   const template = parseEnv(example)
-  const publicNames = Object.keys(template).filter(name => name.startsWith("CHAT_"))
-  const forwarded = Array.from(compose.matchAll(/^\s+- (CHAT_\w+)$/gm), match => match[1])
-  expect(forwarded.sort()).toEqual(publicNames.sort())
-  expect(compose).not.toMatch(/env_file:|CHAT_API_KEY|CLIENT_SECRET/)
   expect(example).not.toMatch(/CHAT_API_KEY|CLIENT_SECRET/)
   expect(template.CHAT_OAUTH_ON_PRESET).toBe("false")
   expect(readPublicEnv({ CHAT_API_KEY: "sk-local", CHAT_OAUTH_CLIENT_SECRET: "private" })).toEqual({})

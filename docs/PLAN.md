@@ -56,6 +56,7 @@ F 通用化（1 个 AI）  站点配置、独立部署、界面和文档
 | AB | 开发环境、对话布局和站点图标修复 | Z AA | Codex | 待合并 |
 | AD | 附件超限提示写明文件名并及时清除 | AC | Claude | 待合并 |
 | AF | 聊天预设优先尝试 OAuth 与 Docker 部署 | G I J N O U AB | Codex | 待合并 |
+| AG | 简化 Compose 配置与镜像发布流程 | AF | Codex | 待合并 |
 
 T0 到 Q 已合并进 `main`。
 
@@ -233,6 +234,12 @@ T0 到 Q 已合并进 `main`。
 - **独占路径**　`src/features/auth/`、`src/config/site*`、`src/main.tsx`、`scripts/` 中的开发配置、公开配置、构建校验与手动验收配置读取、`vite.config.ts`、两个配置示例、`public/config.json`、Git 和 Docker 忽略规则、Dockerfile、Compose、`deploy/`、YAML 开发依赖及锁文件、相关测试、协作规则中的配置约定、README、项目书、部署指南、本任务卡和 `docs/handoff/AF.md`。
 - **目标**　通过默认关闭的开关控制有效聊天预设进入时优先尝试 OAuth，失败自动使用原预设登录。开发只读 `config.yml`，保留本机开发密钥和预设测试入口。`.env` 只用于 Docker Compose，镜像和公开配置不含密钥。
 - **验收**　模拟成功、失败、超时、关闭开关、无效链接、刷新和切换账号。验证容器配置与回调路由，按发布要求只检查本次改动，记录镜像构建的实际验证范围。
+
+### AG 简化 Compose 配置与镜像发布流程
+
+- **独占路径**　`docker-compose.yml`、`.github/workflows/`、`scripts/public-env.test.ts`、`package.json` 和锁文件的版本号、README、部署指南、本任务卡和 `docs/handoff/AG.md`。
+- **目标**　在同一份 Compose 文件中提供引用部署环境文件和直接填写必要变量两种用法。完整变量见 `.env.example`。GitHub Actions 仅保留 Docker 发布工作流。
+- **验收**　用模拟配置分别验证两种写法，不读取本机 `.env`。确认仅保留原有的镜像构建和推送工作流，发布 `v0.1.1`。
 
 ## 5. 发布前核对
 
