@@ -3,7 +3,7 @@ import { gzipSync } from "node:zlib"
 import type { Plugin, Rolldown } from "vite"
 import { readPublicConfig } from "./public-config.ts"
 
-const libraries = ["katex", "shiki", "react-shiki", "beautiful-mermaid", "pdfjs-dist", "mammoth"]
+const libraries = ["katex", "shiki", "react-shiki", "beautiful-mermaid", "pdfjs-dist", "mammoth", "jszip", "parse5"]
 const limit = 450_000 // 与 Vite 体积报告一致，1 kB = 1000 字节。
 type Script = Pick<Rolldown.OutputChunk, "fileName" | "code" | "isEntry" | "imports">
 
@@ -45,6 +45,32 @@ export function checkInitialScripts(chunks: Script[]) {
   return { initial, bytes }
 }
 
+// 模块路径不依赖构建产物的文件名。检查入口和所有间接静态依赖，也检查功能模块确实参与了本次构建。
+const features = [
+  "i18n/en.ts", "runtime/tasks/engine.ts", "features/artifacts/workspace.tsx",
+  "features/artifacts/code/review.tsx", "features/artifacts/code/preview.ts",
+  ...["generate", "package", "word", "presentation", "workbook"].map(part => "features/artifacts/office/" + part + ".ts"),
+]
+
+export function checkLazyModules(chunks: Pick<Rolldown.OutputChunk, "fileName" | "moduleIds">[], initial: ReadonlySet<string>) {
+  const expected = [
+    ...libraries.map(library => "node_modules/" + library + "/"),
+    ...features.map(feature => "src/" + feature),
+  ]
+  const missing = new Set(expected)
+  for (const chunk of chunks) {
+    for (const id of chunk.moduleIds) {
+      const name = id.replaceAll("\\", "/")
+      for (const pattern of expected) {
+        if (!name.includes(pattern)) continue
+        missing.delete(pattern)
+        if (initial.has(chunk.fileName)) throw new Error(`${pattern} 被打进首屏文件 ${chunk.fileName}。`)
+      }
+    }
+  }
+  if (missing.size) throw new Error(`构建结果中未找到 ${[...missing].join("、")}。`)
+}
+
 // 同时检查模块清单，防止按需加载的库被内联进入口或公共依赖。
 export const verifyBuild: Plugin = {
   name: "verify-content-build",
@@ -60,15 +86,7 @@ export const verifyBuild: Plugin = {
       checkSourceModuleIds(chunks, path.resolve(import.meta.dirname, "../src"))
       const { initial, bytes } = checkInitialScripts(chunks)
       this.info(`首屏 JS gzip 后 ${(bytes / 1000).toFixed(2)} kB，上限 ${limit / 1000} kB。`)
-      for (const library of libraries) {
-        const files = chunks.filter((chunk) =>
-          chunk.moduleIds.some((id) => id.replaceAll("\\", "/").includes(`node_modules/${library}/`)),
-        )
-        if (!files.length) this.error(`构建结果中未找到 ${library}。`)
-        for (const file of files) {
-          if (initial.has(file.fileName)) this.error(`${library} 被打进首屏文件 ${file.fileName}。`)
-        }
-      }
+      checkLazyModules(chunks, initial)
     },
   },
 }

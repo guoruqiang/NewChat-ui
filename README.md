@@ -13,7 +13,19 @@ A standalone web chat client for **New API**. It runs in the browser and connect
 - Organize chats into local projects with shared instructions and documents, reuse attachments from the library, or open a temporary chat.
 - Use presets for writing, translation, coding, and explanations, or set your own system prompt, temperature, and context length.
 - View Markdown, syntax-highlighted code, math, and Mermaid diagrams. Attach images, PDF, DOCX, text, Markdown, CSV, or source files.
-- Search local conversations, export a conversation as Markdown, check your balance, and switch between light and dark themes. The interface is in Simplified Chinese.
+- Search local conversations, export a conversation as Markdown, check your balance, and switch between light and dark themes. The first visit uses Simplified Chinese. Choose **设置 → 通用 → 语言 → English** to switch. The site remembers your choice in this browser. Changing languages leaves model instructions, answers, and filenames intact.
+
+## Chat, work, and code
+
+New conversations start in **Chat**. For a model that supports tools, use the **+** menu to select **Work** or **Code** for the current chat. Reopening a chat restores its mode. Stop an active response before switching. A channel that rejects a tool call shows its error. You can switch back to Chat.
+
+- **Work** can split a task across up to three concurrent read-only subagents. Expand progress to inspect their findings, pause, add instructions, or stop an assignment. **Update this task** applies to the current run. **Queue as next question** waits for it to finish.
+- Open a generated file to edit, copy, download, request a revision of a selected version, or restore an earlier one. Preview reports, tables, and slide outlines before exporting DOCX, XLSX, or PPTX locally. Each file version and generated Office file is limited to 2 MiB. Keep the Markdown or CSV draft if export fails.
+- **Code** reviews the source files you attach to that request. Accept or discard changes per file and undo decisions. Check HTML and CSS in a static preview with scripts and external resources disabled. Download the accepted files or all copies as a ZIP. Originals remain unchanged. The app does not run code or tests.
+
+Tasks can make multiple billable model requests. Keep this tab open. If interrupted, reopen the chat, review the last saved step, and confirm before resuming. Resuming can use more credits. Temporary chats keep files and progress only in memory. Backups restore task history for reading and preserve file versions and review decisions. They cannot resume a task or grant approval.
+
+In **Settings → General**, you can independently turn off Work mode, Coding mode, Subagents, or Office export. Saved files remain accessible. See the [deployment and rollback guide](docs/DEPLOY.md).
 
 ## Get started
 
@@ -28,8 +40,8 @@ The welcome screen and automated tests work without a token. To send messages, c
 
 1. Copy [config.example.yml](config.example.yml) to `config.yml` for local development. For a deployed static site, edit `config.json` at its root. Set `apiBase` to the New API root without `/v1`. Leave it empty for a same-origin API.
 2. The New API homepage (`loginUrl`) and OAuth server (`oauthBase`) each default to `apiBase`. Override either address independently. To enable OAuth, set `oauthEnabled` and `oauthClientId`. See the [deployment guide](docs/DEPLOY.md). Set `consoleUrl` to add a billing link.
-3. Click **登录** or **选择模型** to open the sign-in dialog. Guests also see it when they try to send a message. The first button opens OAuth when enabled or the New API homepage otherwise. Customize **使用 New API 登录** with `loginLabel` or `CHAT_LOGIN_LABEL` in Docker. When OAuth is off and the homepage points back to the chat page, only API key sign-in appears.
-4. Enter an API key in the dialog or use a `#key={key}&url={address}` chat preset. Enable `allowApiBaseEdit` to let users change the API root. To replace a key later, open **设置 → 账户 → 更换 API 密钥** from the sidebar account menu. **模型** manages models and **数据** handles conversation import and export.
+3. Click **Log in** or **Select model** to open the sign-in dialog. Guests also see it when they try to send a message. The first button opens OAuth when enabled or the New API homepage otherwise. Customize **Log in with New API** with `loginLabel` or `CHAT_LOGIN_LABEL` in Docker. When OAuth is off and the homepage points back to the chat page, only API key sign-in appears.
+4. Enter an API key in the dialog or use a `#key={key}&url={address}` chat preset. Enable `allowApiBaseEdit` to let users change the API root. To replace a key later, open **Settings → Account → Change API key** from the sidebar account menu. **Models** manages models and **Data** handles conversation import and export.
 
 To test a preset locally, set `apiBase` and the optional `apiKey` in `config.yml`, restart `npm run dev` and open the printed `/dev-login` link on the same machine. With OAuth configured, set `oauthOnPreset: true` to try it first. The key is excluded from `/config.json`. Git and Docker exclude `config.yml`. Only Docker Compose uses `.env`.
 
@@ -58,15 +70,15 @@ Browser tests use the installed Chrome on Windows. On other platforms, run `npx 
 
 ## Data and attachments
 
-OAuth sign-in prefers your last manual choice, then a key with only GPT chat models, then a mixed list with GPT, then any other usable key. Switch keys in **设置 → 账户 → 当前密钥**. Switching refreshes models and quota. Only the active key is saved by default. Enable **在此设备记住全部密钥** on a private device to keep all keys across reloads. Signing out removes the saved keys.
+OAuth sign-in prefers your last manual choice, then a key with only GPT chat models, then a mixed list with GPT, then any other usable key. Switch keys in **Settings → Account → Current key**. Switching refreshes models and quota. Only the active key is saved by default. Enable **Remember all keys on this device** on a private device to keep all keys across reloads. Signing out removes the saved keys.
 
-The browser stores keys and per-key model lists in `localStorage` and conversations in IndexedDB. Verified OAuth users share history across their keys on the same service. Manual sign-in and sessions without a verified user ID keep history separate per key. Refresh models in **设置 → 模型**. JSON backups include projects, conversation branches, and processed attachments. Imports append new records. Review and save imported projects to enable their instructions and documents. Signing out keeps local history unless you choose to clear it.
+The browser stores keys and per-key model lists in `localStorage` and conversations in IndexedDB. Verified OAuth users share history across their keys on the same service. Manual sign-in and sessions without a verified user ID keep history separate per key. Refresh models in **Settings → Models**. JSON backups include projects, conversation branches, and processed attachments. Imports append new records. Review and save imported projects to enable their instructions and documents. Signing out keeps local history unless you choose to clear it.
 
-The browser posts to `/v1/responses` with `store: false`. If a channel requires `/v1/chat/completions`, switch that model in **设置 → 模型**. Requests are never automatically retried on the other endpoint. Project instructions and extracted document text accompany each project question. Temporary chats stay out of the local history and backups. Check the data retention policies of New API and your provider.
+The browser posts to `/v1/responses` with `store: false`. If a channel requires `/v1/chat/completions`, switch that model in **Settings → Models**. Requests are never automatically retried on the other endpoint. Project instructions and extracted document text accompany each project question. Temporary chats stay out of the local history and backups. Check the data retention policies of New API and your provider.
 
-By default, the picker hides GPT versions below 6.0 and the `codex-auto-review` and `gpt-reserve` families. Adjust these filters in **设置 → 模型**. The browser remembers your choices for each account. If the filters hide every enabled model, click **显示已过滤的模型** to clear them.
+By default, the picker hides GPT versions below 6.0 and the `codex-auto-review` and `gpt-reserve` families. Adjust these filters in **Settings → Models**. The browser remembers your choices for each account. If the filters hide every enabled model, click **Show filtered models** to clear them.
 
-The browser extracts up to 60,000 characters per document and resizes images to at most 2,048 pixels on the longest side. It sends the processed content with your message. For scanned PDFs, convert the pages to images and select an image-capable model.
+The shipped configuration extracts up to 400,000 characters per document (`maxDocumentChars`). Images are resized to at most 2,048 pixels on the longest side. An image-capable model can receive rendered pages from scanned PDFs within the configured limits. Processed attachments accompany your message.
 
 [Architecture](docs/PROJECT.md) · [Work plan](docs/PLAN.md) · [Contributing](AGENTS.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
@@ -85,7 +97,19 @@ New API Chat 是配合 **New API** 使用的独立网页对话客户端。浏览
 - 按项目管理对话、指令和文件，从资料库复用附件，或打开临时聊天。
 - 使用论文润色、中英翻译、代码助手和概念讲解预设，也可以自定义系统提示词、温度和上下文条数。
 - 查看 Markdown、代码高亮、数学公式和 Mermaid 图表，添加图片、PDF、DOCX、文本、Markdown、CSV 和代码文件。
-- 搜索本机记录、将对话导出为 Markdown、查看余额、切换明暗主题。界面采用简体中文。
+- 搜索本机记录、将对话导出为 Markdown、查看余额、切换明暗主题。首次打开使用简体中文，可在「设置 → 通用 → 语言」选择 English。本站在当前浏览器记住选择。切换语言保留提示词、回答和文件名原文。
+
+### 聊天、工作和编程
+
+新对话默认使用「聊天」。选择支持工具调用的模型后，在输入框的「＋」里选择「工作」或「编程」，重开该对话时沿用上次的选择。回复中需要切换模式时，先停止当前回复。若渠道拒绝工具调用，可查看接口说明，切回聊天。
+
+- **工作**可以同时分派最多 3 项只读分析。展开进度可查看各项结果，暂停、补充要求或单独停止。「补充当前任务」影响后续步骤，「排队作为下一问」会等本轮结束。
+- 点开成果可编辑、复制、下载、指定版本让模型修订，也可恢复旧版。报告、表格、演示大纲可先预览，再由浏览器导出 DOCX、XLSX、PPTX。单个文件版本与导出的办公文件各限 2 MiB，导出失败时可先下载 Markdown 或 CSV 编辑稿。
+- **编程**按本轮选中的代码文件提出建议。逐个文件接受、放弃或撤销决定，在禁用脚本和外部资源的静态预览中核对 HTML 和 CSS。可打包已接受的文件，或下载全部副本。上传原件保持不变。应用不运行代码或测试。
+
+任务可多次调用模型并额外消耗额度。执行期间请保持页面打开。中断后重开会话，核对已保存步骤，确认后再继续，恢复可能再次消耗额度。临时聊天的进度和文件只留在内存。备份恢复后可阅读任务记录，查看文件版本和审查决定。原任务不会继续执行，旧审批失效。
+
+可在「设置 → 通用」单独停用工作模式、编程模式、子智能体或办公文件导出。已保存的成果仍可打开。备份与回退步骤见[部署指南](docs/DEPLOY.md)。
 
 ### 本地运行与接入
 
@@ -138,6 +162,6 @@ OAuth 登录优先使用上次手选的密钥。首次登录或手选密钥不�
 
 模型列表默认隐藏低于 GPT-6.0 的版本，以及 `codex-auto-review` 和 `gpt-reserve` 系列。在「设置 → 模型」中可以调整这两项规则，浏览器会按账号记住选择。已添加的模型全部被过滤时，点击「显示已过滤的模型」即可取消过滤。
 
-浏览器先处理附件，再将提取出的文字或缩放后的图片随消息发送。每份文档最多提取前 60,000 个字符，图片长边不超过 2,048 像素。扫描版 PDF 可先转成图片，再选择支持图片的模型发送。
+浏览器先处理附件，再将提取出的文字或缩放后的图片随消息发送。随仓库提供的配置每份文档最多提取前 400,000 个字符（`maxDocumentChars`），图片长边不超过 2,048 像素。使用支持图片的模型时，可按站点上限将扫描版 PDF 的页面转成图片发送。
 
 [项目架构](docs/PROJECT.md) · [工作计划](docs/PLAN.md) · [协作规则](AGENTS.md) · [第三方声明](THIRD_PARTY_NOTICES.md)
