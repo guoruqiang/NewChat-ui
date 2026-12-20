@@ -1,42 +1,56 @@
 import { useState } from "react"
-import { useAuiState } from "@assistant-ui/react"
+import { useAui, useAuiState } from "@assistant-ui/react"
 import { number, useT, type Phrase } from "@/i18n"
 import { activity } from "@/i18n/notices"
 import type { TaskState } from "@/runtime/tasks/state"
 import { RunActivity, type RunActivityEntry } from "./run-activity"
 import { AgentPlan, phases } from "./agent-plan"
+import { AgentStatus } from "./agent-status.aui"
+import { ApprovalCard } from "./approval-card"
+import { activeTask } from "@/runtime/tasks/active"
+import { getSession } from "@/lib/api/session"
+import { stopCurrentTask } from "./task-controls"
 
 const labels = {
-  spawn_agent: "分派任务", send_input: "补充指令", wait_agent: "等待结果", close_agent: "停止子任务",
+  request_user_input: "向你提问", spawn_agent: "分派任务", send_input: "补充指令", wait_agent: "等待结果", close_agent: "停止子任务",
   update_plan: "更新计划", calculate: "计算器", count_text: "字数统计", web_run: "搜索网页",
   generate_image: "创建图像", edit_image: "创建图像",
 } as const satisfies Record<string, Phrase>
 
 export default function TaskActivity({ data }: { data: unknown }) {
   const t = useT()
+  const aui = useAui()
   const [open, setOpen] = useState(false)
   const active = useAuiState(s => s.message.status?.type === "running")
   const task = data as TaskState
   const { steps, calls, events } = task
+  const live = active && activeTask(task.id, getSession())
   const phase = !active && !task.ended ? "interrupted" : task.phase
   const running = phase === "running"
   const completed = steps.filter(s => s.phase === "completed").length
   const current = running && steps.find(s => s.phase === "running")?.title
   const entries: RunActivityEntry[] = []
   if (steps.length) entries.push({ id: "plan", kind: "commentary", label: "", content: <AgentPlan steps={steps} running={running} /> })
+  if (task.agents.length) entries.push({ id: "agents", kind: "tool", label: "", content: <AgentStatus task={task} /> })
   for (const [index, event] of events.entries()) {
     const id = String(index)
     if (event.kind === "note" && event.text) {
       entries.push({ id, kind: "commentary", label: "", content: <p className="whitespace-pre-wrap">{activity(event.text)}</p> })
     }
+    if ((event.kind === "supplement" || event.kind === "question" || event.kind === "answer") && event.text) {
+      const label = event.kind === "supplement" ? t("你已补充") : event.kind === "question" ? t("向你提问") : t("你已答复")
+      entries.push({ id, kind: "commentary", label: "", content:
+        <p className="whitespace-pre-wrap"><span className="text-muted-foreground">{label} · </span>
+          {event.kind === "answer" ? activity(event.text) : event.text}</p> })
+    }
     if (event.kind !== "call") continue
     const call = calls.find(c => c.id === event.callId)
-    if (!call) continue
+    if (!call || ["spawn_agent", "wait_agent", "request_user_input"].includes(call.name) && call.phase !== "failed") continue
     const name = Object.hasOwn(labels, call.name) ? t(labels[call.name as keyof typeof labels]) : call.name
     entries.push({ id, kind: "tool", label: "", content:
       <div className="flex min-w-0 flex-col gap-1">
         <span>{name} · {t(phases[call.phase])}</span>
-        {call.output && <p className="text-muted-foreground max-h-44 overflow-auto whitespace-pre-wrap text-xs">{activity(call.output)}</p>}
+        {call.output && call.name !== "wait_agent" && <p className="text-muted-foreground max-h-44 overflow-auto whitespace-pre-wrap text-xs">{activity(call.output)}</p>}
       </div>,
     })
   }
@@ -47,6 +61,16 @@ export default function TaskActivity({ data }: { data: unknown }) {
   const duration = task.ended && task.ended - task.started >= 1000 ? t("用时 {seconds} 秒", { seconds: number(Math.max(0, Math.round((task.ended - task.started) / 100) / 10)) }) : undefined
   return <RunActivity className="mb-2" status={status} statusLabel={label} open={open} onOpenChange={setOpen}
     durationLabel={duration} entries={entries}
-    attention={task.ended && steps.length > completed
-      ? <p className="text-muted-foreground text-sm">{t("还有 {n} 步未完成", { n: steps.length - completed })}</p> : null} />
+    attention={<>
+      {task.ended && steps.length > completed && <p className="text-muted-foreground text-sm">{t("还有 {n} 步未完成", { n: steps.length - completed })}</p>}
+      {live && task.question && <ApprovalCard key={task.question.id} taskId={task.id} question={task.question} />}
+      {live && !task.ended && <div className="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">
+        {!task.question && <button type="button" className="hover:bg-muted rounded-full border px-3 py-2"
+          onClick={() => phase === "paused" ? live.interaction.resume() : live.interaction.pause()}>
+          {t(phase === "paused" ? "继续任务" : "暂停任务")}
+        </button>}
+        <button type="button" className="hover:bg-muted rounded-full px-3 py-2" onClick={() => stopCurrentTask(aui, task.id)}>{t("全部停止")}</button>
+        {phase === "paused" && task.inFlight > 0 && <span>{t("仍有 {n} 个请求在途", { n: task.inFlight })}</span>}
+      </div>}
+    </>} />
 }

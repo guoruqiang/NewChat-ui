@@ -7,6 +7,8 @@ import { previewNotice, rememberPreview } from "@/lib/api/image-preview"
 import { featureEnabled } from "@/lib/chat-options"
 import { agentTools, delegation, taskCallPart } from "./agent-tools"
 import { Scheduler } from "./scheduler"
+import { register } from "./active"
+import { askUser, Interaction } from "./interaction"
 import { Driver } from "./driver"
 import { applyPlan, invalid, updatePlan, workPrompt } from "./plan"
 import {
@@ -20,6 +22,7 @@ export class Task {
   private readonly controller = new AbortController()
   readonly signal: AbortSignal
   readonly scheduler: Scheduler
+  readonly interaction: Interaction
   private readonly agents = featureEnabled("agents")
   private readonly changed: () => void
   private readonly extra: ThreadAssistantMessagePart[] = []
@@ -31,9 +34,10 @@ export class Task {
     this.changed = changed
     this.signal = AbortSignal.any([input.request.signal, this.controller.signal])
     this.scheduler = new Scheduler(input, this.state, {
-      signal: this.signal, check: () => this.check(), changed, searchAllowed: () => true,
+      signal: this.signal, check: () => this.check(), changed, allowed: name => this.interaction.allowed(name),
       fatal: error => this.controller.abort(error),
     })
+    this.interaction = new Interaction(input, this.state, this.scheduler, this.signal, changed)
   }
 
   stop() {
@@ -41,6 +45,7 @@ export class Task {
   }
 
   async check() {
+    await this.interaction.ready()
     this.signal.throwIfAborted()
     if (getSession() !== this.input.session) throw new DOMException("会话已切换", "AbortError")
     if (Date.now() - this.state.started >= limits.taskMs) throw budgetError()
@@ -70,7 +75,8 @@ export class Task {
       ...this.state.calls.map(call => taskCallPart(call, this.state.agents)), ...this.extra,
     ]
     if (this.answer) content.push({ type: "text", text: clean(this.answer, this.input.session) })
-    return { content }
+    return this.state.phase === "cancelled"
+      ? { content, status: { type: "incomplete", reason: "cancelled" } } : { content }
   }
 
   async run() {
@@ -79,13 +85,14 @@ export class Task {
     const deadline = setTimeout(() => this.controller.abort(budgetError()), limits.taskMs)
     const options = { ...request, signal: this.signal }
     const driver = new Driver(state, session, options, {
-      declarations: [updatePlan, ...(this.agents ? agentTools : [])],
+      declarations: [updatePlan, askUser, ...(this.agents ? agentTools : [])],
       invoke: async (name, args, call) => name === updatePlan.name ? applyPlan(state, args)
+        : name === askUser.name ? this.interaction.ask(args, call)
         : this.agents ? this.scheduler.invoke(name, args, call) : invalid(),
       check: () => this.check(),
       report: delta => this.report(delta),
       changed: call => {
-        if (!call) return
+        if (!call) return this.changed()
         const kind = !call.ended ? "call" : call.name === updatePlan.name && call.phase === "completed" ? "plan" : "result"
         this.event({ kind, callId: call.id, stepId: call.stepId })
       },
@@ -94,9 +101,14 @@ export class Task {
         this.answer = ""
         this.event({ kind: "request" })
       },
-      review: () => this.scheduler.review(),
-      instructions: () => this.scheduler.instructions(),
-      searchAllowed: () => true,
+      review: async () => {
+        await this.check()
+        const review = await this.scheduler.review()
+        await this.check()
+        return review || this.interaction.pending
+      },
+      instructions: () => [...this.scheduler.instructions(), ...this.interaction.instructions()],
+      allowed: name => this.interaction.allowed(name),
     })
     let phase: Phase = "completed"
     let failure: unknown
@@ -128,6 +140,7 @@ export class Task {
         failure = error
       }
     } finally {
+      this.interaction.dispose()
       this.scheduler.closeAll()
       driver.stopTimer()
       clearTimeout(deadline)
@@ -145,6 +158,7 @@ export async function* runTask(input: TaskInput): AsyncGenerator<ChatModelRunRes
   let error: unknown
   let wake: (() => void) | undefined
   const task = new Task(input, () => { dirty = true; wake?.() })
+  const unregister = register(task)
   const pending = task.run().catch(reason => { error = reason }).finally(() => { done = true; wake?.() })
   try {
     while (!done || dirty) {
@@ -157,6 +171,7 @@ export async function* runTask(input: TaskInput): AsyncGenerator<ChatModelRunRes
     }
     if (error) throw error
   } finally {
+    unregister()
     task.stop()
     await pending
   }

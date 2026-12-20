@@ -14,7 +14,7 @@ type Hooks = {
   signal: AbortSignal
   check(): Promise<void>
   changed(): void
-  searchAllowed(): boolean
+  allowed(name: string): boolean
   fatal(error: ApiError): void
 }
 
@@ -75,6 +75,7 @@ export class Scheduler {
     if (this.closed || this.jobs.size >= limits.agents) return invalid(badId)
     const sources = args.source_ids ?? []
     if (!strings(sources) || sources.some(id => !this.materials.some(m => m.id === id))) return invalid("未授权的资料编号。")
+    if (!this.hooks.allowed("project") && sources.some(id => Number(id.slice(1)) > (this.input.messages.at(-1)?.attachments?.length ?? 0))) return invalid("未授权的资料编号。")
     if (!instruction(args.task) || args.web !== undefined && typeof args.web !== "boolean") return invalid()
     const id = "A" + (this.state.agents.length + 1)
     const agent: Agent = {
@@ -83,8 +84,9 @@ export class Scheduler {
     }
     let resolve!: () => void
     const done = new Promise<void>(complete => { resolve = complete })
+    agent.inputs = this.state.events.flatMap(e => e.kind === "supplement" && e.text ? [e.text] : [])
     const job: Job = { agent, controller: new AbortController(), web: args.web === true,
-      pending: [], delivered: false, done, resolve }
+      pending: [...agent.inputs], delivered: false, done, resolve }
     this.jobs.set(id, job)
     this.state.agents.push(agent)
     this.queue.push(job)
@@ -201,7 +203,7 @@ export class Scheduler {
       openRound: () => { agent.answer = ""; this.hooks.changed() },
       review: async () => !!job.pending.length,
       instructions: () => job.pending.splice(0),
-      searchAllowed: () => web && this.hooks.searchAllowed(),
+      allowed: name => (name !== "web_run" || web) && this.hooks.allowed(name),
     }, agent.calls)
     try {
       await this.hooks.check()

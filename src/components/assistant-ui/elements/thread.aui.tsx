@@ -29,7 +29,7 @@ import {
   SquareIcon,
   Volume2,
 } from "lucide-react"
-import { useRef, useState, type FC } from "react"
+import { lazy, Suspense, useRef, useState, type FC } from "react"
 import { ContextConfirm } from "@/components/layout/context-confirm"
 import { useContextCheck } from "@/components/layout/use-context-check"
 import { ChatError, LoginExpired } from "@/components/layout/chat-error"
@@ -48,6 +48,9 @@ import { visibleText } from "./citations"
 import { AssistantParts } from "./message-parts"
 import { TooltipIconButton } from "./tooltip-icon-button"
 import { useSwitchInput } from "./thread-switch"
+import { useRunningTask, stopCurrentTask } from "./task-controls"
+
+const MessageQueue = lazy(() => import("./message-queue"))
 
 type ThreadProps = { signedIn: boolean; expired?: boolean; temporary?: boolean }
 
@@ -121,6 +124,7 @@ function Composer({ signedIn }: { signedIn: boolean }) {
   const t = useT()
   const aui = useAui()
   const check = useContextCheck("send")
+  const task = useRunningTask()
   const login = useLogin()
   const input = useRef<HTMLTextAreaElement>(null)
   const { inputProps, deferSubmit } = useSwitchInput(input)
@@ -130,6 +134,7 @@ function Composer({ signedIn }: { signedIn: boolean }) {
   // 回车走表单，发送按钮直接调用 composer。原样重发失败的提问时，复用原消息与附件。
   function beforeSend(event: React.SyntheticEvent) {
     if (deferSubmit(event)) return
+    if (task) { event.preventDefault(); return }
     if (!signedIn || !modelReady) {
       event.preventDefault()
       if (!signedIn && aui.composer.getState().text.trim()) login()
@@ -143,6 +148,7 @@ function Composer({ signedIn }: { signedIn: boolean }) {
         onSubmit={beforeSend}
         className="chat-composer group/composer flex w-full flex-col rounded-[28px] border border-[#e5e5e5] bg-white px-2 py-2 focus-within:border-[#d0d0d0] data-[dragging=true]:border-dashed data-[dragging=true]:border-foreground/60 dark:border-transparent dark:bg-[#212121] dark:focus-within:border-transparent"
       >
+        {task && <Suspense><MessageQueue task={task} disabled={!modelReady} /></Suspense>}
         <ComposerAttachments />
         {signedIn && <ComposerMode />}
         <div className="flex items-end gap-1">
@@ -152,6 +158,7 @@ function Composer({ signedIn }: { signedIn: boolean }) {
             ref={input}
             autoFocus
             data-chat-input
+            submitMode={task ? "none" : undefined}
             placeholder={t("输入问题")}
             aria-label={t("输入问题")}
             rows={1}
@@ -201,9 +208,13 @@ function ComposerPrimaryAction({ signedIn, modelReady, beforeSend }: {
   beforeSend(event: React.SyntheticEvent): void
 }) {
   const t = useT()
+  const aui = useAui()
+  const task = useRunningTask()
   const running = useAuiState((s) => s.thread.isRunning || !!s.composer.submission)
   const empty = useAuiState((s) => !s.composer.text.trim() && s.composer.attachments.length === 0)
   const dictating = useAuiState((s) => s.composer.dictation != null)
+  if (running && task) return <button className={primaryAction} type="button" aria-label={t("停止生成")}
+    onClick={() => stopCurrentTask(aui, task.id)}><div className="size-2.5 rounded-[2px] bg-current" /></button>
   if (running) {
     return (
       <ComposerPrimitive.Cancel className={primaryAction} aria-label={t("停止生成")}>

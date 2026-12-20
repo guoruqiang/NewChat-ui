@@ -3,6 +3,7 @@ import {
   AssistantRuntimeProvider,
   InMemoryThreadListAdapter,
   useAui,
+  useAuiState,
   useRuntimeAdapters,
   useLocalRuntime,
   useRemoteThreadListRuntime,
@@ -20,7 +21,7 @@ import { RestoreDraft } from "@/features/auth/restore-draft"
 import { useVisualViewport } from "@/hooks/use-visual-viewport"
 import { ProjectContext, useProjectDirectory } from "@/lib/projects"
 import { createChatStorage } from "@/lib/storage"
-import { efforts, Options } from "@/lib/chat-options"
+import { efforts, Options, useFeature } from "@/lib/chat-options"
 import type { Session } from "@/lib/types"
 import { createModelAdapter } from "@/runtime/model-adapter"
 import { withChatErrors } from "./chat-errors"
@@ -29,6 +30,13 @@ import { createSpeechAdapters } from "./speech"
 import "@/styles/chat.css"
 
 const SettingsDialog = lazy(() => import("@/components/layout/settings-dialog"))
+
+// 只为已选择任务模式的会话开启本地队列，普通聊天保留旧的发送与取消行为。
+function useTaskQueue() {
+  const mode = useAuiState(s => s.threadListItem.custom?.mode)
+  const [work] = useFeature("work")
+  return work && mode === "work"
+}
 
 function Chat({ session, onExpired }: { session: Session; onExpired: (draft: string) => void }) {
   const [temporary, setTemporary] = useState(false)
@@ -63,7 +71,7 @@ function Chat({ session, onExpired }: { session: Session; onExpired: (draft: str
         () => createAttachmentAdapter(() => context?.getModelContext().config?.modelName),
         [context],
       )
-      return useLocalRuntime(model, { adapters: { attachments, ...speech } })
+      return useLocalRuntime(model, { adapters: { attachments, ...speech }, unstable_enableMessageQueue: useTaskQueue() })
     },
     adapter,
   })
@@ -106,7 +114,7 @@ function TemporaryChat({ session, onClose }: { session: Session; onClose(): void
       const attachments = useMemo(
         () => createAttachmentAdapter(() => context?.getModelContext().config?.modelName), [context],
       )
-      return useLocalRuntime(model, { adapters: { attachments } })
+      return useLocalRuntime(model, { adapters: { attachments }, unstable_enableMessageQueue: useTaskQueue() })
     },
   })
   return (

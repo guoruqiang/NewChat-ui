@@ -13,7 +13,7 @@ type Hooks = {
   openRound(): void
   review(): Promise<boolean>
   instructions(): string[]
-  searchAllowed(): boolean
+  allowed(name: string): boolean
 }
 
 const size = (value: string) => new TextEncoder().encode(value).byteLength
@@ -26,6 +26,7 @@ export class Driver implements TaskDriver {
   readonly signal: AbortSignal
   private timer?: ReturnType<typeof setTimeout>
   private streamed = 0
+  private inFlight = false
   private offered = new Set<string>()
   private seen = new Map<string, { name: string; raw?: string | null; output?: string }>()
   private readonly state: TaskState
@@ -50,11 +51,22 @@ export class Driver implements TaskDriver {
     this.stopTimer()
     return this.hooks.review()
   }
-  stopTimer() { clearTimeout(this.timer) }
+  stopTimer() {
+    clearTimeout(this.timer)
+    if (this.inFlight) {
+      this.inFlight = false
+      this.state.inFlight--
+      if (this.state.phase === "paused") this.hooks.changed()
+    }
+  }
   received = (bytes: number) => {
     this.streamed += bytes
     if (this.streamed > limits.streamBytes) throw budgetError()
-    this.stopTimer()
+    clearTimeout(this.timer)
+    if (!this.inFlight) {
+      this.state.inFlight++
+      this.inFlight = true
+    }
     this.timer = setTimeout(() => this.timeout.abort(new ApiError("network", "请求长时间没有数据，已中断。")), limits.idleMs)
   }
   count(value: string) {
@@ -77,22 +89,27 @@ export class Driver implements TaskDriver {
       await this.review()
       this.signal.throwIfAborted()
     }
+    if (!this.child) this.state.finalRound = this.final
     this.hooks.openRound()
     const additions = this.hooks.instructions()
-    if (!this.hooks.searchAllowed()) tools.disableSearch()
+    if (!this.hooks.allowed("web_run")) tools.disableSearch()
     if (this.final) additions.push("已接近任务上限。停止工具调用，汇总已核实的结果，逐项说明未完成内容。")
     for (const content of additions) input.push({ role: "user", content })
     this.offered.clear()
     this.received(0)
     if (this.final) return {}
     const base: { tools?: object[]; tool_choice?: unknown } = tools.parameters(1)
-    const declarations = [...base.tools ?? []]
+    const declarations = (base.tools ?? []).filter(tool => {
+      const def = ("function" in tool ? tool.function : tool) as { name?: string }
+      return !def.name || this.hooks.allowed(def.name)
+    })
     for (const tool of declarations) {
       const def = ("function" in tool ? tool.function : tool) as { name?: string }
       if (def.name) this.offered.add(def.name)
     }
     // 已指定本次必用工具时先执行原来的强制选择，满足后再开放任务工具。
     if (!base.tool_choice) for (const item of this.hooks.declarations) {
+      if (!this.hooks.allowed(item.name)) continue
       this.offered.add(item.name)
       declarations.push(this.chat ? { type: "function", function: item } : { type: "function", ...item })
     }
@@ -131,7 +148,7 @@ export class Driver implements TaskDriver {
         this.hooks.changed(call)
         const args = typeof original.arguments === "string" ? parse(clean(original.arguments, this.session)) : undefined
         const custom = this.hooks.declarations.some(t => t.name === name)
-        const outcome = !args ? invalid() : custom
+        const outcome = !this.hooks.allowed(name) ? invalid("用户已禁止该操作，未执行。") : !args ? invalid() : custom
           ? await this.hooks.invoke(name, args, call)
           : await this.builtin(original, tools, id)
         this.signal.throwIfAborted()
@@ -148,7 +165,6 @@ export class Driver implements TaskDriver {
 
   private async builtin(original: FunctionCall, tools: ToolRun, id: string): Promise<Outcome> {
     const name = replayCall(original).name
-    if (!this.hooks.searchAllowed() && name?.startsWith("web")) return invalid("用户已禁止联网，本次搜索未执行。")
     const generator = tools.execute([original], 1)
     this.received(0)
     try {

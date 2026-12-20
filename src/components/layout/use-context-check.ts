@@ -12,7 +12,7 @@ export type ContextNotice = { count?: number; limit?: number; send?: () => void 
 export const ConfirmContext = createContext<(notice: ContextNotice) => void>(() => {})
 
 // 在 assistant-ui 清空输入框、追加消息或切换分支之前检查。取消时无需回滚历史或附件。
-export function useContextCheck(action: "send" | "edit" | "reload" | "retry" | "recent") {
+export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "retry" | "recent") {
   const aui = useAui()
   const notify = useContext(ConfirmContext)
   return async (event: SyntheticEvent) => {
@@ -20,7 +20,8 @@ export function useContextCheck(action: "send" | "edit" | "reload" | "retry" | "
     const session = getSession()
     const model = aui.modelContext.getState().modelName
     const { messages, isRunning, isDisabled, capabilities } = aui.thread.getState()
-    if (!session || !model || isRunning || isDisabled) return
+    const queue = action === "queue"
+    if (!session || !model || isDisabled || (queue ? !isRunning || !capabilities.queue : isRunning)) return
     const threadId = aui.threads.getState().mainThreadId
     const { projectId, mode } = aui.threads.item("main").getState().custom ?? {}
     const selected = taskMode(mode)
@@ -29,7 +30,8 @@ export function useContextCheck(action: "send" | "edit" | "reload" | "retry" | "
     const last = messages.at(-1)
     const restored = last?.role === "assistant" && last.id === draft.runConfig.custom?.restoredMessage &&
       !!draft.text && !draft.attachments.length && draft.text === userText(messages)
-    const target = action !== "send" ? aui.message.getState() : restored && capabilities.reload ? last : undefined
+    if (queue && !selected) return
+    const target = queue ? undefined : action !== "send" ? aui.message.getState() : restored && capabilities.reload ? last : undefined
     const reload = target?.role === "assistant" ? target : undefined
     if (!(reload ? capabilities.reload : draft.canSend)) return
 
@@ -40,7 +42,7 @@ export function useContextCheck(action: "send" | "edit" | "reload" | "retry" | "
           taskMode(aui.threads.item("main").getState().custom?.mode) !== selected ||
           aui.threads.item("main").getState().custom?.projectId !== projectId) return false
       const thread = aui.thread.getState()
-      if (thread.isRunning || thread.isDisabled || thread.messages.at(-1)?.id !== last?.id) return false
+      if (thread.isRunning !== queue || thread.isDisabled || thread.messages.at(-1)?.id !== last?.id) return false
       const next = composer.getState()
       return (reload || next.canSend) && sameDraft(draft, next)
     }
@@ -87,7 +89,8 @@ export function useContextCheck(action: "send" | "edit" | "reload" | "retry" | "
         aui.thread.message({ id: reload.id }).reload({ runConfig })
       } else {
         composer.setRunConfig(runConfig)
-        composer.send()
+        if (queue) composer.send({ steer: false })
+        else composer.send()
       }
     }
     if (count <= limit) send()

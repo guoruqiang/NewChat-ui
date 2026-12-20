@@ -23,7 +23,7 @@ export type Agent = {
   sources: { url: string; title: string }[]; calls: Invocation[]; error?: string
 }
 export type TaskEvent = {
-  at: number; kind: "start" | "request" | "plan" | "call" | "result" | "note" | "end"
+  at: number; kind: "start" | "request" | "plan" | "call" | "result" | "note" | "end" | "supplement" | "answer" | "question"
   callId?: string; stepId?: string; text?: string
 }
 export type TaskInput = {
@@ -35,6 +35,7 @@ export type TaskState = {
   parentId: string; projectId?: string; files: string[]; model: string; effort?: string; protocol: "chat" | "responses"
   enabled: NonNullable<ChatRequest["enabledTools"]>; required: NonNullable<ChatRequest["requiredTools"]>
   started: number; ended?: number; phase: Phase; requests: number; outputBytes: number
+  question?: import("./interaction").Decision; denied: string[]; inFlight: number; finalRound?: boolean
   steps: Step[]; calls: Invocation[]; events: TaskEvent[]; agents: Agent[]
 }
 
@@ -52,7 +53,7 @@ export function initialState(input: TaskInput): TaskState {
     ],
     model: request.model, effort: request.effort, protocol: request.protocol ?? "responses",
     enabled: [...request.enabledTools ?? []], required: [...request.requiredTools ?? []],
-    phase: "waiting", requests: 0, outputBytes: 0, steps: [], calls: [], agents: [], events: [{ at: started, kind: "start" }],
+    phase: "waiting", denied: [], inFlight: 0, requests: 0, outputBytes: 0, steps: [], calls: [], agents: [], events: [{ at: started, kind: "start" }],
   }
 }
 
