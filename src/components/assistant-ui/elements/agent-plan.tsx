@@ -1,5 +1,5 @@
 import { CheckIcon, Loader2Icon } from "lucide-react"
-import { useT } from "@/i18n"
+import { translate, useT } from "@/i18n"
 import type { Phase, Step } from "@/runtime/tasks/state"
 import { mono } from "./surfaces"
 
@@ -8,11 +8,15 @@ export const phases = {
   completed: "已完成", failed: "失败", cancelled: "已取消",
 } as const satisfies Record<Phase, string>
 
+export function stepProgress(done: number, total: number) {
+  return total === 1 ? translate("{done}/1 步", { done }) : translate("{done}/{total} 步", { done, total })
+}
+
 // 计划可以修订，完成数量来自有结果的步骤，不能用当前索引推断前面全部成功。
 export function AgentPlan({ steps, running }: { steps: Step[]; running: boolean }) {
   const t = useT()
   const done = steps.filter(s => s.phase === "completed").length
-  const label = t("{done}/{total} 步", { done, total: steps.length })
+  const label = stepProgress(done, steps.length)
   return (
     <div data-slot="agent-plan" className="flex w-full max-w-sm flex-col gap-3">
       <div className="flex items-center justify-between">

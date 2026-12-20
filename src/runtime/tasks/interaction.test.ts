@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vitest"
-import { call, deferred, mockTurns, taskInput, turn } from "@/test/tasks"
+import { call, deferred, mockTurns, spawn, taskInput, turn, wait } from "@/test/tasks"
 import { Task } from "./engine"
+import { contextHistory } from "../context"
 
 const search = call("web_run", "search", { search_query: [{ q: "价格" }] })
 const ask = call("request_user_input", "ask", { scope: "web_search", question: "允许联网吗？" })
@@ -89,3 +90,62 @@ test("普通询问必须提供答复，选项、自由回答和拒绝只接受�
   expect(requests).toHaveLength(2)
   expect(requests[1]).toContain("仅附件")
 })
+
+
+for (const protocol of ["responses", "chat"] as const) {
+  test(protocol + " 补充只采用附件后不再回放项目资料、旧工具结果和分工引用，恢复时也生效", async () => {
+    const input = await taskInput(protocol)
+    input.project = { id: "project", name: "专项", instructions: "项目约定甲", files: [{ name: "项目档案.txt", text: "来源甲数据" }] }
+    input.messages = [{ role: "user", id: "question", createdAt: new Date(), metadata: { custom: {} },
+      content: [{ type: "text", text: "比较现有资料" }],
+      attachments: [{ id: "file", name: "采样表.txt", type: "document", contentType: "text/plain", status: { type: "complete" },
+        content: [{ type: "text", text: "现场采样记录" }] }],
+    }]
+    input.request.messages = contextHistory(input.messages, { systemPrompt: "保持简洁" }, input.project)
+    const read = (id: string) => call("read_file", id, { file_id: "F2", version: 1 })
+    const bodies = mockTurns(protocol, [spawn("检查档案", ["F2"]), wait(["A1"]), read("old")], "旧分工结论",
+      [call("request_user_input", "confirm", { scope: "question", question: "核对范围？" })],
+      [read("after"), read("old"), wait(["A1"]), call("wait_agent", "recheck", { agent_ids: ["A1"] }), call("list_files", "list")], "已按附件汇总")
+    const task = new Task(input, () => {})
+    const run = task.run()
+    await vi.waitFor(() => expect(task.state.phase).toBe("input"))
+    expect(bodies[0]).toContain("来源甲数据")
+    expect(bodies[2]).toContain("旧分工结论")
+    expect(task.interaction.supplement("只采用附件，不再联网")).toBe(true)
+    expect(task.interaction.answer("confirm", true, "本次采样数据")).toBe(true)
+    await run
+    expect(bodies).toHaveLength(5)
+    for (const raw of bodies.slice(3)) {
+      expect(raw).not.toMatch(/项目约定甲|项目档案|来源甲数据|旧分工结论|web_run/)
+      expect(raw).toContain("保持简洁")
+      expect(raw).toContain("现场采样记录")
+      expect(raw).toContain("只采用附件，不再联网")
+      expect(raw).toContain("本次采样数据")
+    }
+    expect(bodies[4]).toContain("资料范围已变化")
+    expect(task.state.calls.filter(c => c.id === "old")).toHaveLength(1)
+    expect(task.state.calls.find(c => c.id === "after")?.phase).toBe("failed")
+    expect(task.state.calls.find(c => c.id === "recheck")?.phase).toBe("failed")
+    const saved = { ...task.state, phase: "interrupted" as const }
+    const again = mockTurns(protocol, "按附件继续")
+    await new Task({ ...input, messageId: "new", recovery: { state: saved, content: [], release() {} } }, () => {}).run()
+    expect(again[0]).toContain("现场采样记录")
+    expect(again[0]).toContain("只采用附件，不再联网")
+    expect(again[0]).not.toMatch(/项目约定甲|项目档案|来源甲数据|旧分工结论|web_run/)
+  })
+
+  test(protocol + " 在答复中要求只使用附件时同批搜索立即失效", async () => {
+    const input = await taskInput(protocol)
+    const query = call("request_user_input", "ask", { scope: "question", question: "用哪些资料？" })
+    const requests = mockTurns(protocol, [query, search], "仅按附件整理")
+    const task = new Task(input, () => {})
+    const run = task.run()
+    await vi.waitFor(() => expect(task.state.phase).toBe("input"))
+    expect(task.interaction.answer("ask", true, protocol === "responses" ? "仅附件" : "Only use the attachments")).toBe(true)
+    await run
+    expect(requests).toHaveLength(2)
+    expect(task.state.denied).toEqual(["project", "web_search"])
+    expect(task.state.calls[1].phase).toBe("failed")
+    expect(JSON.stringify(JSON.parse(requests[1]).tools)).not.toContain("web_run")
+  })
+}

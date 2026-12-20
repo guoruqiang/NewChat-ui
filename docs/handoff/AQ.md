@@ -22,3 +22,13 @@
 - `npm run check` 通过。43 个文件、1,042 项测试、0 跳过，首屏 JS gzip 404.77 kB。
 - `src/runtime/tasks/interaction.test.ts` 覆盖两协议拒绝后同批搜索拦截、重复确认、停止、暂停与补充。`tests/e2e/interaction.spec.ts` 分批 10 项通过，覆盖两协议完整流程、队列顺序和移除、停止清空、切换会话、重复重试、键盘、手机和等待时切换英文。首次联调发现消息区绑定编辑器队列，已改为清空主输入框队列并按实际请求逐条断言。
 - `test-results/AQ/running-*.png`、`approval-*.png`、`compare-{0,1}.png` 已与官方截图并排核对。
+
+
+## 联调修复
+### AV 补充验证
+
+联调中用两种协议复现了「只采用附件」后仍重发已启用项目资料、重复调用旧读取和等待编号能取回旧结果的问题。新限制生效时重建本轮请求，保留当前问题、选中附件、助手设置和用户要求。取消越界分工、移除旧目录与结果、拦截重复编号，恢复时重新套用限制。确认卡的文字和选项也会更新范围。收窄前已经发出的请求无法撤回。
+
+涉及 `src/runtime/tasks/{interaction,driver,engine,scheduler}.ts`、`interaction.test.ts`，其中 AO 的请求回放和 AP 的分工汇总是阻断旧资料的两个入口。`agent-plan.tsx`、`task-activity.tsx` 和中英词表统一英文单步计数。双语进度截图与示例对照见 `test-results/AV/{zh-CN,en}/compare-5.png`。
+
+`npm run check` 通过 48 个文件、1,101 项，跳过 0，首屏 JS gzip 406.08 kB。这次包含工作区内 AV 追加的 19 项构建验证。浏览器专项 `acceptance.spec.ts interaction.spec.ts work-example.spec.ts` 共 22 项通过。AV 的矩阵和构建检查随 AV 单独提交。

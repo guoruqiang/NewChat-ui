@@ -51,8 +51,23 @@ export class Scheduler {
     hooks.signal.addEventListener("abort", this.cancel, { once: true })
   }
 
+  private permitted(ids: string[]) {
+    const count = this.input.messages.at(-1)?.attachments?.length ?? 0
+    return this.hooks.allowed("project") || ids.every(id => Number(id.slice(1)) <= count)
+  }
+
+  private usable(agent: Agent) {
+    return this.permitted(agent.sourceIds) && (this.hooks.allowed("project") ||
+      !agent.sources.length && !agent.calls.some(c => c.name === "web_run" && c.phase === "completed"))
+  }
+
+  private result(agent: Agent) {
+    return this.usable(agent) ? describe(agent)
+      : { agent_id: agent.id, status: "excluded", error: "资料已超出用户限定的范围，未采用此项结果。" }
+  }
+
   catalog() {
-    return this.materials.map(m => ({ id: m.id, name: m.name }))
+    return this.materials.filter(m => this.permitted([m.id])).map(m => ({ id: m.id, name: m.name }))
   }
 
   async invoke(name: string, args: Values, call: Invocation): Promise<Outcome> {
@@ -75,7 +90,7 @@ export class Scheduler {
     if (this.closed || this.state.agents.length >= limits.agents) return invalid(badId)
     const sources = args.source_ids ?? []
     if (!strings(sources) || sources.some(id => !this.materials.some(m => m.id === id))) return invalid("未授权的资料编号。")
-    if (!this.hooks.allowed("project") && sources.some(id => Number(id.slice(1)) > (this.input.messages.at(-1)?.attachments?.length ?? 0))) return invalid("未授权的资料编号。")
+    if (!this.permitted(sources)) return invalid("未授权的资料编号。")
     if (!instruction(args.task) || args.web !== undefined && typeof args.web !== "boolean") return invalid()
     const id = "A" + (this.state.agents.length + 1)
     const agent: Agent = {
@@ -159,7 +174,7 @@ export class Scheduler {
         new Promise<void>(done => { timer = setTimeout(done, timeout) })])
       this.hooks.signal.throwIfAborted()
       for (const j of group) if (j.agent.ended) j.delivered = true
-      return { ok: group.every(j => j.agent.phase === "completed"), output: JSON.stringify(group.map(j => describe(j.agent))) }
+      return { ok: group.every(j => j.agent.phase === "completed" && this.usable(j.agent)), output: JSON.stringify(group.map(j => this.result(j.agent))) }
     } finally { clearTimeout(timer) }
   }
 
@@ -171,7 +186,7 @@ export class Scheduler {
     this.hooks.signal.throwIfAborted()
     for (const job of group) job.delivered = true
     this.notes.push("请核对尚未汇总的子任务结果。失败或取消的结果不得作为事实。\n" +
-      JSON.stringify(group.map(j => describe(j.agent))))
+      JSON.stringify(group.map(j => this.result(j.agent))))
     return true
   }
 

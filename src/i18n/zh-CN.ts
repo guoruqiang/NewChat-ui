@@ -775,6 +775,9 @@ export const zhCN = [
   "上一页",
   "下一页",
   "待核对 1 个文件",
+  "{done}/1 步",
+  "资料范围已变化，请按当前范围重新核对。",
+  "资料已超出用户限定的范围，未采用此项结果。",
 ] as const
 
 export type Phrase = typeof zhCN[number]

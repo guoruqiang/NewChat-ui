@@ -5,7 +5,7 @@ import { number, useT, type Phrase } from "@/i18n"
 import { activity } from "@/i18n/notices"
 import type { TaskState } from "@/runtime/tasks/state"
 import { RunActivity, type RunActivityEntry } from "./run-activity"
-import { AgentPlan, phases } from "./agent-plan"
+import { AgentPlan, phases, stepProgress } from "./agent-plan"
 import { AgentStatus } from "./agent-status.aui"
 import { ApprovalCard } from "./approval-card"
 import { activeTask } from "@/runtime/tasks/active"
@@ -60,7 +60,7 @@ export default function TaskActivity({ data }: { data: unknown }) {
   }
   const status = phase === "completed" ? "complete" : phase === "failed" ? "error" : phase === "input" ? "requires-action"
     : phase === "cancelled" ? "cancelled" : running ? "running" : "incomplete"
-  const progress = steps.length ? t("{done}/{total} 步", { done: completed, total: steps.length }) : ""
+  const progress = steps.length ? stepProgress(completed, steps.length) : ""
   const label = [current || t(phase === "failed" && steps.length > completed ? "未完成" : phases[phase]), progress].filter(Boolean).join(" · ")
   const duration = task.ended && task.ended - task.started >= 1000 ? t("用时 {seconds} 秒", { seconds: number(Math.max(0, Math.round((task.ended - task.started) / 100) / 10)) }) : undefined
   return <RunActivity className="mb-2" status={status} statusLabel={label} open={open} onOpenChange={setOpen}

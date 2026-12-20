@@ -776,4 +776,7 @@ export default {
   "上一页": "Previous page",
   "下一页": "Next page",
   "待核对 1 个文件": "1 file to review",
+  "{done}/1 步": "{done}/1 step",
+  "资料范围已变化，请按当前范围重新核对。": "The allowed sources changed. Check again using the current selection.",
+  "资料已超出用户限定的范围，未采用此项结果。": "This result was excluded because the source is no longer allowed.",
 } satisfies Record<Phrase, string>

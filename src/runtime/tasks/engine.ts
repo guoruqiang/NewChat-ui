@@ -106,6 +106,11 @@ export class Task {
       effort: state.effort, requiredTools: this.input.recovery ? [] : request.requiredTools,
     }
     const files = new TaskFiles(this.input, state)
+    const instructions = () => {
+      const prompt = this.agents ? [workPrompt, delegation, "可分配资料编号 " + JSON.stringify(this.scheduler.catalog())].join("\n") : workPrompt
+      return { role: "system" as const, content: prompt + "\n" + files.prompt() }
+    }
+    let restricted = false
     const driver = new Driver(state, session, options, {
       declarations: [updatePlan, state.mode === "code" ? askCodeUser : askUser, ...files.declarations, ...(this.agents ? agentTools : [])],
       invoke: async (name, args, call) => name === updatePlan.name ? applyPlan(state, args)
@@ -119,7 +124,25 @@ export class Task {
         const kind = !call.ended ? "call" : call.name === updatePlan.name && call.phase === "completed" ? "plan" : "result"
         this.event({ kind, callId: call.id, stepId: call.stepId })
       },
-      openRound: () => {
+      openRound: wire => {
+        // store:false 会逐轮重发历史。当范围缩到附件时，舍弃可能含项目原文的回放和旧工具结果。
+        // 对两种协议都保留其已编码的本轮问题、用户助手设置、最近限制和确实完成的调用编号。
+        const project = this.input.project
+        const priorSources = project && !project.review || this.extra.some(p => p.type === "source") ||
+          state.calls.some(c => c.name === "web_run" && c.phase === "completed")
+        if (!restricted && priorSources && state.denied.includes("project")) {
+          const current = wire[request.messages.length]
+          if (!current || request.messages.at(-1)?.role !== "user") throw new ApiError("server", scopeError)
+          const settings = request.messages.flatMap((m, i) =>
+            m.role === "system" && !(i === 0 && m.content === project?.instructions) ? [wire[i + 1]] : [])
+          const constraints = state.events.filter(e => e.kind === "supplement" || e.kind === "answer").map(e => e.text)
+          const completed = state.calls.filter(c => c.phase === "completed").map(c => c.id)
+          const content = "后续只采用本次附件。忽略此前项目资料和分析，按新范围核对。已完成的操作不要重复执行。\n" +
+            JSON.stringify({ constraints, completed })
+          wire.splice(0, wire.length, instructions(), ...settings, current, { role: "user", content })
+          this.interaction.instructions() // 补充要求已经随 constraints 带入本轮，不重复追加。
+          restricted = true
+        }
         if (this.answer) this.event({ kind: "note", text: clean(this.answer, session) })
         this.answer = ""
         this.event({ kind: "request" })
@@ -142,10 +165,9 @@ export class Task {
       state.scope = scope
       await this.check()
       state.phase = "running"
-      const prompt = this.agents ? [workPrompt, delegation, "可分配资料编号 " + JSON.stringify(this.scheduler.catalog())].join("\n") : workPrompt
       const stream = apiClient.streamChat({
         ...options, signal: driver.signal, task: driver, searchId: state.id,
-        messages: [{ role: "system", content: prompt + "\n" + files.prompt() }, ...request.messages,
+        messages: [instructions(), ...request.messages,
           ...(this.input.recovery ? [{ role: "user" as const, content: recoveryPrompt(state, this.input.recovery) }] : [])],
       })
       for await (const delta of stream) {

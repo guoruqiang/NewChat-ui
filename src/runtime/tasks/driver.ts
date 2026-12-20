@@ -11,7 +11,7 @@ type Hooks = {
   check(): Promise<void>
   report(delta: ChatDelta): void
   changed(call?: Invocation): void
-  openRound(): void
+  openRound(input: object[]): void
   review(): Promise<boolean>
   instructions(): string[]
   allowed(name: string): boolean
@@ -29,6 +29,7 @@ export class Driver implements TaskDriver {
   private streamed = 0
   private inFlight = false
   private offered = new Set<string>()
+  private priorScope?: Set<string>
   private seen = new Map<string, { name: string; raw?: string | null; output?: string }>()
   private readonly state: TaskState
   private readonly session: Session
@@ -91,7 +92,10 @@ export class Driver implements TaskDriver {
       this.signal.throwIfAborted()
     }
     if (!this.child) this.state.finalRound = this.final
-    this.hooks.openRound()
+    if (!this.child && !this.priorScope && state.denied.includes("project")) {
+      this.priorScope = new Set(this.calls.filter(c => ["list_files", "read_file", "wait_agent"].includes(c.name)).map(c => c.id))
+    }
+    this.hooks.openRound(input)
     const additions = this.hooks.instructions()
     if (!this.hooks.allowed("web_run")) tools.disableSearch()
     if (this.final) additions.push("已接近任务上限。停止工具调用，汇总已核实的结果，逐项说明未完成内容。")
@@ -145,6 +149,11 @@ export class Driver implements TaskDriver {
     for (const { original, id, name, entry, signature } of signed) {
       await this.hooks.check()
       this.signal.throwIfAborted()
+      // 同一编号仍不重复执行，但缩小授权前的旧结果不得重新带入后续请求。
+      if (this.priorScope?.has(id)) {
+        results.push({ call_id: id, output: JSON.stringify({ call_id: id, ...invalid("资料范围已变化，请按当前范围重新核对。") }) })
+        continue
+      }
       if (entry.output === undefined) {
         const stepId = this.state.steps.find(step => step.phase === "running")?.id
         const cached = this.calls.find(c => c.id === id)

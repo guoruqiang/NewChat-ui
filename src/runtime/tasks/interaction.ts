@@ -88,19 +88,24 @@ export class Interaction {
     return !denied.includes(name)
   }
 
-  supplement(value: string) {
-    const text = clean(value.trim(), this.input.session)
-    if (!text || text.length > 4000 || this.signal.aborted || this.state.ended || this.state.finalRound) return false
-    if (/只(?:采用|用|看|依据|参考|使用)附件|仅(?:采用|用|看|依据|参考|使用)附件|attachments? only|only (?:use )?(?:the )?attachments?/i.test(text)) {
+  private applyLimits(text: string) {
+    if (/(?:只|仅)(?:采用|用|看|依据|参考|使用)?附件|attachments? only|only (?:use )?(?:the )?attachments?/i.test(text)) {
       this.deny("project")
       const count = this.input.messages.at(-1)?.attachments?.length ?? 0
       for (const agent of this.state.agents) {
-        if (agent.sourceIds.some(id => Number(id.slice(1)) > count)) this.scheduler.close(agent.id)
+        if (agent.sourceIds.some(id => Number(id.slice(1)) > count) || agent.sources.length ||
+            agent.calls.some(c => c.name === "web_run")) this.scheduler.close(agent.id)
       }
     }
     if (this.state.denied.includes("project") || /(?:不再|禁止|不要|不用|停止|不得|别|关闭|不)(?:使用)?(?:联网|网络|搜索|上网)|(?:no|stop|avoid|disable|do not|don't) (?:using |use |search |access )?(?:the )?(?:internet|web|browsing|online|search)/i.test(text)) {
       this.deny("web_search")
     }
+  }
+
+  supplement(value: string) {
+    const text = clean(value.trim(), this.input.session)
+    if (!text || text.length > 4000 || this.signal.aborted || this.state.ended || this.state.finalRound) return false
+    this.applyLimits(text)
     this.inbox.push(text)
     this.scheduler.broadcast(text)
     this.state.events.push({ kind: "supplement", at: Date.now(), text })
@@ -136,6 +141,7 @@ export class Interaction {
     this.state.phase = "running"
     if (!approved && question.scope !== "question") this.deny(question.scope)
     if (approved) this.renew.delete(question.scope)
+    if (text) this.applyLimits(text)
     const reply = approved ? text || "已确认。" : "用户已拒绝，禁止执行该操作。" + text
     this.state.events.push({ kind: "answer", scope: question.scope, at: Date.now(), callId: id, text: reply })
     settle(approved ? success(reply) : invalid(reply))
