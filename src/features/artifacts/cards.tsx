@@ -28,7 +28,7 @@ export function ArtifactCards({ files, temporary }: { files: ArtifactRef[]; temp
     if (!account) return
     try {
       const data = await loadArtifact({ account, threadId, temporary }, file.id)
-      downloadDraft(data, versionOf(data, file.version).text)
+      await downloadDraft(data, versionOf(data, file.version).text)
       setFailed(undefined)
     } catch { setFailed(file) }
   }

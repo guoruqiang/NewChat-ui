@@ -65,6 +65,7 @@ function Choice({ label, value, choices, onChange }: {
 function GeneralSettings() {
   const theme = useThemePreference()
   const [work, setWork] = useFeature("work")
+  const [office, setOffice] = useFeature("office")
   const [agents, setAgents] = useFeature("agents")
   const language = useLanguage()
   const t = useT()
@@ -81,6 +82,8 @@ function GeneralSettings() {
         onChange={value => setWork(value === "on")} />
       <Choice label={t("子智能体")} value={agents ? "on" : "off"} choices={{ on: t("开启"), off: t("停用") }}
         onChange={value => setAgents(value === "on")} />
+      <Choice label={t("办公文件导出")} value={office ? "on" : "off"} choices={{ on: t("开启"), off: t("停用") }}
+        onChange={value => setOffice(value === "on")} />
       <p className="text-muted-foreground py-3 text-sm">{t("允许分工时，每个子智能体都会单独调用模型，最多同时运行 3 个。")}</p>
       <p className="text-muted-foreground py-3 text-sm">{t("工作模式可多次调用模型，会额外消耗额度。关闭后，后续消息使用普通聊天。")}</p>
     </div>

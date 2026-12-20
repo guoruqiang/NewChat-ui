@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import { TextMessagePartProvider, useAui, useAuiState, type RunConfig } from "@assistant-ui/react"
 import { CanvasSplit, CanvasSplitBody, CanvasSplitDocument, CanvasSplitHeader } from "@/components/assistant-ui/elements/canvas-split"
 import { MarkdownText } from "@/components/assistant-ui/elements/deferred-markdown"
@@ -15,6 +15,8 @@ import { grantRevision } from "./grant"
 import { downloadDraft } from "./download"
 import { refOf, versionOf, type Artifact, type ArtifactRef, type FileScope } from "./types"
 
+const OfficePreview = lazy(() => import("./office/preview"))
+const SheetPreview = lazy(() => import("./office/preview").then(module => ({ default: module.SheetPreview })))
 type Drafts = Map<string, { text: string; version: number }>
 type Props = { scope: FileScope; file: ArtifactRef; drafts: Drafts; close(): void }
 
@@ -53,6 +55,9 @@ export default function Workspace({ scope, file, drafts, close }: Props) {
 function Editor({ scope, file, drafts, close, onSave }: Omit<Props, "file"> & { file: Artifact; onSave(file: Artifact): void }) {
   const t = useT()
   const aui = useAui()
+  const [office] = useFeature("office")
+  const [exporting, setExporting] = useState(false)
+  const insert = useRef<HTMLInputElement>(null)
   const [enabled] = useFeature("work")
   const running = useAuiState(s => s.thread.isRunning || s.thread.isDisabled || s.thread.isLoading)
   const [draft, setDraft] = useState(() => drafts.get(file.id) ?? { version: file.version, text: versionOf(file, file.version).text })
@@ -124,8 +129,23 @@ function Editor({ scope, file, drafts, close, onSave }: Omit<Props, "file"> & { 
     setNote(t("已提交修改要求。"))
     setAction(undefined)
   }
-  function download() {
-    try { downloadDraft(file, draft.text); setError(undefined) }
+  async function addPicture(image?: File) {
+    if (!image || lock.current) return
+    lock.current = true
+    setSaving(true)
+    setError(undefined)
+    try {
+      const { insertPicture } = await import("./office/insert")
+      const text = await insertPicture(image, draft.text)
+      if (insert.current?.isConnected) {
+        edit(text)
+        setNote(t("图片已插入编辑稿末尾。"))
+      }
+    } catch (err) { setError(err) }
+    finally { lock.current = false; setSaving(false) }
+  }
+  async function download() {
+    try { await downloadDraft(file, draft.text); setError(undefined) }
     catch { setError(new Error("下载失败，请重试。")) }
   }
   const message = error instanceof FileProblem && error.limit ? limitMessage(error.limit) :
@@ -135,11 +155,15 @@ function Editor({ scope, file, drafts, close, onSave }: Omit<Props, "file"> & { 
     if (e.key === "Escape" && !e.nativeEvent.isComposing) {
       e.preventDefault()
       if (action) setAction(undefined)
+      else if (exporting) setExporting(false)
       else exit()
     }
   }}>
     <CanvasSplitHeader title={file.name} version={draft.version} saved={!dirty}
       onCopy={() => copyToClipboard(draft.text)} onClose={exit} />
+    {exporting && office && !confirm ? <Suspense fallback={<p className="p-3">{t("正在读取…")}</p>}>
+      <OfficePreview name={file.name} text={draft.text} back={() => setExporting(false)} draft={download} />
+    </Suspense> : <>
     <div className="flex flex-wrap items-center gap-1 border-b px-3 py-2 text-xs">
       <select className="bg-background h-8 max-w-full min-w-0 flex-1 truncate rounded-lg border px-2"
         aria-label={t("历史版本")} value={draft.version} disabled={saving || dirty} onChange={e => switchTo(Number(e.target.value))}>
@@ -161,6 +185,7 @@ function Editor({ scope, file, drafts, close, onSave }: Omit<Props, "file"> & { 
     <CanvasSplitBody className="min-h-12">
       {preview ? <article className="text-sm leading-relaxed wrap-anywhere">
         {file.kind === "markdown" ? <TextMessagePartProvider text={draft.text} isRunning={false}><MarkdownText /></TextMessagePartProvider>
+          : file.kind === "csv" ? <Suspense fallback={null}><SheetPreview text={draft.text} /></Suspense>
           : <pre className="font-mono wrap-anywhere whitespace-pre-wrap">{draft.text}</pre>}
       </article> : <textarea className="min-h-0 w-full flex-1 resize-none bg-transparent font-mono text-sm leading-relaxed outline-none"
         spellCheck={false} aria-label={t("编辑稿")} disabled={saving} value={draft.text} onChange={e => edit(e.target.value)} />}
@@ -190,8 +215,18 @@ function Editor({ scope, file, drafts, close, onSave }: Omit<Props, "file"> & { 
           <Button size="sm" disabled={saving} onClick={() => commit()}>{t("保存修改")}</Button>
           <Button size="sm" disabled={saving} variant="ghost" onClick={() => setAction("discard")}>{t("放弃修改")}</Button>
         </> : enabled && <Button size="sm" variant="outline" disabled={running} onClick={() => setAction("revise")}>{t("请模型修改")}</Button>}
+        {office && file.kind === "markdown" && <>
+          <input ref={insert} type="file" className="hidden" aria-label={t("本机图片")} accept="image/png,image/jpeg"
+            onChange={e => { void addPicture(e.target.files?.[0]); e.target.value = "" }} />
+          <Button size="sm" variant="ghost" disabled={saving} onClick={() => insert.current?.click()}>{t("添加本机图片")}</Button>
+        </>}
+        {office && file.kind !== "code" && <Button size="sm" variant="outline" disabled={saving} onClick={() => {
+          setError(undefined)
+          setExporting(true)
+        }}>{t("导出为…")}</Button>}
         <Button className="ms-auto" size="sm" variant="ghost" onClick={download}>{t("下载编辑稿")}</Button>
       </div>}
     </div>
+    </>}
   </div>
 }
