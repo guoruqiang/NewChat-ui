@@ -17,7 +17,7 @@ import { askCodeUser, askUser, Interaction } from "./interaction"
 import { Driver } from "./driver"
 import { applyPlan, invalid, updatePlan, workPrompt } from "./plan"
 import {
-  budgetError, clean, finishState, initialState, limits, publicError,
+  budgetError, clean, finishState, initialState, limits, publicError, publicSource,
   type Phase, type TaskEvent, type TaskInput, type TaskState,
 } from "./state"
 
@@ -72,7 +72,10 @@ export class Task {
     const { session, threadId, messageId } = this.input
     if (delta.text) this.answer += delta.text
     if (delta.activity) this.event({ kind: "note", text: clean(delta.activity, session) })
-    if (delta.source) this.extra.push({ type: "source", sourceType: "url", id: delta.source.url, ...delta.source })
+    if (delta.source) {
+      const link = publicSource(delta.source, session)
+      if (link) this.extra.push({ type: "source", sourceType: "url", id: link.url, ...link })
+    }
     if (delta.image) this.extra.push({ type: "image", image: delta.image, filename: "生成的图像" })
     if (delta.previewUrl) {
       rememberPreview(session, threadId, messageId, delta.previewUrl)

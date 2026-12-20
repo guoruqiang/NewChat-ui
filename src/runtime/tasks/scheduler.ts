@@ -1,10 +1,10 @@
 import { apiClient } from "@/lib/api/client"
 import { isAbortError } from "@/lib/api/errors"
-import { ApiError, type ChatRequest, type WireMessage } from "@/lib/types"
+import { ApiError, type ChatDelta, type ChatRequest, type WireMessage } from "@/lib/types"
 import { taskMaterials } from "../context"
 import { Driver } from "./driver"
 import { invalid, success, type Outcome, type Values } from "./plan"
-import { clean, limits, publicError, type Agent, type Invocation, type TaskInput, type TaskState } from "./state"
+import { clean, limits, publicError, publicSource, type Agent, type Invocation, type TaskInput, type TaskState } from "./state"
 
 type Job = {
   agent: Agent; controller: AbortController; web: boolean; pending: string[]
@@ -196,11 +196,18 @@ export class Scheduler {
       signal, messages, searchId: crypto.randomUUID(), builtinSearch: request.builtinSearch,
       enabledTools: this.state.enabled.filter(t => t === "calculate" || t === "count_text" || t === "web_search" && web),
     }
+    // 仅在当前运行中拼接上游分片，写入公开状态前用累计原文脱敏，避免只遮住密钥前半段。
+    let answer = ""
+    const report = (delta: ChatDelta) => {
+      if (!delta.source) return
+      const link = publicSource(delta.source, session)
+      if (link) agent.sources.push(link)
+    }
     const driver = new Driver(this.state, session, options, {
       declarations: [], invoke: async () => invalid(), check: () => this.hooks.check(),
       changed: () => this.hooks.changed(),
-      report: delta => { if (delta.source) agent.sources.push(delta.source) },
-      openRound: () => { agent.answer = ""; this.hooks.changed() },
+      report,
+      openRound: () => { agent.answer = answer = ""; this.hooks.changed() },
       review: async () => !!job.pending.length,
       instructions: () => job.pending.splice(0),
       allowed: name => (name !== "web_run" || web) && this.hooks.allowed(name),
@@ -214,9 +221,10 @@ export class Scheduler {
       for await (const delta of apiClient.streamChat({ ...options, signal: driver.signal, task: driver })) {
         driver.signal.throwIfAborted()
         driver.count((delta.text ?? "") + (delta.reasoning ?? ""))
-        if (delta.source) agent.sources.push(delta.source)
+        report(delta)
         if (delta.text) {
-          agent.answer = clean(agent.answer + delta.text, session)
+          answer += delta.text
+          agent.answer = clean(answer, session)
           this.hooks.changed()
         }
       }

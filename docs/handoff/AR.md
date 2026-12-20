@@ -33,3 +33,11 @@
 - `npm run check` 通过，44 个测试文件、1054 项通过，0 跳过，首屏 JS gzip 405.28 kB。`src/runtime/tasks/recovery.test.ts` 覆盖冻结、离线、节流、存储失败、临时聊天、主动停止、换号、退出、删除、清空、已完成生图、待核对操作、分支、备份和审批。
 - `node_modules/.bin/playwright test --config tests/e2e/playwright.config.ts recovery.spec.ts` 通过 6 项。两协议断流、部分正文、刷新、双击、不同编号复用检索、等待时刷新、双标签页争用、同一 OAuth 账户换密钥。只使用模拟接口。
 - `test-results/AR/resume-{1280,390}-{light,dark}.png` 和 `test-results/AR/compare-0.png` 与官方示例并排核对，确认入口在消息内，保留页面和输入框布局。
+
+
+## 联调修复
+### AV 联调补充
+
+新增模拟用例先复现了引用标题、带密钥的链接和子任务分片尾段进入公开记录的问题。主任务和子任务现在对结构化引用分别校验，丢弃带敏感查询项、编码密钥和身份信息的链接，保留普通来源和查询参数。子任务只在运行栈临时拼接原始分片，写入状态和交付主任务前统一脱敏。备份对普通文本中的敏感查询值也做遮盖。涉及 `src/runtime/tasks/{state,engine,scheduler,recovery.test}.ts` 及 `src/features/export/backup.ts`，跨入 AO、AP 的引用入口是为了在呈现、存盘和回传前完成处理，普通聊天请求不变。
+
+`src/runtime/tasks/recovery.test.ts` 两项新增用例核对主消息、嵌套消息、回答、工具输出、检查点与导出。`npm run check` 通过 47 个文件、1,078 项，跳过 0，首屏 JS gzip 406.08 kB。

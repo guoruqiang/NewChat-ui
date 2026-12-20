@@ -205,3 +205,45 @@ test("导入历史只重建可读内容，去除凭据、工具参数、审批�
   expect(resumable(task)).toBe(false)
   expect(fetch).toHaveBeenCalledTimes(2)
 })
+
+
+test("任务引用在主消息、子对话、检查点和备份中均不保留凭据，安全来源仍可查看", async () => {
+  const { account, input, read } = await persistent()
+  const answer = () => Response.json({ output: [{ type: "message", content: [{ type: "output_text", text: "结论 https://papers.example.test/result?api_key=mock-private&year=2026", annotations: [
+    { type: "url_citation", title: "出处 " + input.session.apiKey, url: "https://papers.example.test/report?year=2026" },
+    { type: "url_citation", title: "带凭据", url: "https://papers.example.test/hidden?q=" + input.session.apiKey },
+    { type: "url_citation", title: "带授权参数", url: "https://papers.example.test/private?access_token=mock-private" },
+    { type: "url_citation", title: "编码过的密钥", url: "https://papers.example.test/opaque?q=%73%6b%2dtask%2dfixture" },
+  ] }] }] })
+  const bodies = mockTurns("responses", [
+    call("spawn_agent", "s", { task: "核实", web: true }),
+    call("wait_agent", "w", { agent_ids: ["A1"] }),
+  ], answer(), answer())
+  const result = await collectTask(input)
+  expect(result.state.phase).toBe("completed")
+  expect(result.state.agents[0].phase).toBe("completed")
+  const expected = { url: "https://papers.example.test/report?year=2026", title: "出处 [已隐藏]" }
+  expect(result.state.agents[0].sources).toEqual([expected])
+  expect(result.content.filter(p => p.type === "source")).toMatchObject([expected])
+  for (const raw of [JSON.stringify(result.content), await read(), await exportConversations(account), bodies.at(-1)!]) {
+    expect(raw).not.toMatch(/sk-task-fixture|private\?|%73%6b%2d|\/hidden\?|mock-private/i)
+    expect(raw).toContain("papers.example.test/report?year=2026")
+    expect(raw).toContain("api_key=[已隐藏]&year=2026")
+  }
+})
+
+test("同一密钥分多段回传时子任务不泄漏尾段，工具回传与主回答同时隐藏", async () => {
+  const { input, read } = await persistent()
+  const stream = () => new Response(["结果 sk-task", "-fixture 文本", ""].map(delta => "data: " +
+    JSON.stringify(delta ? { type: "response.output_text.delta", delta } : { type: "response.completed" }) + "\n\n").join(""),
+  { headers: { "Content-Type": "text/event-stream" } })
+  const bodies = mockTurns("responses", [
+    call("spawn_agent", "s", { task: "核实" }),
+    call("wait_agent", "w", { agent_ids: ["A1"] }),
+  ], stream(), stream())
+  const result = await collectTask(input)
+  expect(result.state.agents[0].answer).toBe("结果 [已隐藏] 文本")
+  expect(result.content.at(-1)).toMatchObject({ text: "结果 [已隐藏] 文本" })
+  expect(await read()).not.toContain("-fixture")
+  expect(bodies.at(-1)).not.toContain("-fixture")
+})
