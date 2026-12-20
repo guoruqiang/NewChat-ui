@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test"
 import { checkWidth, openComposerMenu, selectCategory } from "./controls"
-import { home, loginLink, reply, site, test } from "./mock-api"
+import { home, loginLink, reply, site, test, waitForSavedReply } from "./mock-api"
 
 const responses = site.apiBase + "/v1/responses"
 const completions = site.apiBase + "/v1/chat/completions"
@@ -42,7 +42,7 @@ test("自动提供搜索、生图和两个本机函数，模型直接回答时�
   const body = JSON.parse(api.chats[0])
   expect(body.tools).toMatchObject(automatic)
   expect(body).not.toHaveProperty("tool_choice")
-  await expect(page.getByText(/正在搜索|联网搜索不可用/)).toHaveCount(0)
+  await expect(page.getByText(/正在搜索|已搜索|思考过程|联网搜索不可用/)).toHaveCount(0)
 })
 
 for (const width of [1280, 390]) {
@@ -84,7 +84,11 @@ for (const width of [1280, 390]) {
         input: [{ role: "user", type: "message", content: [{ type: "input_text", text: "今天杨凌出门要带伞吗？" }] }],
       })
       expect(request.postData()).not.toContain("sk-browser-test")
+      const progress = page.getByRole("button", { name: "正在搜索" })
+      await expect(progress).toHaveAttribute("aria-expanded", "false")
+      await progress.click()
       await expect(page.getByText("正在搜索：杨凌气象预报")).toBeVisible()
+      await progress.click()
       await screenshot(page, "searching-" + width)
     } finally { release() }
     await expect(page.getByText("今天有小雨，出门记得带伞。")).toBeVisible()
@@ -95,6 +99,10 @@ for (const width of [1280, 390]) {
     expect(JSON.parse(requests[1]).input.slice(-2)).toEqual([webCall, { type: "function_call_output", call_id: "q-1", output: summary }])
     expect(requests[1]).not.toContain("不要回传这段密文")
     const links = page.locator('[data-role="assistant"]').getByRole("link")
+    const sources = page.getByRole("button", { name: "已搜索 · 2 个来源" })
+    await expect(sources).toHaveAttribute("aria-expanded", "false")
+    await expect(links).toHaveCount(0)
+    await sources.click()
     await expect(links).toHaveCount(2)
     await expect(links.first()).toHaveAttribute("href", source.url)
     await expect(links.first()).toHaveAttribute("target", "_blank")
@@ -106,6 +114,59 @@ for (const width of [1280, 390]) {
     await expect(menu.getByRole("switch")).toHaveCount(0)
     await expect(menu.getByText("本次必用 · 可多选")).toBeVisible()
     await screenshot(page, "menu-" + width)
+  })
+
+  test("长来源折叠在正文前，保留正文链接、复制和刷新后的全部来源 " + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 700 : 800 })
+    if (width === 390) await page.emulateMedia({ colorScheme: "dark" })
+    await page.addInitScript(() => {
+      let copied = ""
+      Object.defineProperty(navigator, "clipboard", { value: {
+        writeText: async (value: string) => { copied = value }, readText: async () => copied,
+      } })
+    })
+    const annotations = Array.from({ length: 40 }, (_, index) => ({
+      type: "url_citation", title: "气象台每日预报资料 " + (index + 1), url: source.url + "/" + index,
+    }))
+    const marker = "\ue200cite\ue202turn1search1\ue202turn1reddit17\ue201"
+    const link = "[查看原文](https://example.test/news)"
+    const content = "查询结果。" + marker + link
+    await page.route(responses, route => route.fulfill(stream(
+      { type: "response.output_text.delta", delta: "查询结果。" + marker.slice(0, 7) },
+      { type: "response.output_text.delta", delta: marker.slice(7) + link },
+      { type: "response.output_text.annotation.added", annotation: annotations[0] },
+      { type: "response.completed", response: { output: [{ type: "message", content: [{ text: content, annotations }] }] } },
+    )))
+    await page.goto(home)
+    await expect(page.getByRole("combobox")).toBeVisible()
+    await ask(page, "核对气象预报")
+    const row = page.locator('[data-role="assistant"]')
+    const toggle = row.getByRole("button", { name: "已搜索 · 40 个来源" })
+    const answer = row.getByRole("link", { name: "查看原文" })
+    const group = row.getByRole("group", { name: "来源" })
+    await expect(toggle).toHaveAttribute("aria-expanded", "false")
+    await expect(answer).toHaveAttribute("href", "https://example.test/news")
+    await expect(row).not.toContainText(/turn1|[\ue200-\ue202]/)
+    await expect(group).toHaveCount(0)
+    expect((await toggle.boundingBox())!.y).toBeLessThan((await answer.boundingBox())!.y)
+    await row.getByRole("button", { name: "复制", exact: true }).click()
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("查询结果。" + link)
+    await toggle.click()
+    await expect(group.getByRole("link")).toHaveCount(40)
+    const panel = row.locator('[data-slot="reasoning-text"]')
+    expect(await panel.evaluate(el => el.scrollHeight > el.clientHeight && el.clientHeight <= innerHeight * 0.4)).toBe(true)
+    await group.getByRole("link").last().scrollIntoViewIfNeeded()
+    await expect(group.getByRole("link").last()).toBeInViewport()
+    await checkWidth(page)
+    await waitForSavedReply(page, content)
+    await page.reload()
+    if (width === 390) await page.getByRole("button", { name: "打开对话列表" }).click()
+    await page.getByRole("navigation", { name: "对话列表" }).getByRole("button", { name: "核对气象预报", exact: true }).click()
+    await expect(toggle).toHaveAttribute("aria-expanded", "false")
+    await expect(answer).toBeVisible()
+    await expect(row).not.toContainText(/turn1|[\ue200-\ue202]/)
+    await toggle.click()
+    await expect(group.getByRole("link")).toHaveCount(40)
   })
 }
 
@@ -247,7 +308,7 @@ for (const status of [403, 503]) {
     await ask(page, "查一下天气")
     await expect(page.getByText(new RegExp("^联网搜索不可用：HTTP " + status + " "))).toBeVisible()
     await expect(page.getByText("暂时无法核实最新信息，建议查看气象台公告。")).toBeVisible()
-    await expect(page.getByText(/正在搜索|sk-leak/)).toHaveCount(0)
+    await expect(page.getByText(/正在搜索|已搜索|sk-leak/)).toHaveCount(0)
     await expect(page.getByRole("alert")).toHaveCount(0)
     await expect(page.getByRole("button", { name: "账户菜单" })).toBeVisible()
     expect(requests).toHaveLength(2)
@@ -290,7 +351,7 @@ test("停止生成会中止正在进行的搜索，不展示过期进度或发�
   try {
     await expect(page.getByText(/正在搜索/)).toBeVisible()
     await page.getByRole("button", { name: "停止生成" }).click()
-    await expect(page.getByText(/正在搜索|联网搜索不可用/)).toHaveCount(0)
+    await expect(page.getByText(/正在搜索|已搜索|联网搜索不可用/)).toHaveCount(0)
   } finally { release() }
   await ask(page, "再次提问")
   await expect(page.getByText(reply)).toBeVisible()
@@ -327,6 +388,7 @@ test("兼容接口强制联网，拼接流式调用，后续自动打开页面�
   await (await openComposerMenu(page)).getByRole("menuitem", { name: "搜索网页" }).click()
   await ask(page, "查一下杨凌气象预报，并核对原文")
   await expect(page.getByText("预报为小雨。")).toBeVisible()
+  await page.getByRole("button", { name: "已搜索 · 1 个来源" }).click()
   await expect(page.getByRole("link", { name: /气象台预报/ })).toHaveCount(1)
   expect(requests).toHaveLength(3)
   expect(searches).toHaveLength(2)
@@ -403,6 +465,7 @@ test("渠道不支持独立搜索接口时改用对话接口自带的搜索，�
   await expect(page.getByRole("combobox")).toBeVisible()
   await ask(page, "今天发生了什么大事？")
   await expect(page.getByText("杨凌今天晴，气温 3 到 12 度。")).toBeVisible()
+  await page.getByRole("button", { name: "已搜索 · 1 个来源" }).click()
   await expect(page.getByRole("link", { name: /气象台预报/ })).toHaveAttribute("href", "https://weather.example.test/forecast")
   await expect(page.getByText(/联网搜索不可用|正在搜索/)).toHaveCount(0)
   expect(searches).toBe(1)
@@ -468,6 +531,7 @@ test("指定联网回退后只返回 P4 引用，来源只显示一次且无未�
   await page.goto(home)
   await (await openComposerMenu(page)).getByRole("menuitem", { name: "搜索网页" }).click()
   await ask(page, "联网查天气")
+  await page.getByRole("button", { name: "已搜索 · 1 个来源" }).click()
   await expect(page.getByRole("link", { name: /气象台预报/ })).toHaveCount(1)
   await expect(page.getByText("今天有小雨")).toBeVisible()
   await expect(page.getByText(/联网搜索不可用|无法确认已联网|正在搜索/)).toHaveCount(0)

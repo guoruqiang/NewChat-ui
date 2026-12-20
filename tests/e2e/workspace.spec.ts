@@ -95,6 +95,12 @@ test("联网搜索与思考强度通过 Responses 发送，真实引用可点，
     tool_choice: "required", reasoning: { effort: "high", summary: "auto" },
   })
   await expect(page.getByText("检索结果")).toBeVisible()
+  const toggle = page.getByRole("button", { name: "已搜索 · 1 个来源" })
+  await expect(toggle).toHaveAttribute("aria-expanded", "false")
+  await expect(page.locator('[data-slot="reasoning-trigger"]')).toHaveCount(1)
+  await expect(page.getByText("思考摘要")).toBeHidden()
+  await toggle.click()
+  await expect(page.getByText("思考摘要")).toBeVisible()
   await expect(page.getByRole("link", { name: /资料来源/ })).toHaveAttribute("href", source.url)
   await page.screenshot({ path: info.outputPath("search.png"), animations: "disabled" })
   await page.getByRole("button", { name: "新对话" }).click()

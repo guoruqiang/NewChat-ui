@@ -6,11 +6,11 @@ import {
   ComposerPrimitive,
   MessagePrimitive,
   ThreadPrimitive,
-  groupPartByType,
   useAui,
   useAuiEvent,
   useAuiState,
 } from "@assistant-ui/react"
+import { useActionBarCopy } from "@assistant-ui/core/react"
 import { useMediaQuery } from "@base-ui/react/unstable-use-media-query"
 import {
   ArrowUpIcon,
@@ -28,7 +28,7 @@ import {
   SquareIcon,
   Volume2,
 } from "lucide-react"
-import { lazy, Suspense, useRef, useState, type FC } from "react"
+import { useRef, useState, type FC } from "react"
 import { ContextConfirm } from "@/components/layout/context-confirm"
 import { useContextCheck } from "@/components/layout/use-context-check"
 import { ChatError, LoginExpired } from "@/components/layout/chat-error"
@@ -42,17 +42,13 @@ import { ComposerMenu } from "./composer-menu"
 import { ComposerMode } from "./chat-tools"
 import { ModelPicker } from "@/features/models/model-picker"
 import { useProjects } from "@/lib/projects"
-import { hostOf } from "../utils/href"
 import { useAttachmentBlocked } from "./attachment-state"
-import { MarkdownText } from "./deferred-markdown"
-import { Reasoning, ReasoningContent, ReasoningRoot, ReasoningText, ReasoningTrigger } from "./reasoning.aui"
+import { visibleText } from "./citations"
+import { AssistantParts } from "./message-parts"
 import { TooltipIconButton } from "./tooltip-icon-button"
 import { useSwitchInput } from "./thread-switch"
-import { previewNotice } from "@/lib/api/image-preview"
 
 type ThreadProps = { signedIn: boolean; expired?: boolean; temporary?: boolean }
-
-const GeneratedImage = lazy(() => import("./generated-image"))
 
 export function Thread(props: ThreadProps) {
   return <ContextConfirm><ThreadContent {...props} /></ContextConfirm>
@@ -269,13 +265,15 @@ const assistantActionClassName =
   "flex size-8 items-center justify-center rounded-lg text-[#5d5d5d] transition-colors hover:bg-black/[0.07] hover:text-[#5d5d5d] dark:text-[#cdcdcd] dark:hover:bg-white/15 dark:hover:text-[#cdcdcd]"
 
 function CopyButton() {
-  const copied = useAuiState((s) => s.message.isCopied)
+  const assistant = useAuiState(s => s.message.role === "assistant")
+  const { copy, disabled, isCopied } = useActionBarCopy({
+    copyToClipboard: text => navigator.clipboard.writeText(assistant ? visibleText(text) : text),
+  })
   return (
-    <ActionBarPrimitive.Copy asChild>
-      <TooltipIconButton tooltip={copied ? "已复制" : "复制"} side="top" className={assistantActionClassName}>
-        {copied ? <CheckIcon className="size-5" /> : <CopyIcon className="size-5" />}
-      </TooltipIconButton>
-    </ActionBarPrimitive.Copy>
+    <TooltipIconButton tooltip={isCopied ? "已复制" : "复制"} side="top" className={assistantActionClassName}
+      onClick={copy} disabled={disabled}>
+      {isCopied ? <CheckIcon className="size-5" /> : <CopyIcon className="size-5" />}
+    </TooltipIconButton>
   )
 }
 
@@ -350,60 +348,10 @@ const EditComposer: FC = () => {
   )
 }
 
-const messageGroupBy = groupPartByType({ reasoning: ["group-reasoning"], source: ["group-sources"] })
-
 const AssistantMessage: FC = () => (
   <MessagePrimitive.Root data-role="assistant" className="relative mx-auto flex w-full max-w-3xl flex-col">
     <div className="min-w-0 wrap-anywhere text-[#0d0d0d] dark:text-[#ececec]">
-      <MessagePrimitive.GroupedParts groupBy={messageGroupBy}>
-        {({ part, children }) => {
-          switch (part.type) {
-            case "text":
-              return <MarkdownText />
-            case "reasoning":
-              return <Reasoning {...part} />
-            case "image":
-              return <Suspense><GeneratedImage image={part.image} /></Suspense>
-            case "group-sources":
-              return <div role="group" aria-label="来源" className="mt-2 flex flex-wrap gap-2">{children}</div>
-            case "source":
-              return part.sourceType === "url" && /^https?:\/\//i.test(part.url) && hostOf(part.url) ? (
-                <a href={part.url} target="_blank" rel="noopener noreferrer" title={part.url}
-                  className="bg-muted hover:bg-accent inline-flex max-w-full items-center gap-1 rounded-full px-3 py-1 text-xs">
-                  <span className="truncate">{part.title || hostOf(part.url)}</span> ↗
-                </a>
-              ) : null
-            case "data":
-              if (part.name !== "activity" || typeof part.data !== "string") return null
-              if (part.data === previewNotice) return <Suspense><GeneratedImage /></Suspense>
-              if ((part.data.startsWith("正在搜索：") || part.data === "正在生成图像") && part.status.type !== "running") return null
-              return <p role="status" className="text-muted-foreground mt-1 text-sm">{part.data}</p>
-            case "group-reasoning": {
-              const running = part.status.type === "running"
-              return (
-                <ReasoningRoot streaming={running} variant="ghost" className="mb-2">
-                  <ReasoningTrigger
-                    active={running}
-                    label={running ? "正在思考" : "思考过程"}
-                    className="gap-1 text-[#5d5d5d] hover:text-[#0d0d0d] dark:text-[#afafaf] dark:hover:text-[#ececec]"
-                  />
-                  <ReasoningContent aria-busy={running} className="text-[#5d5d5d] dark:text-[#afafaf]">
-                    <ReasoningText className="my-1 border-l-2 py-0 ps-4">{children}</ReasoningText>
-                  </ReasoningContent>
-                </ReasoningRoot>
-              )
-            }
-            case "indicator":
-              return (
-                <span className="animate-pulse motion-reduce:animate-none" aria-label="正在回复">
-                  ●
-                </span>
-              )
-            default:
-              return null
-          }
-        }}
-      </MessagePrimitive.GroupedParts>
+      <AssistantParts />
       <ChatError />
     </div>
     <div className="-ml-2 flex items-center pt-1">
