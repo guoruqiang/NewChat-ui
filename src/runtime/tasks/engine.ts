@@ -4,10 +4,13 @@ import { apiClient } from "@/lib/api/client"
 import { getSession } from "@/lib/api/session"
 import { isAbortError } from "@/lib/api/errors"
 import { previewNotice, rememberPreview } from "@/lib/api/image-preview"
+import { featureEnabled } from "@/lib/chat-options"
+import { agentTools, delegation, taskCallPart } from "./agent-tools"
+import { Scheduler } from "./scheduler"
 import { Driver } from "./driver"
 import { applyPlan, invalid, updatePlan, workPrompt } from "./plan"
 import {
-  budgetError, clean, finishState, initialState, limits, partFor, publicError,
+  budgetError, clean, finishState, initialState, limits, publicError,
   type Phase, type TaskEvent, type TaskInput, type TaskState,
 } from "./state"
 
@@ -16,6 +19,8 @@ export class Task {
   readonly state: TaskState
   private readonly controller = new AbortController()
   readonly signal: AbortSignal
+  readonly scheduler: Scheduler
+  private readonly agents = featureEnabled("agents")
   private readonly changed: () => void
   private readonly extra: ThreadAssistantMessagePart[] = []
   private answer = ""
@@ -25,6 +30,10 @@ export class Task {
     this.state = initialState(input)
     this.changed = changed
     this.signal = AbortSignal.any([input.request.signal, this.controller.signal])
+    this.scheduler = new Scheduler(input, this.state, {
+      signal: this.signal, check: () => this.check(), changed, searchAllowed: () => true,
+      fatal: error => this.controller.abort(error),
+    })
   }
 
   stop() {
@@ -58,7 +67,7 @@ export class Task {
   snapshot(): ChatModelRunResult {
     const content: ThreadAssistantMessagePart[] = [
       { type: "data", name: "task", data: structuredClone(this.state) },
-      ...this.state.calls.map(partFor), ...this.extra,
+      ...this.state.calls.map(call => taskCallPart(call, this.state.agents)), ...this.extra,
     ]
     if (this.answer) content.push({ type: "text", text: clean(this.answer, this.input.session) })
     return { content }
@@ -70,8 +79,9 @@ export class Task {
     const deadline = setTimeout(() => this.controller.abort(budgetError()), limits.taskMs)
     const options = { ...request, signal: this.signal }
     const driver = new Driver(state, session, options, {
-      declarations: [updatePlan],
-      invoke: async (name, args) => name === updatePlan.name ? applyPlan(state, args) : invalid(),
+      declarations: [updatePlan, ...(this.agents ? agentTools : [])],
+      invoke: async (name, args, call) => name === updatePlan.name ? applyPlan(state, args)
+        : this.agents ? this.scheduler.invoke(name, args, call) : invalid(),
       check: () => this.check(),
       report: delta => this.report(delta),
       changed: call => {
@@ -84,8 +94,8 @@ export class Task {
         this.answer = ""
         this.event({ kind: "request" })
       },
-      pending: () => false,
-      instructions: () => [],
+      review: () => this.scheduler.review(),
+      instructions: () => this.scheduler.instructions(),
       searchAllowed: () => true,
     })
     let phase: Phase = "completed"
@@ -93,9 +103,10 @@ export class Task {
     try {
       await this.check()
       state.phase = "running"
+      const prompt = this.agents ? [workPrompt, delegation, "可分配资料编号 " + JSON.stringify(this.scheduler.catalog())].join("\n") : workPrompt
       const stream = apiClient.streamChat({
         ...options, signal: driver.signal, task: driver, searchId: state.id,
-        messages: [{ role: "system", content: workPrompt }, ...request.messages],
+        messages: [{ role: "system", content: prompt }, ...request.messages],
       })
       for await (const delta of stream) {
         driver.signal.throwIfAborted()
@@ -117,6 +128,7 @@ export class Task {
         failure = error
       }
     } finally {
+      this.scheduler.closeAll()
       driver.stopTimer()
       clearTimeout(deadline)
       finishState(state, phase, failure ? publicError(failure, session) : undefined)

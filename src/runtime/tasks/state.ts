@@ -17,6 +17,11 @@ export type Invocation = {
   id: string; name: string; stepId?: string; started: number; ended?: number
   phase: Phase; output?: string
 }
+export type Agent = {
+  id: string; callId: string; task: string; inputs: string[]; sourceIds: string[]
+  phase: Phase; created: number; started?: number; ended?: number; answer: string
+  sources: { url: string; title: string }[]; calls: Invocation[]; error?: string
+}
 export type TaskEvent = {
   at: number; kind: "start" | "request" | "plan" | "call" | "result" | "note" | "end"
   callId?: string; stepId?: string; text?: string
@@ -30,7 +35,7 @@ export type TaskState = {
   parentId: string; projectId?: string; files: string[]; model: string; effort?: string; protocol: "chat" | "responses"
   enabled: NonNullable<ChatRequest["enabledTools"]>; required: NonNullable<ChatRequest["requiredTools"]>
   started: number; ended?: number; phase: Phase; requests: number; outputBytes: number
-  steps: Step[]; calls: Invocation[]; events: TaskEvent[]
+  steps: Step[]; calls: Invocation[]; events: TaskEvent[]; agents: Agent[]
 }
 
 // 只保留可公开的结果和绑定标识。密钥、协议回放、推理内容、原始参数和 AbortSignal 均留在执行栈。
@@ -47,7 +52,7 @@ export function initialState(input: TaskInput): TaskState {
     ],
     model: request.model, effort: request.effort, protocol: request.protocol ?? "responses",
     enabled: [...request.enabledTools ?? []], required: [...request.requiredTools ?? []],
-    phase: "waiting", requests: 0, outputBytes: 0, steps: [], calls: [], events: [{ at: started, kind: "start" }],
+    phase: "waiting", requests: 0, outputBytes: 0, steps: [], calls: [], agents: [], events: [{ at: started, kind: "start" }],
   }
 }
 

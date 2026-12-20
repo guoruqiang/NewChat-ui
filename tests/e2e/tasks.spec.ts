@@ -62,3 +62,24 @@ test("新会话回归聊天，关闭工作模式后旧任务可读，继续发�
   expect(api.chats).toHaveLength(2)
   expect(api.chats[1]).not.toContain("update_plan")
 })
+
+
+for (const width of [1280, 390]) for (const color of ["light", "dark"] as const) {
+  test("分工额度说明和独立开关 " + width + color, async ({ page, api }) => {
+    await setup(page, width, color)
+    await expect(page.getByText("分工会额外消耗额度", { exact: true })).toBeVisible()
+    await shot(page, "AP/mode-" + width + "-" + color)
+    await (await openComposerMenu(page)).getByRole("menuitem", { name: "对话设置" }).click()
+    const dialog = await selectCategory(page, "通用")
+    await expect(dialog.getByText(/单独调用模型/)).toBeVisible()
+    await shot(page, "AP/settings-" + width + "-" + color)
+    await dialog.getByRole("button", { name: "子智能体，开启" }).click()
+    await page.getByRole("menuitemradio", { name: "停用" }).click()
+    await dialog.getByRole("button", { name: "关闭", exact: true }).click()
+    await ask(page, "只交给主任务")
+    await expect(page.getByText(api.reply)).toBeVisible()
+    expect(api.chats).toHaveLength(1)
+    expect(api.chats[0]).toContain("update_plan")
+    expect(api.chats[0]).not.toContain("spawn_agent")
+  })
+}

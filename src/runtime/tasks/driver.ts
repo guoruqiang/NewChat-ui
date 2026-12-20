@@ -11,7 +11,7 @@ type Hooks = {
   report(delta: ChatDelta): void
   changed(call?: Invocation): void
   openRound(): void
-  pending(): boolean
+  review(): Promise<boolean>
   instructions(): string[]
   searchAllowed(): boolean
 }
@@ -46,7 +46,10 @@ export class Driver implements TaskDriver {
     this.signal = AbortSignal.any([options.signal, this.timeout.signal])
   }
 
-  get pending() { return this.hooks.pending() }
+  review() {
+    this.stopTimer()
+    return this.hooks.review()
+  }
   stopTimer() { clearTimeout(this.timer) }
   received = (bytes: number) => {
     this.streamed += bytes
@@ -70,6 +73,10 @@ export class Driver implements TaskDriver {
     state.requests++
     this.final = round >= this.rounds || state.requests >= allowed ||
       state.outputBytes > limits.outputBytes * 0.9 || Date.now() - state.started > limits.taskMs * 0.95
+    if (this.final) {
+      await this.review()
+      this.signal.throwIfAborted()
+    }
     this.hooks.openRound()
     const additions = this.hooks.instructions()
     if (!this.hooks.searchAllowed()) tools.disableSearch()

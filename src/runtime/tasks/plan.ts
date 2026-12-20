@@ -49,7 +49,8 @@ export function applyPlan(state: TaskState, args: Values): Outcome {
         typeof title !== "string" || !title.trim() || title.length > 240) return invalid()
     if (status === "completed") {
       const call = state.calls.find(c => c.id === resultCallId)
-      if (!call || call.phase !== "completed" || call.name === updatePlan.name ||
+      if (!call || call.phase !== "completed" || [updatePlan.name, "send_input", "close_agent", "request_user_input"].includes(call.name) ||
+          call.name === "spawn_agent" && state.agents.find(agent => agent.callId === call.id)?.phase !== "completed" ||
           call.stepId && call.stepId !== id || next.some(s => s.resultCallId === resultCallId)) {
         return invalid("该步骤缺少成功的执行结果，请使用对应工具返回的 call_id。")
       }

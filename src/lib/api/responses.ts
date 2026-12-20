@@ -525,7 +525,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
     // 自带搜索没有本机函数结果。只有本轮专门要求联网且已处理完搜索时，
     // 才给其余必用工具单独一轮，并给最终答复保留一轮。
     if (task?.final && calls.length) throw new ApiError("server", "已达到任务上限，有步骤尚未完成。")
-    const resume = !calls.length && (round + 1 < maxRounds && tools.pendingAfterSearch || !!task?.pending && !task.final)
+    const resume = !calls.length && (round + 1 < maxRounds && tools.pendingAfterSearch || task && !task.final && await task.review())
     if (!calls.length && !resume || round === maxRounds && hasAnswer) {
       tools.finish(calls)
       if (!hasAnswer && !tools.hasImage) throw new ApiError("server", "模型未返回可显示的内容，请重试。", res.status)

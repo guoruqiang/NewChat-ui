@@ -53,3 +53,20 @@ export function contextCharacters(history: readonly WireMessage[]) {
   }
   return count
 }
+
+
+// 子任务只能引用本次明确分配的编号。路径、全局文件 ID 和其他对话历史都不是读取凭据。
+export function taskMaterials(messages: readonly ThreadMessage[], project?: Project) {
+  const items: { id: string; name: string; text: string; images: string[] }[] = []
+  for (const file of messages.at(-1)?.attachments ?? []) {
+    items.push({
+      id: "F" + (items.length + 1), name: file.name,
+      text: file.content.map(part => part.type === "text" ? part.text : "").join(""),
+      images: file.content.flatMap(part => part.type === "image" ? [part.image] : []),
+    })
+  }
+  if (project && !project.review) for (const file of project.files) {
+    items.push({ id: "F" + (items.length + 1), name: file.name, text: file.text, images: [] })
+  }
+  return items
+}

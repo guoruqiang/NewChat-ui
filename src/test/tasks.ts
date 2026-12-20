@@ -65,3 +65,15 @@ export async function collectTask(input: TaskInput, onUpdate?: (state: TaskState
   } catch (cause) { error = cause }
   return { state: taskData(last), content: last.content!, error }
 }
+
+
+export function deferred<T = void>() {
+  let resolve!: (value: T | PromiseLike<T>) => void
+  let reject!: (error: unknown) => void
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no })
+  return { resolve, reject, promise }
+}
+
+export const spawn = (name: string, sources: string[] = [], web = false) =>
+  call("spawn_agent", "spawn-" + name, { task: name, source_ids: sources, web })
+export const wait = (ids: string[] = [], ms = 30000) => call("wait_agent", "wait", { agent_ids: ids, timeout_ms: ms })

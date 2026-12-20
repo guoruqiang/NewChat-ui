@@ -5,7 +5,7 @@ import { BriefcaseBusinessIcon, CalculatorIcon, CheckIcon, GlobeIcon, ImageIcon,
 import {
   DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu"
-import { useTaskMode, useTools } from "@/lib/chat-options"
+import { useFeature, useTaskMode, useTools } from "@/lib/chat-options"
 import { useProjects } from "@/lib/projects"
 
 const ProjectDialog = lazy(() => import("@/components/layout/project-dialog"))
@@ -58,6 +58,7 @@ export function ComposerMode() {
   const { current } = useProjects()
   const [editing, edit] = useState(false)
   const mode = useTaskMode()
+  const [agents] = useFeature("agents")
   if (!required.length && !current && !mode.selected) return null
   return (
     <div className="flex flex-wrap items-center gap-2 px-2 py-1 text-sm">
@@ -80,6 +81,9 @@ export function ComposerMode() {
           <Icon className="size-4" />{t(title)}<XIcon className="size-3.5" />
         </button>
       })}
+      {mode.selected && !mode.running && <span className="text-muted-foreground text-xs">
+        {agents ? t("分工会额外消耗额度") : t("多轮执行会额外消耗额度")}
+      </span>}
       {editing && current && <Suspense><ProjectDialog project={current} onClose={() => edit(false)} /></Suspense>}
     </div>
   )

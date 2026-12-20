@@ -154,7 +154,7 @@ export function useTools() {
 
 
 // 模式只由会话元数据决定。关闭功能后旧记录仍可读，后续消息回到聊天。
-type Feature = "work"
+type Feature = "work" | "agents"
 export const featureEnabled = (name: Feature) => preference(storageKey("feature:" + name)) !== "off"
 export function useFeature(name: Feature) {
   const enabled = useSyncExternalStore(subscribe, () => featureEnabled(name))

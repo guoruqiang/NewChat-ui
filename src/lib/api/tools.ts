@@ -100,7 +100,7 @@ export interface TaskDriver {
   before(round: number, input: object[], builtins: ToolRun): Promise<{ tools?: object[] }>
   execute(calls: FunctionCall[], builtins: ToolRun): Promise<Result[]>
   received(bytes: number): void
-  get pending(): boolean
+  review(): Promise<boolean>
 }
 
 // 给用户和模型看的失败原因。带上状态码和服务端说明，方便对照渠道配置。服务端说明已在 errors.ts 里隐藏密钥。
