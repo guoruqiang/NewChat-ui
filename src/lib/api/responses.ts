@@ -247,6 +247,22 @@ function trackSearch(tools: ReturnType<typeof createToolRun>) {
   const ids = new Map<number, string>()
   const citationsByUrl = new Map<string, unknown>()
   let hadFailure = false
+  const untyped = new Map<string | number, Event>()
+
+  function rejectedEvent(event?: Event) {
+    const phase = event?.type?.split(".").at(-1)
+    return phase === "error" || isCallFailure({ status: phase }) || isCallFailure(event)
+  }
+
+  // 输出项可能先给拒绝，后给类型。只暂存能定位的拒绝，确认是检索后才计入联网结果。
+  function defer(event: Event) {
+    if (!event.type?.startsWith("response.output_item.") || event.item?.type || event.item?.call_id || event.call_id) return false
+    if (!rejectedEvent(event) && !isCallFailure(event.item)) return false
+    const key = event.item?.id ?? event.item_id ?? event.output_index
+    if (key === undefined || key === "" || typeof key === "number" && (!Number.isSafeInteger(key) || key < 0)) return false
+    untyped.set(key, event)
+    return true
+  }
 
   function isSearchEvent(event: Event) {
     if (event.type?.startsWith("response.web_search_call.")) return true
@@ -269,10 +285,17 @@ function trackSearch(tools: ReturnType<typeof createToolRun>) {
       calls.delete(index)
     }
     const id = explicit ?? (index === undefined ? "" : ids.get(index) ?? index)
+    const earlier = untyped.get(id) ?? (index !== undefined ? untyped.get(index) : undefined)
+    if (earlier) {
+      untyped.delete(id)
+      if (index !== undefined) untyped.delete(index)
+      event = earlier
+      item = earlier.item
+    }
     const phase = event?.type?.split(".").at(-1)
     const failed = calls.get(id) instanceof ApiError
     // 失败事件可能仍带着先前的进度或完成状态。检索子项的拒绝只影响这一编号。
-    const rejected = phase === "error" || isCallFailure({ status: phase }) || isCallFailure(event)
+    const rejected = rejectedEvent(event)
     const parts = rejected && !isCallFailure(item) ? [event, item] : [item, event]
     const denied = limitError(status, parts)
     if (denied || rejected || isCallFailure(item)) {
@@ -319,7 +342,7 @@ function trackSearch(tools: ReturnType<typeof createToolRun>) {
     const state = calls.get(id ?? ids.get(index) ?? index)
     return state instanceof ApiError || hadFailure && state === "progress"
   }
-  return { isSearchEvent, record, citations, confirmed, error, finish, replay, failed }
+  return { isSearchEvent, defer, record, citations, confirmed, error, finish, replay, failed }
 }
 
 export async function* streamResponses(options: ChatRequest, post: Post, search?: Post, images?: ImageEndpoints): AsyncGenerator<ChatDelta> {
@@ -342,6 +365,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
     let res: Response | undefined
     const searchRound = trackSearch(tools)
     const body = { ...base, input: tools.replay(base.input), ...tools.parameters(round) }
+    const offeredSearch = "tools" in body && Array.isArray(body.tools) && body.tools.some(tool => tool.type === "web_search")
     try {
       res = await post(body)
       const collected = trackOutput(res.status)
@@ -351,6 +375,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
         if (invalidType) delete event.type
         const type = event.type
         const hosted = searchRound.isSearchEvent(event)
+        const subitem = hosted || offeredSearch && searchRound.defer(event)
         const response = event.response
         // 检索子事件只决定该次检索是否成功，同帧的 response 仍可独立拒绝整轮对话。
         const layers: unknown[] = [response]
@@ -374,19 +399,19 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
           if (event.item?.type === "message" && isCallFailure(event.item)) throw apiError(event.item, res.status, response, event)
           collected.collect(event, invalidType)
         }
-        if (isFailure(event) && !hosted || type === "error" || type === "response.failed" || isFailure(response)) {
+        if (isFailure(event) && !subitem || type === "error" || type === "response.failed" || isFailure(response)) {
           rejected = true
           const error = type === "response.failed" || isFailure(response)
-            ? apiError(response, res.status, hosted ? undefined : event) : apiError(event, res.status)
+            ? apiError(response, res.status, subitem ? undefined : event) : apiError(event, res.status)
           if (!error.serverMessage && response?.status === "failed") {
             throw new ApiError("server", "回复未完成，已保留收到的内容。", res.status)
           }
           throw error
         }
         if (type === "response.incomplete" || type === "response.cancelled" || type === "response.canceled" ||
-            !hosted && isCallFailure(event) || isCallFailure(response) ||
+            !subitem && isCallFailure(event) || isCallFailure(response) ||
             type === "response.completed" && response?.status && response.status !== "completed") {
-          const error = apiError(response, res.status, hosted ? undefined : event)
+          const error = apiError(response, res.status, subitem ? undefined : event)
           if (error.serverMessage) throw error
           throw new ApiError("server", "回复未完成，已保留收到的内容。", res.status)
         }

@@ -2334,6 +2334,49 @@ const hostedDenial = { message: "自带检索被拒 sk-dummy (request id: secret
 const phases = ["failed", "incomplete", "cancelled", "canceled", "error"]
 const responseCodes = ["200", 200, "ok", "info", "success"]
 
+test.each([true, false])("检索拒绝先于类型到达时保留双因及回答，不重复请求（必用 %s）", async forced => {
+  const failure = { type: "response.output_item.failed", item_id: hostedCall.id, ...hostedDenial }
+  const item = { id: hostedCall.id, status: "failed", ...hostedDenial }
+  const failed = [
+    [failure], [{ type: failure.type, output_index: 0, ...hostedDenial }],
+    [{ type: "response.output_item.done", item }],
+    [{ ...failure, status: "failed" }], [{ ...failure, success: false }],
+    [{ ...failure, error: hostedDenial }, hostedStart],
+  ]
+  const run = async (events: object[]) => {
+    const post = vi.fn().mockResolvedValueOnce(responses(web)).mockResolvedValueOnce(new Response(sse(events)))
+      .mockResolvedValueOnce(responses(answer))
+    const chunks = await collect(streamResponses(options({ tool: forced ? "web_search" : undefined }), post, async () => unsupported()))
+    expect(post.mock.calls[1][0].tool_choice).toEqual(forced ? { type: "web_search" } : undefined)
+    expect(JSON.stringify(chunks) + JSON.stringify(post.mock.calls)).not.toMatch(/sk-dummy|secret|request id/)
+    return { post, chunks, notice: chunks.map(c => c.activity).join("") }
+  }
+  const both = /HTTP 500 channel does not support.*自带搜索：HTTP 200 自带检索被拒 \[已隐藏\]/
+  for (const events of failed) {
+    const { post, chunks, notice } = await run([...events, complete(hostedCall, answer)])
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(notice).toMatch(both)
+    expect(chunks.filter(c => c.text)).toEqual([{ text: "回答" }])
+  }
+  const other = { ...hostedCall, id: "other" }
+  for (const [events, message] of [
+    [[failure, complete(other, answer)], answer], [[failure, complete(hostedCall, other, answer)], answer],
+    [[failure, complete(hostedCall, cited)], cited], [[complete(hostedCall, answer)], answer],
+  ] as const) {
+    const { post, chunks, notice } = await run([...events])
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(notice).toBe("")
+    expect(chunks.filter(c => c.text)).toEqual([{ text: message.content[0].text }])
+    if (message === cited) expect(chunks).toContainEqual({ source: { title: annotation.title, url: annotation.url } })
+  }
+  const { post, chunks, notice } = await run([failure, complete(hostedCall)])
+  expect(post).toHaveBeenCalledTimes(3)
+  expect(post.mock.calls[2][0].tools).not.toContainEqual({ type: "web_search" })
+  expect(notice).toMatch(both)
+  expect(chunks.at(-1)).toEqual({ text: "回答" })
+  await expect(run([{ ...failure, response: { error: quotaDetail } }, complete(hostedCall, answer)])).rejects.toMatchObject(quotaReason)
+})
+
 test.each(responseCodes)("两协议限额码和原文同层时优先于其他 error 内的 %j 用量说明", async code => {
   const usage = { error: { code, message: "usage: 25 tokens" } }
   for (const denial of [quotaDetail, { error: quotaDetail }]) {
