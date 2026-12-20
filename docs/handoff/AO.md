@@ -22,3 +22,7 @@
 - `npm run check` 通过。41 个文件、1,025 项测试，跳过 0，首屏 JS gzip 403.96 kB。
 - `src/runtime/tasks/engine.test.ts` 22 项覆盖双协议计划、计算、更新、汇总、错误、断流、去重、预算及普通聊天请求体和四轮上限。
 - `node_modules/.bin/playwright test --config tests/e2e/playwright.config.ts tasks.spec.ts` 5 项通过。`test-results/AO/plan-*.png` 和 `compare-0.png` 已与官方示例并排核对，桌面与手机浅深色无横向溢出。
+
+
+## 联调修复
+第一步首次全量浏览器回归中，原 `layout.spec.ts:616` 确认原有命令列表时发现多出普通命令“工作”。使用项目已有的 DropdownMenuRadioGroup 表达聊天与工作的互斥，工具继续原样多选，保留旧测试及其断言。新增勾选与键盘切回测试，`tasks.spec.ts` 和旧菜单相关用例合计 13 项通过。`npm run check` 通过 1,042 项，跳过 0，首屏 JS gzip 404.94 kB。`test-results/AO/menu-*.png` 与 `compare-{0,1}.png` 已并排核对。

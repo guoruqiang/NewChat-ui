@@ -26,7 +26,9 @@ export const responses = site.apiBase + "/v1/responses"
 export const completions = site.apiBase + "/v1/chat/completions"
 
 export async function selectMode(page: Page, name = "工作") {
-  await (await openComposerMenu(page)).getByRole("menuitem", { name, exact: true }).click()
+  const option = (await openComposerMenu(page)).getByRole("menuitemradio", { name, exact: true })
+  await expect(option).not.toBeChecked()
+  await option.click()
   await expect(page.getByRole("button", { name: "返回聊天" })).toBeVisible()
 }
 

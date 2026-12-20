@@ -640,4 +640,6 @@ export default {
   "等待任务结果": "Waiting for results",
   "你已补充": "Your update",
   "你已答复": "Your answer",
+  "聊天": "Chat",
+  "对话模式": "Conversation mode",
 } satisfies Record<Phrase, string>

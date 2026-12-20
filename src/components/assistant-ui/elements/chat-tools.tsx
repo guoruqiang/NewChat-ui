@@ -1,9 +1,9 @@
 import { useT } from "@/i18n"
 import { lazy, Suspense, useState } from "react"
 import { useAuiEvent } from "@assistant-ui/react"
-import { BriefcaseBusinessIcon, CalculatorIcon, CheckIcon, GlobeIcon, ImageIcon, PencilIcon, XIcon } from "lucide-react"
+import { BriefcaseBusinessIcon, MessageSquareIcon, CalculatorIcon, CheckIcon, GlobeIcon, ImageIcon, PencilIcon, XIcon } from "lucide-react"
 import {
-  DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator,
+  DropdownMenuGroup, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuLabel, DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu"
 import { useFeature, useTaskMode, useTools } from "@/lib/chat-options"
 import { useProjects } from "@/lib/projects"
@@ -21,9 +21,15 @@ export function ModeItems() {
   const { work, selected, choose, running } = useTaskMode()
   if (!work) return null
   return <DropdownMenuGroup>
-    <DropdownMenuItem disabled={running} onClick={() => choose(selected ? undefined : "work")}>
-      <BriefcaseBusinessIcon />{t("工作")}{selected && <CheckIcon className="ml-auto" />}
-    </DropdownMenuItem>
+    <DropdownMenuRadioGroup value={selected ?? "chat"} aria-label={t("对话模式")}
+      onValueChange={mode => choose(mode === "work" ? mode : undefined)}>
+      <DropdownMenuRadioItem value="chat" disabled={running} closeOnClick className="min-h-9 gap-2.5 rounded-lg pl-3">
+        <MessageSquareIcon />{t("聊天")}
+      </DropdownMenuRadioItem>
+      <DropdownMenuRadioItem value="work" disabled={running} closeOnClick className="min-h-9 gap-2.5 rounded-lg pl-3">
+        <BriefcaseBusinessIcon />{t("工作")}
+      </DropdownMenuRadioItem>
+    </DropdownMenuRadioGroup>
     {running && <DropdownMenuLabel className="px-3">{t("请先停止当前回复再切换模式。")}</DropdownMenuLabel>}
   </DropdownMenuGroup>
 }

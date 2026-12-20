@@ -639,6 +639,8 @@ export const zhCN = [
   "等待任务结果",
   "你已补充",
   "你已答复",
+  "聊天",
+  "对话模式",
 ] as const
 
 export type Phrase = typeof zhCN[number]
