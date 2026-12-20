@@ -1,12 +1,14 @@
-/* 未分段的长公式仅在自己的范围内横向滚动。 */
+/* 行内公式留在文字流里，过长时在运算符处换行。不把整条公式设成 inline-block，否则它独占几行，后面的标点另起一行。 */
 .aui-md .katex:not(.katex-display > .katex) {
-  display: inline-block;
+  white-space: normal;
+}
+/* KaTeX 把公式按运算符切成若干段。每一段最宽占满一行，段内没有可换行的位置时在自己的范围内横向滚动，不撑宽页面。 */
+.aui-md .katex:not(.katex-display > .katex) .base {
   max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
-  padding-block: 0.2em;
-  margin-block: -0.2em;
-  vertical-align: middle;
+  vertical-align: bottom;
+  white-space: nowrap;
 }
 
 .aui-md .katex-display {

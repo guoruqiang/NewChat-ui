@@ -153,7 +153,7 @@ function Composer({ signedIn }: { signedIn: boolean }) {
             rows={1}
             addAttachmentOnPaste
             enterKeyHint="send"
-            className="max-h-52 min-h-9 min-w-0 flex-1 resize-none bg-transparent py-1.5 pr-2 pl-1 text-base text-[#0d0d0d] outline-none placeholder:text-muted-foreground dark:text-[#ececec]"
+            className="max-h-52 min-h-9 min-w-28 flex-1 resize-none bg-transparent py-1.5 pr-2 pl-1 text-base text-[#0d0d0d] outline-none placeholder:text-[#8e8e8e] dark:text-[#ececec]"
           />
           <div className="flex min-w-0 shrink items-center gap-1">
             <ModelPicker signedIn={signedIn} />

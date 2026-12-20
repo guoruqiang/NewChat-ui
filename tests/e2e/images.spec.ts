@@ -245,12 +245,16 @@ for (const saved of [true, false]) {
     }
     expect(requests[1].postData()).not.toMatch(/temporary|base64|iVBORw0KGgo/)
     await waitForSavedReply(page, "输出完成。")
+    // 预览图由浏览器加载，同一个地址可能请求不止一次。只要求下载只尝试一次，刷新后不再请求这个地址。
+    const count = downloads.length
+    expect(downloads.filter(download => download.resourceType() === "fetch")).toHaveLength(1)
+    if (saved) expect(count).toBe(1)
     await page.reload()
     await page.getByRole("navigation", { name: "对话列表" }).getByRole("button", { name: prompt }).click()
     await expect(page.getByText("输出完成。")).toBeVisible()
     await expect(image).toHaveCount(saved ? 1 : 0)
     await expect(notice).toHaveCount(saved ? 0 : 1)
-    expect(downloads).toHaveLength(saved ? 1 : 2)
+    expect(downloads).toHaveLength(count)
   })
 }
 

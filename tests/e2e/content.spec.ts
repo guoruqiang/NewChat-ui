@@ -466,3 +466,45 @@ test("手机深色模式的长公式、代码、表格和文件名不撑宽页�
   await page.screenshot({ path: info.outputPath("narrow-dark.png"), animations: "disabled" })
   await checkWidth(page)
 })
+
+test("行内长公式留在文字流里，后面的标点不另起一行", async ({ page, api }) => {
+  const formula = "Y = \\beta_0 + \\beta_1 N + \\beta_2 P + \\beta_3 K + \\beta_4 N^2 + \\beta_5 P^2 + \\beta_6 K^2 + \\beta_7 NP + \\beta_8 NK + \\beta_9 PK"
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { box, send } = await start(page, api, `产量模型为 $${formula}$，其中 N、P、K 是施用量。`)
+  await box.fill("公式")
+  await send.click()
+  await expect(page.locator(".katex")).toHaveCount(1)
+  const result = await page.locator(".aui-md p").first().evaluate(paragraph => {
+    const after = paragraph.querySelector(".katex")!.nextSibling as Text
+    const comma = document.createRange()
+    comma.setStart(after, 0)
+    comma.setEnd(after, 1)
+    return {
+      text: after.data.slice(0, 1),
+      startsLine: comma.getBoundingClientRect().left - paragraph.getBoundingClientRect().left < 2,
+      display: getComputedStyle(paragraph.querySelector(".katex")!).display,
+    }
+  })
+  expect(result).toEqual({ text: "，", startsLine: false, display: "inline" })
+  await checkWidth(page)
+})
+
+test("窄屏上三个附件排成一行，输入框只有文字区一个滚动区且不超过三分之一屏", async ({ page, api }) => {
+  await page.setViewportSize({ width: 390, height: 800 })
+  const { box } = await start(page, api, "收到了。")
+  await (await openPicker(page)).setFiles([
+    { name: "记录一.txt", mimeType: "text/plain", buffer: Buffer.from("一") },
+    { name: "记录二.txt", mimeType: "text/plain", buffer: Buffer.from("二") },
+    { name: "杨凌示范区小麦品种区域试验总结报告.txt", mimeType: "text/plain", buffer: Buffer.from("三") },
+  ])
+  const tiles = page.locator(".aui-composer-attachments .aui-attachment-root")
+  await expect(tiles).toHaveCount(3)
+  await box.fill(Array.from({ length: 8 }, (_, line) => `第 ${line + 1} 行：请结合附件说明各处理之间的差异。`).join("\n"))
+  const tops = await tiles.evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().top)))
+  expect(new Set(tops).size).toBe(1)
+  const composer = page.locator(".chat-composer")
+  expect((await composer.boundingBox())!.height).toBeLessThanOrEqual(800 / 3)
+  expect(await composer.evaluate(root => [...root.querySelectorAll("*")].filter(node =>
+    node.scrollHeight > node.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(node).overflowY)).map(node => node.tagName))).toEqual(["TEXTAREA"])
+  await checkWidth(page)
+})

@@ -101,9 +101,14 @@ a:focus-visible {
   overscroll-behavior-y: contain;
 }
 
+/* 垂直位置照官方示例的 pb-[16vh]：标题和输入框整体略高于正中。 */
 .chat-empty {
   overflow-y: auto;
   justify-content: safe center;
+  padding-bottom: max(16cqh, 1rem + var(--safe-bottom));
+}
+/* 有附件或报错时内容会顶到上沿，这时给右上角的浮动控件留出位置，下方收紧。 */
+.chat-empty:has(.aui-composer-attachments:not(:empty), [role="alert"]) {
   padding-block: 3.5rem calc(1rem + var(--safe-bottom));
 }
 .chat-empty h1 {
@@ -127,6 +132,21 @@ a:focus-visible {
 }
 .chat-viewport .aui-md > :last-child {
   margin-bottom: 0;
+}
+
+/* 窄屏上附件排成一行横向滑动，输入框里只留文字区一个竖向滚动区。 */
+@container chat (max-width: 40rem) {
+  .chat-composer .aui-composer-attachments {
+    flex-wrap: nowrap;
+    overflow-y: hidden;
+  }
+  .chat-composer .aui-attachment-tile img {
+    width: 5rem;
+    height: 5rem;
+  }
+  .chat-composer:has(.aui-composer-attachments:not(:empty)) [data-chat-input] {
+    max-height: 8rem;
+  }
 }
 
 /* 软键盘或横屏压缩可视高度时，给浮动控件和发送按钮留出空间。 */

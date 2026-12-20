@@ -1493,3 +1493,23 @@ test("导出全部对话后可追加导入并继续提问，备份不含账号�
   await expect.poll(() => api.chats.length).toBe(2)
   expect(JSON.parse(api.chats[1]).input.map((item: { content: string }) => item.content)).toEqual(["备份测试", reply, "新的问题"])
 })
+
+test("320 像素宽时输入区保留可输入的宽度，占位文字一行，欢迎页位置与官方示例一致", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 })
+  await page.goto(home)
+  await expect(page.getByRole("combobox")).toBeVisible()
+  const box = page.getByRole("textbox", { name: "输入问题" })
+  // 模型选择器让出空间：输入区不少于 7rem，高度是一行，占位文字不再一字一行竖排。
+  expect((await box.boundingBox())!.width).toBeGreaterThanOrEqual(112)
+  await expect(box).toHaveCSS("height", "36px")
+  await expect(page.locator(".chat-composer")).toHaveCSS("height", "54px")
+  await checkWidth(page)
+  for (const [width, height] of [[1280, 800], [390, 844]] as const) {
+    await page.setViewportSize({ width, height })
+    const title = (await page.locator(".chat-empty h1").boundingBox())!
+    const composer = (await page.locator(".chat-composer").boundingBox())!
+    // 官方示例是 justify-center 加 pb-[16vh]：标题和输入框整体的中心比视口中心高 8vh。
+    const offset = (title.y + composer.y + composer.height) / 2 - height / 2
+    expect(Math.abs(offset + height * 0.08)).toBeLessThanOrEqual(2)
+  }
+})
