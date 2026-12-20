@@ -723,6 +723,314 @@ test.each(terminalStatuses)("Responses 参数事件名声明 %s，保留前文�
 })
 
 const callLinks = [{ output_index: 0 }, { item_id: "fc" }, { output_index: 0, item_id: "fc" }]
+const fullDraw = { ...drawCall, id: "fc", call_id: "d", arguments: '{"prompt":"画画","count":4}' }
+const oneDraw = '{"prompt":"画画","count":1}'
+const editCall = { ...drawCall, name: "edit_image", arguments: '{"image_id":"img1","prompt":"清晨"}' }
+const editable = { role: "user" as const, image: "data:image/png;base64,YQ==" }
+
+test.each(callLinks)("Responses 同一调用 %j 的多个完成事件互相矛盾时回传参数错误，其他生图仍遵守单张上限", async link => {
+  const start = { ...drawStart, item: { ...fullDraw, arguments: "" } }
+  const done = (args: string) => ({ type: drawDone.type, ...link, arguments: args })
+  const output = (args: string) => ({ type: "response.output_item.done", ...link, item: { ...fullDraw, arguments: args } })
+  const next = { ...drawCall, call_id: "draw2" }
+  const last = { ...drawCall, call_id: "draw3" }
+  const png = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAIAAACDRijCAAAAI0lEQVR4nGNMmHSGgRqAiSqmMIwaRAwYDWzCYDSMCIPBF0YAPQAB3pMZjrIAAAAASUVORK5CYII="
+  for (const [first, second] of [[fullDraw.arguments, oneDraw], [oneDraw, fullDraw.arguments], ["{", oneDraw], [oneDraw, "{"]]) {
+    const final = { ...fullDraw, arguments: second }
+    for (const events of [
+      [start, done(first), output(second), complete(final, next, last)],
+      [done(first), complete(final, next, last)],
+      [done(first), done(second), complete({ ...fullDraw, arguments: "" }, next, last)],
+      [start, done(first), output(second), complete({ ...fullDraw, arguments: "" }, next, last)],
+      [output(first), output(second), complete(final, next, last)],
+    ]) {
+      const post = vi.fn().mockResolvedValueOnce(new Response(sse(events))).mockResolvedValueOnce(responses(answer))
+      const generate = vi.fn(async (_body: object) => Response.json({ data: [{ b64_json: png }] }))
+      await collect(streamResponses(options(), post, vi.fn(), { generate, edit: vi.fn() }))
+      expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: "落日" }))
+      const input = post.mock.calls[1][0].input
+      expect(input[1]).toMatchObject({ call_id: "d", arguments: "{}" })
+      expect(input.slice(-3)).toMatchObject([
+        { call_id: "d", output: expect.stringContaining("参数无效") },
+        { call_id: "draw2", output: expect.stringContaining("已生成 img1") },
+        { call_id: "draw3", output: "本次已生成一张" },
+      ])
+    }
+  }
+})
+
+test.each([
+  { call: fullDraw, changed: oneDraw },
+  { call: editCall, changed: '{"image_id":"img1","prompt":"黄昏"}' },
+  { call: searchCall, changed: '{"search_query":[{"q":"其他问题"}]}' },
+  { call: { ...count, name: "calculate", arguments: '{"operation":"add","a":1,"b":2}' }, changed: '{"operation":"add","a":2,"b":2}' },
+])("Responses 的 $call.name 输出项完成后参数被改写，只回传错误而不执行", async ({ call, changed }) => {
+  const item = { ...call, id: "fc" }
+  for (const [first, second] of [[call.arguments, changed], [changed, call.arguments], ["{", call.arguments]]) {
+    for (const final of [{ ...item, arguments: second }, { type: item.type, id: item.id, arguments: second }]) {
+      const events = [
+        { type: "response.output_item.done", output_index: 0, item: { ...item, arguments: first } },
+        complete(final),
+      ]
+      const post = vi.fn().mockResolvedValueOnce(new Response(sse(events))).mockResolvedValueOnce(responses(answer))
+      const endpoint = vi.fn()
+      const request = options({ editableImages: [editable] })
+      const chunks = await collect(streamResponses(request, post, endpoint, { generate: endpoint, edit: endpoint }))
+      expect(endpoint).not.toHaveBeenCalled()
+      expect(chunks).toEqual([{ text: "回答" }])
+      expect(post.mock.calls[1][0].input.at(-1)).toMatchObject({
+        call_id: call.call_id, output: expect.stringContaining("参数无效"),
+      })
+    }
+  }
+})
+
+test("Responses 接受等价的终态 JSON、空输出占位与 added 中的半段参数", async () => {
+  const item = { ...searchCall, id: "fc" }
+  const same = '{"search_query": [ { "recency": 1.0, "domains": ["weather.example.test"], "q": "今天的气温" } ]}'
+  const start = { ...drawStart, item: { ...item, arguments: item.arguments.slice(0, 5) } }
+  const delta = { ...drawDelta, delta: item.arguments.slice(5) }
+  const done = { ...drawDone, arguments: item.arguments }
+  for (const value of [item.arguments, same, ""]) {
+    const output = { type: "response.output_item.done", output_index: 0, item: { ...item, arguments: value } }
+    for (const fragments of [[start, delta], [start, delta, done], [done, { ...done, arguments: same }]]) {
+      const events = [...fragments, output, complete({ ...item, arguments: value })]
+      const post = vi.fn().mockResolvedValueOnce(new Response(sse(events))).mockResolvedValueOnce(responses(answer))
+      const search = vi.fn(async () => Response.json({ output: "检索结果" }))
+      await collect(streamResponses(options(), post, search))
+      expect(search).toHaveBeenCalledOnce()
+      expect(JSON.parse(post.mock.calls[1][0].input[1].arguments)).toEqual(commands)
+    }
+  }
+})
+
+test("Responses 只有调用编号的输出项仍按实际位置核对参数终态", async () => {
+  const item = { ...drawCall, call_id: "d" }
+  const events = [{ type: "response.output_item.done", item }, complete({ ...item, arguments: oneDraw })]
+  const post = vi.fn().mockResolvedValueOnce(new Response(sse(events))).mockResolvedValueOnce(responses(answer))
+  const images = { generate: vi.fn(), edit: vi.fn() }
+  await collect(streamResponses(options(), post, vi.fn(), images))
+  expect(images.generate).not.toHaveBeenCalled()
+  expect(post.mock.calls[1][0].input.at(-1).output).toContain("参数无效")
+})
+
+test.each(["done", "failed", "error"])("Responses 输出项 %s 仅带 call_id 的明确拒绝阻止同批执行", async phase => {
+  const start = { ...drawStart, item: { ...fullDraw, arguments: "" } }
+  const failure = { type: "response.output_item." + phase, item: { call_id: fullDraw.call_id, ...failedStatus } }
+  for (const events of [[start, failure], [failure]]) {
+    await expectRejectedTurn("responses", new Response(sse([...events, complete(fullDraw, searchCall)])),
+      { kind: "server", serverMessage: "渠道拒绝 [已隐藏]" })
+  }
+})
+
+test.each(["参数完成", "输出项完成", "直接终帧"])("Responses 已完整的增量与%s冲突时不采信升高的生图张数", async phase => {
+  const start = { ...drawStart, item: { ...fullDraw, arguments: "" } }
+  const done = phase === "参数完成" ? [{ ...drawDone, arguments: fullDraw.arguments }] :
+    phase === "输出项完成" ? [{ type: "response.output_item.done", item: fullDraw }] : []
+  const events = [start, { ...drawDelta, delta: oneDraw }, ...done, complete(fullDraw)]
+  const post = vi.fn().mockResolvedValueOnce(new Response(sse(events))).mockResolvedValueOnce(responses(answer))
+  const images = { generate: vi.fn(), edit: vi.fn() }
+  await collect(streamResponses(options(), post, vi.fn(), images))
+  expect(images.generate).not.toHaveBeenCalled()
+  expect(post.mock.calls[1][0].input.at(-1).output).toContain("参数无效")
+})
+
+test.each(["id", "call_id", "双编号"])("Responses 中途快照里明确完成的函数按 %s 核对终态，不采用冲突的生图张数", async key => {
+  const identity = key === "id" ? { id: fullDraw.id } : key === "call_id" ? { call_id: fullDraw.call_id } : fullDraw
+  const value = { type: "function_call", ...identity, status: "completed", arguments: oneDraw }
+  const snapshot = { type: "response.in_progress", response: { output: [value] } }
+  const post = vi.fn().mockResolvedValueOnce(new Response(sse([snapshot, complete(fullDraw)]))).mockResolvedValueOnce(responses(answer))
+  const images = { generate: vi.fn(), edit: vi.fn() }
+  await collect(streamResponses(options(), post, vi.fn(), images))
+  expect(images.generate).not.toHaveBeenCalled()
+  expect(post.mock.calls[1][0].input.at(-1).output).toContain("参数无效")
+})
+
+test("Responses 核对快照时忽略半段、无关编号、消息内容和等价参数", async () => {
+  const item = { ...count, id: "fc" }
+  const completed = { ...item, status: "completed", arguments: '{"text":"其他内容"}' }
+  for (const value of [
+    { ...completed, status: "in_progress", arguments: '{"text":' },
+    { ...completed, id: "other", call_id: "other" },
+    { ...completed, type: "message" }, { ...completed, arguments: '{ "text": "你 好" }' },
+  ]) {
+    const snapshot = { type: "response.in_progress", response: { output: [value] } }
+    const post = vi.fn().mockResolvedValueOnce(new Response(sse([snapshot, complete(item)]))).mockResolvedValueOnce(responses(answer))
+    const chunks = await collect(streamResponses(options(), post))
+    expect(chunks).toContainEqual({ activity: "字数统计 · 共 3 个字符，去除空白后 2 个字符" })
+  }
+})
+
+test("Responses 已完成的中途快照只核对实际参数，不能单独补出缺失的生图请求", async () => {
+  const snapshot = { type: "response.in_progress", response: { output: [{ ...fullDraw, status: "completed" }] } }
+  for (const value of ["", undefined]) {
+    const events = [snapshot, complete({ ...fullDraw, arguments: value })]
+    const post = vi.fn().mockResolvedValueOnce(new Response(sse(events))).mockResolvedValueOnce(responses(answer))
+    const images = { generate: vi.fn(), edit: vi.fn() }
+    await collect(streamResponses(options(), post, vi.fn(), images))
+    expect(images.generate).not.toHaveBeenCalled()
+    expect(post.mock.calls[1][0].input.at(-1).output).toContain("参数无效")
+  }
+})
+
+test("Responses 没有实际参数的完成通知不抢占后续 added 中的参数开头", async () => {
+  const item = { ...searchCall, id: "fc" }
+  for (const note of [{ type: drawDone.type, item_id: "fc" }, { type: "response.output_item.done", item_id: "fc" }]) {
+    const events = [
+      note, { ...drawStart, item: { ...item, arguments: item.arguments.slice(0, 5) } },
+      { ...drawDelta, delta: item.arguments.slice(5) }, complete({ ...item, arguments: "" }),
+    ]
+    const post = vi.fn().mockResolvedValueOnce(new Response(sse(events))).mockResolvedValueOnce(responses(answer))
+    const search = vi.fn(async () => Response.json({ output: "结果" }))
+    await collect(streamResponses(options(), post, search))
+    expect(search).toHaveBeenCalledOnce()
+  }
+})
+
+test("Responses 无增量时也核对 added 中已完整的 JSON，空占位和半段仍取完整终态", async () => {
+  for (const [value, valid] of [[oneDraw, false], ["", true], ['{"prompt":', true], ['{"count":4, "prompt":"画画"}', true]] as const) {
+    const start = { ...drawStart, item: { ...fullDraw, arguments: value } }
+    const post = vi.fn().mockResolvedValueOnce(new Response(sse([start, complete(fullDraw)]))).mockResolvedValueOnce(responses(answer))
+    const generate = vi.fn(async () => Response.json({ data: [] }))
+    await collect(streamResponses(options(), post, vi.fn(), { generate, edit: vi.fn() }))
+    expect(generate).toHaveBeenCalledTimes(valid ? 1 : 0)
+    if (!valid) expect(post.mock.calls[1][0].input.at(-1).output).toContain("参数无效")
+  }
+})
+
+test("Responses 纯元数据不初始化函数参数，半段增量和等价 JSON 不妨碍补齐", async () => {
+  const args = fullDraw.arguments
+  for (const [initial, delta, final] of [
+    [args.slice(0, 6), args.slice(6), ""],
+    ["", args.slice(0, 6), args],
+    ["", args, '{"count":4, "prompt":"画画"}'],
+  ]) {
+    const events = [
+      { item_id: fullDraw.id }, { ...drawStart, item: { ...fullDraw, arguments: initial } },
+      { ...drawDelta, delta }, complete({ ...fullDraw, arguments: final }),
+    ]
+    const post = vi.fn().mockResolvedValueOnce(new Response(sse(events))).mockResolvedValueOnce(responses(answer))
+    const generate = vi.fn(async () => Response.json({ data: [] }))
+    await collect(streamResponses(options(), post, vi.fn(), { generate, edit: vi.fn() }))
+    expect(generate).toHaveBeenCalledOnce()
+    expect(JSON.parse(post.mock.calls[1][0].input[1].arguments)).toEqual(JSON.parse(args))
+  }
+})
+
+test("Responses 失败的函数快照不让成功元数据掩盖响应或外层事件提供的真实拒绝原文", async () => {
+  const item = { ...fullDraw, status: "failed", code: "200", message: "ok" }
+  const detail = { message: "拒绝调用 sk-dummy" }
+  for (const [outer, inner] of [[detail, {}], [{}, detail], [detail, { code: "model_not_found" }]]) {
+    const event = { type: "response.in_progress", ...outer, response: { output: [item], ...inner } }
+    await expectRejectedTurn("responses", new Response(sse([event, complete(fullDraw)])),
+      { kind: "code" in inner ? "model" : "server", serverMessage: "拒绝调用 [已隐藏]" })
+  }
+})
+
+test("Responses 已有 added 时，仅含 call_id 的输出完成项不能被错配给下一项", async () => {
+  const start = { ...drawStart, item: { ...fullDraw, arguments: "" } }
+  const first = { ...drawCall, call_id: fullDraw.call_id, arguments: oneDraw }
+  const events = [start, { type: "response.output_item.done", item: first }, complete(fullDraw, searchCall)]
+  const post = vi.fn().mockResolvedValueOnce(new Response(sse(events))).mockResolvedValueOnce(responses(answer))
+  const images = { generate: vi.fn(), edit: vi.fn() }
+  const search = vi.fn(async () => Response.json({ output: "检索结果" }))
+  await collect(streamResponses(options(), post, search, images))
+  expect(images.generate).not.toHaveBeenCalled()
+  expect(search).toHaveBeenCalledOnce()
+  expect(post.mock.calls[1][0].input.slice(-2)).toMatchObject([
+    { call_id: fullDraw.call_id, output: expect.stringContaining("参数无效") },
+    { call_id: searchCall.call_id, output: "检索结果" },
+  ])
+})
+
+test("Responses 双编号拒绝在终帧省略可选 id 时仍按同一 call_id 拦截", async () => {
+  const rejected = { id: fullDraw.id, call_id: fullDraw.call_id, ...refused }
+  const snapshot = { type: "response.in_progress", response: { output: [rejected] } }
+  const final = { ...drawCall, call_id: fullDraw.call_id }
+  await expectRejectedTurn("responses", new Response(sse([snapshot, complete(final)])),
+    { kind: "server", serverMessage: "渠道拒绝 [已隐藏]" })
+})
+
+test.each(["failed", "error", "done"])("Responses 输出项 %s 同时给出双编号，终帧省略 id 仍需保留拒绝", async phase => {
+  const item = { id: fullDraw.id, call_id: fullDraw.call_id, ...failedStatus }
+  const failed = { type: "response.output_item." + phase, item }
+  const final = { ...drawCall, status: "completed", call_id: fullDraw.call_id }
+  await expectRejectedTurn("responses", new Response(sse([prefix, failed, complete(final)])),
+    { kind: "server", serverMessage: "渠道拒绝 [已隐藏]" }, true)
+})
+
+test("Responses 参数完成事件双编号在终帧缺少 id 时按 call_id 核对，显式无关编号不串项", async () => {
+  const done = { type: drawDone.type, item_id: fullDraw.id, call_id: fullDraw.call_id, arguments: oneDraw }
+  for (const [id, valid] of [[undefined, false], [fullDraw.id, false], ["other", true]] as const) {
+    const post = vi.fn().mockResolvedValueOnce(new Response(sse([done, complete({ ...fullDraw, id })])))
+      .mockResolvedValueOnce(responses(answer))
+    const generate = vi.fn(async () => Response.json({ data: [] }))
+    await collect(streamResponses(options(), post, vi.fn(), { generate, edit: vi.fn() }))
+    expect(generate).toHaveBeenCalledTimes(valid ? 1 : 0)
+    if (!valid) expect(post.mock.calls[1][0].input.at(-1).output).toContain("参数无效")
+  }
+})
+
+const snapshotIds = [{ id: "fc" }, { call_id: "d" }, { id: "fc", call_id: "d" }]
+test.each(snapshotIds)("Responses 中途失败快照省略类型，按 %j 关联已知或随后出现的函数", async identity => {
+  const start = { ...drawStart, item: { ...fullDraw, arguments: "" } }
+  for (const failure of [{ error: { message: refused.message } }, refused, ...terminalStatuses.map(status => ({ status, message: refused.message }))]) {
+    for (const before of [[], [start]]) {
+      const snapshot = { type: "response.in_progress", response: { output: [{ ...identity, ...failure }] } }
+      const events = [prefix, ...before, snapshot, complete(fullDraw, searchCall)]
+      await expectRejectedTurn("responses", new Response(sse(events)), { kind: "server", serverMessage: "渠道拒绝 [已隐藏]" }, true)
+    }
+  }
+})
+
+test("Responses 快照中的其他编号、普通消息和自带搜索不影响本机函数执行", async () => {
+  const item = { ...count, id: "fc", call_id: "d" }
+  for (const entry of [
+    { ...refused, id: "other" }, { ...refused, call_id: "other" },
+    { ...refused, type: "message", id: "fc" }, { ...refused, type: "web_search_call", id: "fc" },
+    { id: "fc", status: "in_progress" },
+  ]) {
+    const snapshot = { type: "response.in_progress", response: { output: [entry] } }
+    const post = vi.fn().mockResolvedValueOnce(new Response(sse([snapshot, complete(item)]))).mockResolvedValueOnce(responses(answer))
+    const chunks = await collect(streamResponses(options(), post))
+    expect(chunks).toContainEqual({ activity: "字数统计 · 共 3 个字符，去除空白后 2 个字符" })
+    expect(chunks.at(-1)).toEqual({ text: "回答" })
+  }
+})
+
+test.each(["created", "queued", "in_progress"])("Responses 的 %s 快照中明确拒绝函数，终帧不可恢复同批调用", async phase => {
+  for (const call of [fullDraw, editCall, searchCall]) {
+    const item = { ...call, id: "fc" }
+    const failed = [{ error: { message: refused.message } }, refused, ...terminalStatuses.map(status => ({ status, message: refused.message }))]
+    for (const failure of failed) for (const identity of [item, { type: item.type, id: item.id }]) {
+      const snapshot = { type: "response." + phase, response: { status: phase, output: [count, { ...identity, ...failure }] } }
+      const post = vi.fn().mockResolvedValueOnce(new Response(sse([prefix, snapshot,
+        complete({ ...count, call_id: "other" }, { ...item, status: "completed" }),
+      ]))).mockResolvedValueOnce(responses(answer))
+      const endpoint = vi.fn()
+      const chunks: ChatDelta[] = []
+      const request = options({ editableImages: [editable] })
+      await expect(async () => {
+        for await (const chunk of streamResponses(request, post, endpoint, { generate: endpoint, edit: endpoint })) chunks.push(chunk)
+      }).rejects.toMatchObject({ kind: "server", status: 200, serverMessage: "渠道拒绝 [已隐藏]" })
+      expect(chunks).toEqual([{ text: "前文" }])
+      expect(endpoint).not.toHaveBeenCalled()
+      expect(post).toHaveBeenCalledOnce()
+    }
+  }
+})
+
+test("Responses 中途快照中进行中的函数不提前执行，限额优先于普通拒绝", async () => {
+  const snapshot = { type: "response.in_progress", response: { output: [{ ...searchCall, status: "in_progress" }] } }
+  const post = vi.fn().mockResolvedValueOnce(new Response(sse([snapshot, complete(searchCall)]))).mockResolvedValueOnce(responses(answer))
+  const search = vi.fn(async () => Response.json({ output: "检索结果" }))
+  await collect(streamResponses(options(), post, search))
+  expect(search).toHaveBeenCalledOnce()
+  expect(post).toHaveBeenCalledTimes(2)
+  const rejected = { ...snapshot, response: { output: [{ ...fullDraw, ...refused }, { ...count, error: quotaDetail }] } }
+  await expectRejectedTurn("responses", new Response(sse([rejected, complete(fullDraw)])), quotaReason)
+})
+
 test.each(callLinks)("Responses 缺少 added 时，%j 关联的明确无效参数不能被完整调用覆盖", async link => {
   const item = { ...drawCall, id: "fc" }
   for (const value of ["", "  ", "{", null, {}, [], [item.arguments]]) {

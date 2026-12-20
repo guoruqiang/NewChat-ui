@@ -23,6 +23,7 @@ type Event = FailureFields & {
   arguments?: unknown
   output_index?: number
   item_id?: string
+  call_id?: string
   item?: Item
   response?: FailureFields & { output?: Item[] }
 }
@@ -71,27 +72,101 @@ function mergeItem(previous: Item | undefined, next: Item): Item {
   return { ...previous, ...next, arguments: mergeArguments(previous.arguments, next.arguments) }
 }
 
+type ArgumentState = { initial?: string | null; starts?: string[]; delta?: string | null; committed?: string | null }
+
+// JSON 对象的字段顺序不影响参数值，数组的元素顺序仍有意义。
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false
+  const entries = Object.entries(a)
+  return entries.length === Object.keys(b).length &&
+    entries.every(([key, value]) => Object.hasOwn(b, key) && sameJson(value, Reflect.get(b, key)))
+}
+
+// 只有增量允许尚未拼成完整 JSON。明确结束时的损坏参数不能再被后到的值覆盖。
+function agrees(previous: string, value: string, partial = false) {
+  if (previous === value) return true
+  let parsed: unknown
+  try { parsed = JSON.parse(previous) } catch { return partial }
+  try { return sameJson(parsed, JSON.parse(value)) } catch { return false }
+}
+
+function commitArguments(state: ArgumentState, value: unknown) {
+  if (state.committed === null || typeof value !== "string") state.committed = null
+  else if (state.committed === undefined) state.committed = value
+  else if (!agrees(state.committed, value)) state.committed = null
+}
+
+// added 和增量可能只有半段。仅当增量已经拼出完整 JSON 时，才将它与明确提交的值比较。
+function resolveArguments(state: ArgumentState, original: Item["arguments"], final: Item["arguments"]) {
+  if (state.delta === null || original !== undefined && typeof original !== "string") return null
+  if (final !== undefined && final !== "") commitArguments(state, final)
+  const value = state.committed !== undefined ? state.committed :
+    original === state.initial ? state.delta ?? original : mergeArguments(state.delta, original)
+  if (value && state.delta && !agrees(state.delta, value, true)) return null
+  if (value && state.starts?.some(start => !agrees(start, value, true))) return null
+  return value
+}
+
 // 参数可以先于函数项到达，同一调用也可能交替使用索引和编号。待输出项齐全再按原顺序关联。
 function trackOutput(status: number) {
   const items = new Map<number, Item>()
   const pending: { event: Event; initial?: string | null; damaged: boolean }[] = []
+  const rejections: { item: Item; event: Event }[] = []
+  const completed: Item[] = []
+
+  // 快照可能先给拒绝和编号，随后才补类型。只关联编号一致的函数，不按数组位置猜测。
+  function matches(item: Item, other: { id?: string; call_id?: string }) {
+    if (item.type !== "function_call") return false
+    if (item.id && other.id && item.id !== other.id) return false
+    if (item.call_id && other.call_id && item.call_id !== other.call_id) return false
+    return !!(item.id && item.id === other.id || item.call_id && item.call_id === other.call_id)
+  }
+
+  function snapshot(item: Item, event: Event) {
+    if (!isCallFailure(item)) {
+      if (event.type !== "response.completed" && item?.type === "function_call" && item.status === "completed" &&
+          item.arguments !== undefined && item.arguments !== "") completed.push(item)
+      return false
+    }
+    if (item.type) return item.type === "function_call"
+    if (!item.id && !item.call_id) return false
+    for (const known of items.values()) if (matches(known, item)) return true
+    rejections.push({ item, event })
+    return false
+  }
+
+  function checkRejections(item: Item) {
+    for (const failed of rejections) {
+      if (matches(item, failed.item)) checkCall(failed.item, status, failed.event)
+    }
+  }
 
   function collect(event: Event, invalidType: boolean) {
     const { item, type, output_index, item_id } = event
     const args = type?.startsWith("response.function_call_arguments.")
     if (type && !args && !type.startsWith("response.output_item.") && item?.type !== "function_call") return
     const id = item?.id ?? item_id
-    const index = output_index ?? (id ? [...items].find(([, value]) => value.id === id)?.[0] : undefined)
+    const callId = item?.call_id ?? event.call_id
+    const index = output_index ?? (id || callId ? [...items].find(([, value]) =>
+      value.type === "function_call" ? matches(value, { id, call_id: callId }) : id && value.id === id)?.[0] : undefined)
     const previous = index === undefined ? undefined : items.get(index)
     const target = item?.type ?? previous?.type
     if (args || target === "function_call") checkCall(item, status, event)
     if (output_index !== undefined && (!Number.isSafeInteger(output_index) || output_index < 0) &&
         (target === "function_call" || args)) throw new ApiError("server", "工具调用格式有误。", status)
     const damaged = invalidType && (event.arguments !== undefined || item?.arguments !== undefined || item?.type === "function_call")
-    if (!target || args || damaged) pending.push({ event, initial: previous?.arguments, damaged })
-    if (item && (type === "response.output_item.added" || type === "response.output_item.done")) {
+    const outputItem = type === "response.output_item.added" || type === "response.output_item.done"
+    const itemArgs = outputItem && target === "function_call" && item?.arguments !== undefined && item.arguments !== ""
+    if (!target || args || damaged || itemArgs) {
+      const linked = itemArgs && !id && !callId && index === undefined ? { ...event, output_index: items.size } : event
+      pending.push({ event: linked, initial: previous?.arguments, damaged })
+    }
+    if (item && outputItem) {
       const position = index ?? items.size
-      items.set(position, mergeItem(previous, item))
+      const merged = mergeItem(previous, !item.type && target === "function_call" ? { ...item, type: target } : item)
+      checkRejections(merged)
+      items.set(position, merged)
       return position
     }
   }
@@ -102,35 +177,55 @@ function trackOutput(status: number) {
       index, typeof item?.type === "string" ? mergeItem(items.get(index), item) : { type: "" },
     ])) : items
     const byId = new Map([...output.values()].map(item => [item.id, item]))
-    const fragments = new Map<Item, { initial?: string | null; value?: string | null; done?: boolean }>()
+    const byCall = new Map([...output.values()].map(item => [item.call_id, item]))
+    const fragments = new Map<Item, ArgumentState>()
     for (const { event, initial, damaged } of pending) {
       const { type, output_index } = event
       const id = event.item?.id ?? event.item_id
-      const item = output_index !== undefined ? output.get(output_index) : id ? byId.get(id) : undefined
+      const callId = event.item?.call_id ?? event.call_id
+      const item = output_index !== undefined ? output.get(output_index) :
+        (id ? byId.get(id) : undefined) ?? (callId ? byCall.get(callId) : undefined)
       if (item?.type !== "function_call") continue
-      if (id && item.id && id !== item.id) throw new ApiError("server", "工具调用信息不一致，已停止。", status)
+      if (output_index === undefined && !matches(item, { id, call_id: callId })) continue
+      if (id && item.id && id !== item.id || callId && item.call_id && callId !== item.call_id) {
+        throw new ApiError("server", "工具调用信息不一致，已停止。", status)
+      }
       checkCall(event.item, status, event)
-      if (!damaged && type !== "response.function_call_arguments.delta" && type !== "response.function_call_arguments.done") continue
-      const fragment = fragments.get(item) ?? { initial, value: initial }
-      // done 明确给出的参数优先，空串和损坏的 JSON 也必须按原值校验，不能被后续占位或旧调用恢复。
-      if (damaged) fragment.value = null
+      const value = event.item?.arguments
+      const itemArgs = (type === "response.output_item.done" || type === "response.output_item.added") && value !== undefined && value !== ""
+      const args = (type === "response.function_call_arguments.done" || type === "response.function_call_arguments.delta") &&
+        (event.arguments !== undefined || event.delta !== undefined)
+      if (!damaged && !itemArgs && !args) continue
+      const fragment: ArgumentState = fragments.get(item) ?? { initial }
+      // 参数完成事件的空串是明确的无效参数，输出项里的空串则可作占位。
+      if (damaged) fragment.committed = null
+      else if (itemArgs && type === "response.output_item.added" && typeof value === "string") {
+        fragment.initial = value
+        fragment.starts ??= []
+        fragment.starts.push(value)
+      } else if (itemArgs) commitArguments(fragment, value)
       else if (event.arguments !== undefined && type === "response.function_call_arguments.done") {
-        fragment.done = true
-        fragment.value = fragment.value !== null && typeof event.arguments === "string" ? event.arguments : null
-      } else if (!fragment.done) {
-        fragment.value = event.arguments !== undefined ? mergeArguments(fragment.value, event.arguments) :
-          mergeArguments(fragment.value, event.delta, true)
+        commitArguments(fragment, event.arguments)
+      } else {
+        const previous = fragment.delta === undefined ? fragment.initial : fragment.delta
+        fragment.delta = event.arguments !== undefined ? mergeArguments(previous, event.arguments) :
+          mergeArguments(previous, event.delta, true)
       }
       fragments.set(item, fragment)
     }
-    for (const [item, fragment] of fragments) {
-      const original = item.arguments
-      item.arguments = (fragment.done || original === fragment.initial) && typeof original === "string"
-        ? fragment.value : mergeArguments(fragment.value, original)
+    for (const [index, item] of output) {
+      checkRejections(item)
+      const fragment = fragments.get(item)
+      if (fragment) item.arguments = resolveArguments(fragment, item.arguments, final?.[index]?.arguments)
+      // 快照仅用来核对，不替代实际调用的参数。
+      for (const earlier of completed) {
+        if (matches(item, earlier) && typeof item.arguments === "string" &&
+            (typeof earlier.arguments !== "string" || !agrees(item.arguments, earlier.arguments))) item.arguments = null
+      }
     }
     return inOutputOrder(output)
   }
-  return { collect, finish }
+  return { collect, finish, snapshot }
 }
 
 function messageParts(item: Item) {
@@ -141,7 +236,7 @@ function checkCall(item: Item | undefined, status: number, event: Event, final =
   const phase = event.type?.split(".").at(-1)
   const unfinished = final && item?.status && item.status !== "completed"
   if (!unfinished && phase !== "error" && !isCallFailure({ status: phase }) && ![item, event, event.response].some(isCallFailure)) return
-  const error = apiError(item, status, event.response, event)
+  const error = toolError(status, item, event.response, event)
   if (error.serverMessage) throw error
   throw new ApiError("server", "工具调用未完整返回，请重试。", status)
 }
@@ -259,18 +354,22 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
         const response = event.response
         // 检索子事件只决定该次检索是否成功，同帧的 response 仍可独立拒绝整轮对话。
         const layers: unknown[] = [response]
+        let failedCall: Item | undefined
         if (hosted) {
           const position = collected.collect(event, invalidType)
           searchRound.record(res.status, event.item, event, position)
         } else layers.push(event, event.item)
         if (Array.isArray(response?.output)) {
           for (const [index, item] of response.output.entries()) {
+            if (collected.snapshot(item, hosted ? { response } : event)) failedCall ??= item
             if (item?.type !== "web_search_call") layers.push(item)
             else if (type === "response.completed" || isCallFailure(item)) searchRound.record(res.status, item, undefined, index)
           }
         }
         const denied = limitError(res.status, layers)
         if (denied) throw denied
+        // 中途快照也可能明确拒绝某个函数，后续完成帧不能恢复这批调用。
+        if (failedCall) checkCall(failedCall, res.status, hosted ? { response } : event)
         if (!hosted) {
           if (event.item?.type === "message" && isCallFailure(event.item)) throw apiError(event.item, res.status, response, event)
           collected.collect(event, invalidType)

@@ -141,8 +141,8 @@ function rejectionMessage(all: ReturnType<typeof rejectionFields>, limit?: strin
   return (reasons.find(field => !metadataCode.test(field.code)) ?? reasons[0])?.message;
 }
 
-export function toolError(status: number, primary: unknown, secondary?: unknown) {
-  const all = rejectionFields([primary, secondary]);
+export function toolError(status: number, primary: unknown, ...fallback: unknown[]) {
+  const all = rejectionFields([primary, ...fallback]);
   const code = all.find(field => field.code && !metadataCode.test(field.code))?.code;
   return apiError({ code, message: rejectionMessage(all) }, status);
 }
