@@ -96,9 +96,9 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       if (runConfig.custom?.resumeTask === true && (!recovery || !selectedMode || !session)) throw new ApiError("server", "无法读取已保存的任务。")
       if (selectedMode && session) {
         if (selected?.tools === false) throw new ApiError("server", "当前模型不支持任务工具，请切换模型或返回聊天。")
-        const { runTask } = await import("./tasks/engine")
+        const { runTask, takeRevision } = await import("./tasks/engine")
         yield* runTask({
-          mode: selectedMode, request, session, project, messages, temporary: !projectId, persistent: !!getThreadId, recovery,
+          mode: selectedMode, target: takeRevision(runConfig), request, session, project, messages, temporary: !projectId, persistent: !!getThreadId, recovery,
           threadId: unstable_threadId || getThreadId?.() || messages[0]?.id || crypto.randomUUID(),
           messageId: unstable_assistantMessageId || crypto.randomUUID(),
         })

@@ -1,3 +1,4 @@
+import { fileKind } from "@/features/artifacts/types"
 import { sourceLink } from "@/lib/api/search"
 import { taskCallPart } from "@/runtime/tasks/agent-tools"
 import { record as isRecord, type Values } from "@/runtime/tasks/plan"
@@ -64,6 +65,9 @@ export function readTask(value: unknown) {
     id: crypto.randomUUID(), readOnly: true, account: "", keyId: "", threadId: "", parentId: "", messageId: "",
     mode: "work", model: text(value.model), protocol: value.protocol === "chat" ? "chat" : "responses",
     started: time(value.started), ended: time(value.ended ?? value.started), phase: phase(value.phase),
+    artifacts: value.artifacts === undefined ? undefined : records(value.artifacts).map(ref => ({
+      id: text(ref.id), version: time(ref.version), name: text(ref.name), kind: fileKind(text(ref.name)),
+    })),
     steps, calls: actions, events, agents: agents(value.agents), enabled: [], required: [], files: [],
     inFlight: 0, requests: 0, outputBytes: 0, denied: [],
   }

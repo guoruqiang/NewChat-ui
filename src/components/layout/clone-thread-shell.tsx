@@ -1,5 +1,7 @@
 import { useT } from "@/i18n"
-import { useRef, useState, type MouseEvent, type ReactNode } from "react"
+import { ArtifactContext, type OpenFile } from "./artifact-context"
+import { getAccountId } from "@/lib/api/session"
+import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react"
 import { useAui, useAuiState } from "@assistant-ui/react"
 import type { DialogRootActions } from "@base-ui/react/dialog"
 import { useMediaQuery } from "@base-ui/react/unstable-use-media-query"
@@ -28,6 +30,7 @@ type CloneThreadShellProps = {
   onTemporary?(): void
 }
 
+const Workspace = lazy(() => import("@/features/artifacts/workspace"))
 const sidebarKey = "new-api-chat:sidebar"
 
 export function CloneThreadShell({ children, signedIn, temporary, onTemporary }: CloneThreadShellProps) {
@@ -45,6 +48,29 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
   const hasThreads = useAuiState((s) => s.threads.threadIds.length > 0)
   const busy = useAuiState(s => s.thread.isRunning || !!s.composer.submission || !!s.composer.dictation || !!s.thread.speech)
   const [loginOpen, setLoginOpen] = useState(false)
+  const account = getAccountId()
+  const threadId = useAuiState(s => s.threads.threadItems.find(i => i.id === s.threads.mainThreadId)?.remoteId ?? s.threads.mainThreadId)
+  const [target, setTarget] = useState<OpenFile>()
+  const selectedFile = target?.threadId === threadId ? target.file : undefined
+  const origin = useRef<HTMLElement | null>(null)
+  const [drafts] = useState(() => new Map<string, { version: number; text: string }>())
+  useEffect(() => {
+    if (account && temporary) return () => {
+      void import("@/features/artifacts/store").then(({ forgetTemporary }) => forgetTemporary({ account, threadId }))
+    }
+  }, [account, temporary, threadId])
+  function openFile(next: OpenFile) {
+    origin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setTarget(next)
+  }
+  function closeFile() {
+    setTarget(undefined)
+    requestAnimationFrame(() => {
+      const button = origin.current
+      if (button?.isConnected) button.focus({ preventScroll: true })
+      else document.querySelector<HTMLElement>("[data-chat-input]")?.focus({ preventScroll: true })
+    })
+  }
 
   // 跨过 md 时整套抽屉直接卸载，原触发器已不可见。若设置等弹窗仍在，保留其焦点。
   function drawerFinalFocus() {
@@ -70,6 +96,7 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
   }
 
   return (
+    <ArtifactContext.Provider value={openFile}>
     <div className="chat-shell relative flex h-dvh w-full overflow-hidden">
       {!temporary && <>
         <aside
@@ -135,7 +162,7 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
         </aside>
 
         {mobile && <Sheet actionsRef={drawer}>
-          <div className="absolute top-2 left-2 z-20 md:hidden">
+          <div inert={!!selectedFile} className="absolute top-2 left-2 z-20 md:hidden">
             <SheetTrigger
               render={
                 <Button variant="ghost" size="icon" className="bg-background/70 size-8">
@@ -155,7 +182,7 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
         </Sheet>}
       </>}
 
-      <main className="relative min-w-0 flex-1 overflow-hidden">
+      <main inert={!!selectedFile && mobile} className="relative min-w-0 flex-1 overflow-hidden">
         {onTemporary && (
           <Button variant="ghost" aria-label={temporary ? t("退出临时聊天") : t("临时聊天")}
             title={busy ? t("请先结束当前操作") : temporary ? t("退出后清除临时消息") : t("临时聊天不写入本机历史")}
@@ -170,7 +197,12 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
         )}
         <LoginContext.Provider value={login}>{children}</LoginContext.Provider>
       </main>
+      {selectedFile && account && <Suspense fallback={null}>
+        <Workspace key={selectedFile.id} scope={{ account, threadId, temporary }} file={selectedFile}
+          drafts={drafts} close={closeFile} />
+      </Suspense>}
       {loginOpen && <LoginDialog draft={aui.composer.getState().text} onClose={() => setLoginOpen(false)} />}
     </div>
+    </ArtifactContext.Provider>
   )
 }

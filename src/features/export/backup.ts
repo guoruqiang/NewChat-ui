@@ -1,3 +1,4 @@
+import { exportedArtifacts, importArtifacts } from "@/features/artifacts/backup"
 import { getSession } from "@/lib/api/session"
 import { readTask } from "./task-record"
 import { getMany, promisifyRequest } from "idb-keyval"
@@ -118,7 +119,7 @@ function conversation(value: unknown) {
   check(headId == null || typeof headId === "string" && ids.has(headId))
   const projectIndex = value.projectIndex
   check(projectIndex === undefined || typeof projectIndex === "number" && Number.isSafeInteger(projectIndex))
-  return { title, status, headId, messages, projectIndex }
+  return { title, status, headId, messages, projectIndex, artifacts: value.artifacts }
 }
 
 function projectFields(value: unknown) {
@@ -150,10 +151,15 @@ export async function exportConversations(accountId: string, include = fileOptio
   const repositories = await getMany<string>(
     threads.map(thread => prefixFor(accountId) + "messages:" + thread.remoteId), chatStore,
   )
+  const files = await exportedArtifacts(accountId)
   const conversations = await Promise.all(threads.map(async ({ title, status, custom, remoteId }, index) => {
     const data = JSON.parse(await loadScans(accountId, remoteId, repositories[index] ?? '{"messages":[]}'))
     const project = projects.findIndex(p => p.id === custom?.projectId)
-    return conversation({ title: title ?? "", status, headId: data.headId, messages: data.messages,
+    const attached = files.filter(f => f?.threadId === remoteId).map(file => {
+      const { id, name, messageId, versions, copiedFrom } = file!
+      return { id, name, messageId, versions, copiedFrom }
+    })
+    return conversation({ artifacts: attached.length ? attached : undefined, title: title ?? "", status, headId: data.headId, messages: data.messages,
       projectIndex: project < 0 ? undefined : project })
   }))
   const originals = []
@@ -226,12 +232,14 @@ async function restore(accountId: string, text: string) {
   }))
   check(data.conversations.length || projects.length)
   const prefix = prefixFor(accountId)
-  const entries = data.conversations.map(conversation).map(({ title, status, messages, headId, projectIndex }) => {
+  const entries = data.conversations.map(conversation).map(({ title, status, messages, headId, projectIndex, artifacts }) => {
     const date = messages.at(-1)?.message.createdAt
     check(projectIndex === undefined || projects[projectIndex])
     const projectId = projectIndex === undefined ? undefined : projects[projectIndex].id
+    const remoteId = crypto.randomUUID()
     return {
-      thread: { remoteId: crypto.randomUUID(), title, status, custom: { projectId, lastMessageAt: date ? Date.parse(date) : Date.now() } },
+      artifacts: importArtifacts(artifacts, remoteId, messages),
+      thread: { remoteId, title, status, custom: { projectId, lastMessageAt: date ? Date.parse(date) : Date.now() } },
       messages, headId,
     }
   })
@@ -268,7 +276,8 @@ async function restore(accountId: string, text: string) {
       const saved = await promisifyRequest<Project[] | undefined>(store.get(key))
       store.put([...projects, ...(saved ?? [])], key)
     }
-    for (const { thread, messages, headId } of entries) {
+    for (const { thread, messages, headId, artifacts } of entries) {
+      for (const file of artifacts) directory.saveArtifact(file)
       const refs = messages.flatMap(item => item.message.attachments ?? [])
       refs.forEach(restoreRef)
       directory.sync("threads", thread.remoteId, refs)

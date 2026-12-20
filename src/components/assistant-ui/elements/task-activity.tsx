@@ -1,3 +1,4 @@
+import { ArtifactCards } from "@/features/artifacts/cards"
 import { useState } from "react"
 import { useAui, useAuiState } from "@assistant-ui/react"
 import { number, useT, type Phrase } from "@/i18n"
@@ -14,6 +15,7 @@ import { stopCurrentTask } from "./task-controls"
 
 const labels = {
   request_user_input: "向你提问", spawn_agent: "分派任务", send_input: "补充指令", wait_agent: "等待结果", close_agent: "停止子任务",
+  list_files: "查看文件列表", read_file: "读取文件", write_file: "保存成果",
   update_plan: "更新计划", calculate: "计算器", count_text: "字数统计", web_run: "搜索网页",
   generate_image: "创建图像", edit_image: "创建图像",
 } as const satisfies Record<string, Phrase>
@@ -75,5 +77,7 @@ export default function TaskActivity({ data }: { data: unknown }) {
         <button type="button" className="hover:bg-muted rounded-full px-3 py-2" onClick={() => stopCurrentTask(aui, task.id)}>{t("全部停止")}</button>
         {phase === "paused" && task.inFlight > 0 && <span>{t("仍有 {n} 个请求在途", { n: task.inFlight })}</span>}
       </div>}
-    </>} />
+    </>}>
+    {!!task.artifacts?.length && <ArtifactCards files={task.artifacts} temporary={task.temporary} />}
+  </RunActivity>
 }

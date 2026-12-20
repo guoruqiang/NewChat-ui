@@ -1,3 +1,4 @@
+import type { ArtifactRef } from "@/features/artifacts/types"
 import type { ThreadAssistantMessagePart } from "@assistant-ui/react"
 import type { ChatRequest, Session, TaskMode } from "@/lib/types"
 import type { Project } from "@/lib/projects"
@@ -26,6 +27,7 @@ export type TaskEvent = {
   callId?: string; stepId?: string; text?: string; scope?: string
 }
 export type TaskInput = {
+  target?: ArtifactRef
   persistent?: boolean
   recovery?: import("./recovery").Recovery
   mode: TaskMode; session: Session; threadId: string; messageId: string; request: ChatRequest
@@ -36,6 +38,7 @@ export type TaskState = {
   parentId: string; projectId?: string; files: string[]; model: string; effort?: string; protocol: "chat" | "responses"
   enabled: NonNullable<ChatRequest["enabledTools"]>; required: NonNullable<ChatRequest["requiredTools"]>
   started: number; ended?: number; phase: Phase; requests: number; outputBytes: number
+  target?: ArtifactRef; artifacts?: ArtifactRef[]
   temporary?: boolean; storageFailed?: boolean; readOnly?: boolean; resumedFrom?: string; scope?: string; uncertain?: string[]
   question?: import("./interaction").Decision; denied: string[]; inFlight: number; finalRound?: boolean
   steps: Step[]; calls: Invocation[]; events: TaskEvent[]; agents: Agent[]
@@ -46,7 +49,7 @@ export function initialState(input: TaskInput): TaskState {
   const { mode, request, project, messages, session, messageId, threadId } = input
   const started = Date.now()
   return {
-    id: crypto.randomUUID(), mode, temporary: input.temporary, messageId, threadId, started,
+    id: crypto.randomUUID(), mode, target: input.target, temporary: input.temporary, messageId, threadId, started,
     account: session.accountId, keyId: session.keyId ?? session.accountId, projectId: project?.id,
     parentId: messages.at(-1)?.id ?? "",
     files: [

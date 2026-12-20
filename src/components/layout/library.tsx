@@ -1,3 +1,7 @@
+import { useBeginThreadSwitch } from "@/components/assistant-ui/elements/thread-switch"
+import { useOpenFile } from "./artifact-context"
+import type { ArtifactIndex } from "@/features/artifacts/types"
+import { refOf } from "@/features/artifacts/types"
 import { useT, countLabel, getLanguage, translate, localLabel } from "@/i18n"
 import { useEffect, useState } from "react"
 import { useAui, type ThreadMessage } from "@assistant-ui/react"
@@ -18,13 +22,13 @@ import { FileNotice, type FileAlert } from "@/features/attachments/file-notice"
 import { registerFileOptions } from "@/features/export/file-options"
 import { downloadBlob } from "@/features/export/use-export-markdown"
 import {
-  checkSize, deleteOriginal, FileProblem, formatSize, listOriginals, readOriginal, storageError, usedBytes, type FileEntry,
+  checkSize, deleteOriginal, FileProblem, formatSize, listArtifacts, listOriginals, readOriginal, storageError, usedBytes, type FileEntry,
 } from "@/lib/files"
 import { Image } from "@/components/assistant-ui/elements/image"
 
 type FileItem = {
   name: string; text?: string; image?: string; fileId?: string; original?: FileEntry; sources: string[]; aliases?: string[]
-  info?: DocumentInfo; scans?: string[]; generated?: boolean
+  artifact?: ArtifactIndex; info?: DocumentInfo; scans?: string[]; generated?: boolean
 }
 
 async function listFiles(account: string, projects: Project[]) {
@@ -79,11 +83,17 @@ async function listFiles(account: string, projects: Project[]) {
       }
     }
   }
-  return { files, used: usedBytes(originals) }
+  const artifacts = await listArtifacts(account)
+  for (const artifact of artifacts) {
+    const thread = threads.find(t => t.remoteId === artifact.threadId)
+    if (!thread) continue
+    files.unshift({ artifact, name: artifact.name, generated: true, sources: [translate("对话「{name}」", { name: thread.title || translate("未命名") })] })
+  }
+  return { files, used: usedBytes(originals), artifacts: usedBytes(artifacts) }
 }
 
-function usage(bytes: number) {
-  return translate("原件已用 {size} / {limit}", { size: formatSize(bytes), limit: formatSize(site.maxStorageMB * 1024 * 1024) })
+function usage(bytes: number, artifacts = 0) {
+  return translate(artifacts ? "原件与成果已用 {size} / {limit}" : "原件已用 {size} / {limit}", { size: formatSize(bytes + artifacts), limit: formatSize(site.maxStorageMB * 1024 * 1024) })
 }
 
 export function StorageRow({ account, busy, onNavigate }: { account: string; busy: boolean; onNavigate(): void }) {
@@ -97,7 +107,7 @@ export function StorageRow({ account, busy, onNavigate }: { account: string; bus
   useEffect(() => {
     if (open || busy) return
     let active = true
-    listOriginals(account).then(items => { if (active) setLabel(usage(usedBytes(items))) },
+    Promise.all([listOriginals(account), listArtifacts(account)]).then(([items, files]) => { if (active) setLabel(usage(usedBytes(items), usedBytes(files))) },
       () => { if (active) setLabel("无法读取已用空间") })
     return () => { active = false }
   }, [account, open, busy, projects])
@@ -130,6 +140,18 @@ export default function Library({ panel, onClose, onNavigate }: {
 }) {
   const t = useT()
   const aui = useAui()
+  const begin = useBeginThreadSwitch()
+  const openFile = useOpenFile()
+  function locate(file: ArtifactIndex, open: boolean) {
+    const id = aui.threads.getState().threadItems.find(item => item.remoteId === file.threadId)?.id ?? file.threadId
+    if (aui.threads.getState().mainThreadId !== id) {
+      begin(id)
+      aui.threads.switchToThread(id)
+    }
+    onClose()
+    onNavigate?.()
+    if (open) openFile({ threadId: file.threadId, file: refOf(file) })
+  }
   const { projects } = useProjects()
   const { choose, enabled } = useTools()
   const [data, setData] = useState<Awaited<ReturnType<typeof listFiles>>>()
@@ -200,7 +222,7 @@ export default function Library({ panel, onClose, onNavigate }: {
       <DialogContent className="max-h-[86dvh] overflow-auto rounded-2xl p-5 sm:max-w-lg">
         <DialogTitle>{t(panel)}</DialogTitle>
         <DialogDescription>{tools ? t("选择后，在输入框中提问。联网和生图由当前渠道提供，可能额外计费。") :
-          t("这里保存了本机的项目资料、对话附件和生成的图片。")}</DialogDescription>
+          t("这里保存了本机的项目资料、对话附件、生成的图片和成果。")}</DialogDescription>
         {tools ? <>
           {(["web_search", "image_generation", "local"] as const).map((key, index) => (
             <Button key={key} disabled={!enabled[key]} variant="outline" className="h-auto justify-start rounded-xl p-3"
@@ -219,7 +241,7 @@ export default function Library({ panel, onClose, onNavigate }: {
           </div>
         </> : <>
           {data && <p className="text-muted-foreground text-xs">
-            {usage(data.used)}{available && t(" · 浏览器可用约 {size}", { size: available })}
+            {usage(data.used, data.artifacts)}{available && t(" · 浏览器可用约 {size}", { size: available })}
           </p>}
           <Input aria-label={t("搜索资料")} placeholder={t("搜索资料")} value={query} onChange={e => setQuery(e.target.value)} />
           <div className="flex gap-1" role="group" aria-label={t("文件来源")}>
@@ -231,7 +253,17 @@ export default function Library({ panel, onClose, onNavigate }: {
           {!matches.length && !error && <p className="text-muted-foreground py-8 text-center">
             {!data ? t("正在读取…") : query || filter !== "全部" ? t("没有匹配的资料") : t("暂无本机资料")}
           </p>}
-          {matches.map((file, i) => (
+          {matches.map((file, i) => file.artifact ? (
+            <div key={file.artifact.id} className="flex min-w-0 flex-wrap items-center gap-2">
+              <FileTextIcon className="size-5 shrink-0" />
+              <div className="min-w-0 flex-1 space-y-1">
+                <button type="button" className="block w-full truncate text-start hover:underline"
+                  aria-label={t("打开 {name}", { name: file.name })} onClick={() => locate(file.artifact!, true)}>{file.name}</button>
+                <p className="text-muted-foreground text-xs wrap-anywhere">{t("来源：成果")} · v{file.artifact.version} · {file.sources.join(separator)}</p>
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => locate(file.artifact!, false)}>{t("打开所属对话")}</Button>
+            </div>
+          ) : (
             <div key={file.original?.id ?? i} className="relative flex min-w-0 items-start gap-3">
               {file.image ? <Image.Zoom src={file.image} alt={file.name}>
                 <img src={file.image} alt={file.name} className="size-14 rounded-lg object-cover" />

@@ -9,6 +9,8 @@ import { featureEnabled } from "@/lib/chat-options"
 import { agentTools, delegation, taskCallPart } from "./agent-tools"
 import { Scheduler } from "./scheduler"
 import { Checkpoint } from "./checkpoint"
+import { fileTools, isFileTool, TaskFiles } from "./files"
+export { takeRevision } from "@/features/artifacts/grant"
 import { holdTask, recoveryPrompt, restoreState, scopeError, scopeOf } from "./recovery"
 import { register } from "./active"
 import { askUser, Interaction } from "./interaction"
@@ -100,10 +102,12 @@ export class Task {
       ...request, signal: this.signal, enabledTools: state.enabled,
       effort: state.effort, requiredTools: this.input.recovery ? [] : request.requiredTools,
     }
+    const files = new TaskFiles(this.input, state)
     const driver = new Driver(state, session, options, {
-      declarations: [updatePlan, askUser, ...(this.agents ? agentTools : [])],
+      declarations: [updatePlan, askUser, ...fileTools, ...(this.agents ? agentTools : [])],
       invoke: async (name, args, call) => name === updatePlan.name ? applyPlan(state, args)
         : name === askUser.name ? this.interaction.ask(args, call)
+        : isFileTool(name) ? files.invoke(name, args)
         : this.agents ? this.scheduler.invoke(name, args, call) : invalid(),
       check: () => this.check(),
       report: delta => this.report(delta),
@@ -138,7 +142,7 @@ export class Task {
       const prompt = this.agents ? [workPrompt, delegation, "可分配资料编号 " + JSON.stringify(this.scheduler.catalog())].join("\n") : workPrompt
       const stream = apiClient.streamChat({
         ...options, signal: driver.signal, task: driver, searchId: state.id,
-        messages: [{ role: "system", content: prompt }, ...request.messages,
+        messages: [{ role: "system", content: prompt + "\n" + files.prompt() }, ...request.messages,
           ...(this.input.recovery ? [{ role: "user" as const, content: recoveryPrompt(state, this.input.recovery) }] : [])],
       })
       for await (const delta of stream) {
@@ -151,7 +155,8 @@ export class Task {
       if (!this.answer.trim() && !this.extra.some(part => part.type === "image")) {
         throw new ApiError("server", "模型未返回可显示的内容，请重试。")
       }
-      if (state.steps.some(s => s.phase !== "completed")) phase = "failed"
+      if (state.steps.some(s => s.phase !== "completed") ||
+          state.calls.findLast(c => c.name === "write_file")?.phase === "failed") phase = "failed"
     } catch (cause) {
       const error = cause instanceof ApiError && cause.status === 401 ? cause :
         driver.signal.aborted ? driver.signal.reason : cause

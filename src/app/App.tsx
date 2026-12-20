@@ -99,20 +99,25 @@ function Chat({ session, onExpired }: { session: Session; onExpired: (draft: str
               )}
             </Options.Provider>
           </AssistantRuntimeProvider>
-          {temporary && <TemporaryChat session={session} onClose={() => setTemporary(false)} />}
+          {temporary && <TemporaryChat onClose={() => setTemporary(false)} />}
         </SettingsContext.Provider>
       </ModelPreference.Provider>
     </ProjectContext.Provider>
   )
 }
 
-function TemporaryChat({ session, onClose }: { session: Session; onClose(): void }) {
+function TemporaryChat({ onClose }: { onClose(): void }) {
   const adapter = useMemo(() => new InMemoryThreadListAdapter(), [])
-  const model = useMemo(() => withChatErrors(createModelAdapter(), () => expireSession(session)), [session])
   const [effort, setEffort] = useState("auto")
   const runtime = useRemoteThreadListRuntime({
     adapter,
     runtimeHook: function useTemporaryRuntime() {
+      const aui = useAui()
+      const session = useSyncExternalStore(authStore.subscribe, authStore.getSession)
+      const model = useMemo(() => withChatErrors(createModelAdapter(undefined, () => {
+        const item = aui.threadListItem.getState()
+        return item.remoteId ?? item.id
+      }), () => { if (session) expireSession(session) }), [aui, session])
       const context = useRuntimeAdapters()?.modelContext
       const attachments = useMemo(
         () => createAttachmentAdapter(() => context?.getModelContext().config?.modelName), [context],

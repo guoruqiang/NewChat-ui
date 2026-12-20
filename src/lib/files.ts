@@ -1,3 +1,4 @@
+import type { Artifact, ArtifactIndex } from "@/features/artifacts/types"
 import { limitMessage, type FileLimit } from "@/i18n/files"
 import { get, promisifyRequest } from "idb-keyval"
 import { site } from "@/config/site"
@@ -24,6 +25,9 @@ export type FileEntry = Omit<Original, "blob"> & {
 
 const indexKey = (account: string) => prefixFor(account) + "files"
 const blobKey = (account: string, id: string) => prefixFor(account) + "file:" + id
+const artifactIndexKey = (account: string) => prefixFor(account) + "artifacts"
+export const artifactKey = (account: string, id: string) => prefixFor(account) + "artifact:" + id
+export const listArtifacts = async (account: string) => await get<ArtifactIndex[]>(artifactIndexKey(account), chatStore) ?? []
 const MB = 1024 * 1024
 // 只记录本页尚未发出的附件，避免删除一个引用时误删其他输入框还在用的文件。
 const drafts = new Map<string, { account: string; thread: string; fileId: string }>()
@@ -59,11 +63,11 @@ export function checkQuestionSize(size: number, questionBytes: number) {
   }
 }
 
-export function usedBytes(files: FileEntry[]) {
+export function usedBytes(files: { size: number }[]) {
   return files.reduce((total, file) => total + file.size, 0)
 }
 
-function checkSpace(used: number, size: number) {
+export function checkSpace(used: number, size: number) {
   if (used + size > site.maxStorageMB * MB) {
     throw new FileProblem({ code: "storage", max: formatSize(site.maxStorageMB * MB), used: formatSize(used), size: formatSize(size) })
   }
@@ -91,7 +95,7 @@ export async function prepareOriginal(account: string, file: File, pending: Orig
   const original = await identify(file, file.name)
   const saved = await listOriginals(account).catch(() => { throw new FileProblem(storageError) })
   const known = new Set(saved.map(item => item.sha256))
-  let used = usedBytes(saved)
+  let used = usedBytes(saved) + usedBytes(await listArtifacts(account))
   for (const item of [...pending, original]) {
     if (known.has(item.sha256)) continue
     checkSpace(used, item.size)
@@ -112,12 +116,39 @@ class Directory {
   readonly account: string
   readonly store: IDBObjectStore
   readonly files: FileEntry[]
+  readonly artifacts: ArtifactIndex[]
+  artifactsChanged = false
   changed = false
 
-  constructor(account: string, store: IDBObjectStore, files: FileEntry[]) {
+  constructor(account: string, store: IDBObjectStore, files: FileEntry[], artifacts: ArtifactIndex[]) {
     this.account = account
     this.store = store
     this.files = files
+    this.artifacts = artifacts
+  }
+
+  async artifact(id: string) {
+    return promisifyRequest<Artifact | undefined>(this.store.get(artifactKey(this.account, id)))
+  }
+
+  saveArtifact(file: Artifact) {
+    const { versions: _versions, copiedFrom: _source, ...entry } = file
+    const index = this.artifacts.findIndex(item => item.id === file.id)
+    const previous = this.artifacts[index]?.size ?? 0
+    checkSpace(usedBytes(this.files) + usedBytes(this.artifacts), file.size - previous)
+    if (index < 0) this.artifacts.push(entry)
+    else this.artifacts[index] = entry
+    this.store.put(file, artifactKey(this.account, file.id))
+    this.artifactsChanged = true
+  }
+
+  removeArtifacts(threadId: string) {
+    for (let i = this.artifacts.length - 1; i >= 0; i--) {
+      if (this.artifacts[i].threadId !== threadId) continue
+      this.store.delete(artifactKey(this.account, this.artifacts[i].id))
+      this.artifacts.splice(i, 1)
+      this.artifactsChanged = true
+    }
   }
 
   add(original: Original, origin: FileEntry["origin"] = "upload") {
@@ -129,7 +160,7 @@ class Directory {
       }
       return existing.id
     }
-    checkSpace(usedBytes(this.files), original.size)
+    checkSpace(usedBytes(this.files) + usedBytes(this.artifacts), original.size)
     if (!this.files.length) void requestPersistence()
     // 删除后重新上传同样的内容时，旧消息不能自动关联到新原件。
     const id = crypto.randomUUID()
@@ -190,8 +221,13 @@ export async function withFiles<T>(account: string, change: (directory: Director
     try {
       const key = indexKey(account)
       const entries = await promisifyRequest<FileEntry[] | undefined>(store.get(key))
-      const directory = new Directory(account, store, entries ?? [])
+      const artifacts = await promisifyRequest<ArtifactIndex[] | undefined>(store.get(artifactIndexKey(account)))
+      const directory = new Directory(account, store, entries ?? [], artifacts ?? [])
       const result = await change(directory)
+      if (directory.artifactsChanged) {
+        if (directory.artifacts.length) store.put(directory.artifacts, artifactIndexKey(account))
+        else store.delete(artifactIndexKey(account))
+      }
       if (directory.changed) {
         if (directory.files.length) store.put(directory.files, key)
         else store.delete(key)
@@ -265,6 +301,7 @@ export async function writeMessages(account: string, thread: string, value?: str
     const stored = storeScans(directory.store, account, thread, value)
     if (value === undefined) {
       directory.store.delete(key)
+      directory.removeArtifacts(thread)
       const released = forgetDrafts(account, thread)
       for (const file of [...directory.files]) {
         if (released.has(file.id)) directory.prune(file)
