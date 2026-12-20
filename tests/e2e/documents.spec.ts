@@ -242,9 +242,10 @@ for (const width of [1280, 390]) {
 
 test("P5 流内超限只重发最近五条，保留原附件和必用搜索，不覆盖新草稿或改变下次条数", async ({ page, api }, info) => {
   await start(page)
-  for (const question of ["旧问题", "问题二", "问题三"]) {
+  for (const [index, question] of ["旧问题", "问题二", "问题三"].entries()) {
     await send(page, question)
-    await expect(page.locator("[data-role=assistant]")).toHaveCount(api.chats.length)
+    await expect(page.locator("[data-role=assistant]")).toHaveCount(index + 1)
+    await expect.poll(() => api.chats.length).toBe(index + 1)
     await expect(page.getByRole("button", { name: "停止生成" })).toHaveCount(0)
   }
   const requests: string[] = []
