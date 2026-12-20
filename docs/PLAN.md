@@ -58,6 +58,7 @@ F 通用化（1 个 AI）  站点配置、独立部署、界面和文档
 | AF | 聊天预设优先尝试 OAuth 与 Docker 部署 | G I J N O U AB | Codex | 待合并 |
 | AG | 简化 Compose 配置与镜像发布流程 | AF | Codex | 待合并 |
 | AH | 合并 alpha 登录弹窗与模型分组 | AD AF AG | Codex | 待合并 |
+| AI | Compose 直接部署已发布镜像 | AF AG | Codex | 待合并 |
 
 T0 到 Q 已合并进 `main`。
 
@@ -247,6 +248,12 @@ T0 到 Q 已合并进 `main`。
 - **独占路径**　`alpha` 登录弹窗、设置、模型选择、模型分组及其单元和浏览器测试，`src/config/site.ts`、`public/config.json`、`scripts/public-env.ts` 及测试、配置示例、README、项目书、部署指南、本任务卡和 `docs/handoff/AH.md`。
 - **目标**　合入登录弹窗、可配置的 New API 登录按钮、按需展开的密钥表单和 GPT 模型分组。保留聊天预设的静默授权和失败回退、本机 YAML 与 Docker 部署配置。
 - **验收**　运行 `npm run check` 和浏览器测试。使用模拟接口验证登录、草稿恢复、预设授权与回退、空输入和更换密钥。核对桌面与手机弹窗。
+
+### AI Compose 直接部署已发布镜像
+
+- **独占路径**　`docker-compose.yml`、`.env.example`、`scripts/public-env.test.ts`、README、部署指南、本任务卡和 `docs/handoff/AI.md`。
+- **目标**　使用已发布镜像和部署环境变量启动，不依赖源码、Dockerfile 或宿主机配置挂载。同一份 Compose 继续提供两种配置示例。
+- **验收**　在独立目录检查两种配置的解析结果、镜像与端口。验证镜像内置配置可被公开变量覆盖，保留手动从源码构建的入口。
 
 ## 5. 发布前核对
 

@@ -8,6 +8,18 @@ import { parseSite } from "../src/config/site.ts"
 import { mergePublicConfig } from "./public-config.ts"
 import { readPublicEnv } from "./public-env.ts"
 
+test("Compose 默认拉取发布镜像，启动不需要宿主机源码或配置挂载", () => {
+  const { services } = parse(readFileSync("docker-compose.yml", "utf8"))
+  const service = services["new-chat"]
+  const example = parseEnv(readFileSync(".env.example", "utf8"))
+  expect(example.NEW_CHAT_IMAGE).toBe("ag471782517/new-chat:latest")
+  expect(service.image).toBe("${NEW_CHAT_IMAGE:-" + example.NEW_CHAT_IMAGE + "}")
+  expect(service).not.toHaveProperty("build")
+  expect(service.pull_policy).not.toBe("build")
+  expect(service).not.toHaveProperty("volumes")
+  expect(service.ports).toEqual(["${NEW_CHAT_PORT:-3000}:3000"])
+})
+
 test("同一份 Compose 配置默认引用 .env，也可切换为四项公开设置", () => {
   const compose = readFileSync("docker-compose.yml", "utf8")
   const { env_file, environment, ...service } = parse(compose).services["new-chat"]

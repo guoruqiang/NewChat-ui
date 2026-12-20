@@ -1,13 +1,9 @@
 services:
   new-chat:
-    image: ${NEW_CHAT_IMAGE:-new-chat:latest}
-    build: .
-    pull_policy: build
+    image: ${NEW_CHAT_IMAGE:-ag471782517/new-chat:latest}
     restart: unless-stopped
     ports:
       - "${NEW_CHAT_PORT:-3000}:3000"
-    volumes:
-      - ./public/config.json:/app/dist/config.json:ro
 
     # Option 1: Copy .env.example to .env and set public values only.
     env_file: .env

@@ -30,7 +30,7 @@ oauthOnPreset: true
 
 ### Docker Compose
 
-[docker-compose.yml](../docker-compose.yml) 中的两种写法任选其一。
+服务器只需 Docker 和 Compose。将 [docker-compose.yml](../docker-compose.yml) 保存到部署目录，任选一种配置方式。默认使用 Docker Hub 上的 `ag471782517/new-chat:latest`。镜像内置前端和默认配置，无需下载源码或准备 `public/config.json`。
 
 1. **使用环境文件**。默认的 `env_file: .env` 会把文件里的所有变量传入容器。从 [`.env.example`](../.env.example) 新建部署专用的 `.env`，只填写公开设置。不要复用含开发密钥的旧文件。
 2. **直接填写**。注释掉 `env_file`，取消下方 `environment` 块的注释，替换 API 地址。OAuth 默认关闭，开启时填入公共客户端 ID。其他可选变量见 [`.env.example`](../.env.example)。
@@ -48,14 +48,16 @@ NEW_CHAT_PORT=3000
 如果授权服务和 API 分开部署，另填 `CHAT_OAUTH_BASE`。先按[授权登录](#可选的-oauth-授权登录)登记回调地址。本机按默认端口启动时可登记 `http://localhost:3000/oauth/callback`。生产站点使用用户实际访问的 HTTPS 域名。
 
 ```sh
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 docker compose ps
 ```
 
-打开 [http://localhost:3000](http://localhost:3000)。`NEW_CHAT_PORT` 指定宿主机端口，容器内固定为 3000。`NEW_CHAT_IMAGE` 默认为 `new-chat:latest`。只需打包镜像时运行 `docker build -t new-chat:latest .`。
+打开 [http://localhost:3000](http://localhost:3000)。`NEW_CHAT_PORT` 指定宿主机端口，容器内固定为 3000。如需固定版本，可设置 `NEW_CHAT_IMAGE=ag471782517/new-chat:v0.1.1`。若服务器安装的是 `docker-compose`，上述命令使用同名的连字符形式即可。
 
-- 仅更改环境变量时运行 `docker compose up -d --no-build`。只修改了挂载的 `public/config.json` 时加上 `--force-recreate`，让容器重新生成配置。更新前端源码后再用 `--build`。
-- 容器以普通用户运行。启动时读取只读的 `/app/dist/config.json`，用公开变量覆盖对应字段，生成浏览器可见的 `/config.json`。部署配置只填公开信息，包括公共客户端 ID。请勿在 `.env` 或 `config.json` 中填写 API 密钥或 OAuth 客户端密钥。
+- **从旧模板迁移**。替换 Compose 文件，或删除原有的 `build`、`pull_policy: build` 和 `./public/config.json:/app/dist/config.json:ro` 挂载。曾通过挂载配置的站点应先把自定义设置转入部署变量。若旧 `.env` 中有 `NEW_CHAT_IMAGE=new-chat:latest`，删除这行或换成带仓库名的镜像地址。执行 `docker compose pull` 后运行 `docker compose up -d --force-recreate`。旧挂载报 `not a directory` 时也可按此方法恢复，无需删除宿主机目录。
+- 只改变量后运行 `docker compose up -d`。更新镜像时先运行 `docker compose pull`。需要自行构建时，在源码目录执行 `docker build -t new-chat:local .`，再用 `NEW_CHAT_IMAGE=new-chat:local docker compose up -d --pull never` 启动。
+- 容器以普通用户运行。启动时读取镜像内置的 `/app/dist/config.json`，用公开变量覆盖对应字段，生成浏览器可见的 `/config.json`。部署配置只填公开信息，包括公共客户端 ID。请勿在 `.env` 或 `config.json` 中填写 API 密钥或 OAuth 客户端密钥。
 - 每位用户通过 OAuth 获取自己的聊天密钥，也可以从控制台预设进入或手动输入密钥。密钥由用户浏览器的 `localStorage` 保存，直接用于访问配置的聊天接口。聊天容器只提供静态文件。
 - 容器自动允许连接配置的 API 和 OAuth 源。需要额外的可信接口源时填写 `API_ORIGIN`。控制台内嵌聊天页时，填写 `CONSOLE_ORIGIN`，例如 `https://console.example.com`。这两个变量只填协议、主机和必要的端口。开启预设授权后，容器还会允许在页面内加载授权服务和同源回调。
 - HTTPS 由外层反向代理提供。同源部署时，将 API 路径和授权服务路径交给 New API，保留 `/oauth/callback` 给聊天容器。跨域部署需在 New API 开放对应的跨域请求。
