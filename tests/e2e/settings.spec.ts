@@ -84,6 +84,12 @@ for (const width of [1280, 390]) {
           await screenshot(page, "dark-chat")
         }
         const dialog = await openSettings(page)
+        // 弹窗打开后，焦点要进到弹窗里，不能留在背后已被隐藏的账户按钮上。
+        expect(await page.evaluate(() => {
+          const active = document.activeElement
+          return !!active?.closest("[role=dialog]") &&
+            ![...document.querySelectorAll("[aria-hidden=true]")].some(el => el.contains(active))
+        })).toBe(true)
         const nav = dialog.getByRole("navigation", { name: "设置分类" })
         if (mobile) {
           await expect(dialog).toHaveCSS("width", width + "px")

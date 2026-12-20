@@ -455,12 +455,12 @@ test("账户菜单按资料、偏好和帮助分组，图像入口保留原草�
   await expect(input).toHaveValue("保留这份草稿")
   await input.clear()
   const account = rail.getByRole("button", { name: "账户菜单" })
-  await expect(account).toContainText("暂时无法查看余额")
+  await expect(account).toContainText("授权登录后可查看余额")
   await expect(account).not.toContainText(/令牌|密钥|无额度限制/)
   await openAccount(page)
   const menu = page.getByRole("menu", { name: "账户菜单", exact: true })
   await expect(menu.getByRole("menuitem")).toHaveText([
-    /我的账户.*暂时无法查看余额.*查看额度/, "个性化", "个人资料", "设置", "帮助", "退出登录",
+    /我的账户.*授权登录后可查看余额.*查看额度/, "个性化", "个人资料", "设置", "帮助", "退出登录",
   ])
   await expect(menu.getByRole("separator")).toHaveCount(2)
   await expect(menu).not.toContainText(/主题|升级|订阅|免费版|sk-browser-test/)
@@ -934,7 +934,7 @@ test("启用 OAuth 后点击登录直接授权，返回聊天页时清除回调�
   await expect(settings).not.toBeVisible()
   await openAccount(page)
   await expect(identity).toContainText("我的账户")
-  await expect(identity).toContainText("暂时无法查看余额")
+  await expect(identity).toContainText("授权登录后可查看余额")
   await expect(identity).not.toContainText(/xiaoyu|5\.00/)
 })
 

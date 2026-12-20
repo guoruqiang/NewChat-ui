@@ -85,6 +85,7 @@ export default function SettingsDialog({ session, request, balance, onClose }: S
   const [category, setCategory] = useState(request.category)
   const [visited, setVisited] = useState<SettingsCategory[]>([request.category])
   const content = useRef<HTMLDivElement>(null)
+  const popup = useRef<HTMLDivElement>(null)
   const editingChat = category === "对话" || category === "助手"
   const [showList, setShowList] = useState(false)
   const [working, setWorking] = useState(false)
@@ -102,7 +103,9 @@ export default function SettingsDialog({ session, request, balance, onClose }: S
   return (
     <Dialog open onOpenChange={open => { if (!open && !working) onClose() }}>
       <DialogContent
-        initialFocus={false}
+        ref={popup}
+        tabIndex={-1}
+        initialFocus={popup}
         finalFocus={request.finalFocus}
         showCloseButton={false}
         className="settings-dialog grid h-dvh max-w-full grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] gap-0 overflow-hidden rounded-none p-0 sm:max-w-full md:h-[min(37rem,90dvh)] md:max-w-[min(50rem,94vw)] md:grid-cols-[12rem_minmax(0,1fr)] md:rounded-2xl"

@@ -13,9 +13,12 @@ function currency(value: number) {
 
 type BalanceState = ReturnType<typeof useBalance>
 
+// 密钥登录时，用量接口通常只返回令牌额度。账户余额要通过 OAuth 授权登录才能查到。
+const noAccount = "授权登录后可查看余额"
+
 export function BalanceSummary({ amounts, loading }: Pick<BalanceState, "amounts" | "loading">) {
   if (amounts?.account != null) return `账户余额 ${currency(amounts.account)}`
-  return loading ? "正在查询余额…" : "暂时无法查看余额"
+  return loading ? "正在查询余额…" : noAccount
 }
 
 export function BalanceItem({ amounts, loading, refresh }: BalanceState) {
@@ -50,7 +53,7 @@ export function QuotaSetting({ amounts, loading, refresh, account = false }: Bal
         <span aria-live="polite" className="min-w-0 wrap-anywhere tabular-nums">
           {typeof value === "number" ? (
             <span className="text-lg/6 font-semibold">{currency(value)}</span>
-          ) : value === "unlimited" ? "无额度限制" : loading ? "正在查询…" : "暂时无法查看"}
+          ) : value === "unlimited" ? "无额度限制" : loading ? "正在查询…" : account ? noAccount : "暂时无法查看"}
         </span>
         <Button type="button" variant="ghost" size="icon-sm" aria-label={"刷新" + label}
           disabled={loading} onClick={refresh}>

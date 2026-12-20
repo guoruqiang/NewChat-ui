@@ -34,6 +34,10 @@ const config = {
     { source: "assets/**", headers: [
       { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
     ] },
+    // 站点图标的文件名不带哈希，缓存一天，更换后最迟一天生效。
+    { source: "{favicon.ico,favicon-32.png,icon-192.png,apple-touch-icon.png}", headers: [
+      { key: "Cache-Control", value: "public, max-age=86400" },
+    ] },
     { source: "**/*.bcmap", headers: [
       { key: "Content-Type", value: "application/octet-stream" },
     ] },

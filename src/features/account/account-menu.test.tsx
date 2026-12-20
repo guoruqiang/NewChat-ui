@@ -74,7 +74,7 @@ test("严格模式只在加载时查一次余额，手动刷新遇到 429 静默
   expect(reopened.getByRole("menuitem", { name: /账户余额.*1\.23/ })).toBeDefined()
   request.mockResolvedValueOnce(Response.json({ data: { total_available: 125000 } }))
   await user.keyboard("{Enter}")
-  expect(await reopened.findByRole("menuitem", { name: /暂时无法查看余额/ })).toBeDefined()
+  expect(await reopened.findByRole("menuitem", { name: /授权登录后可查看余额/ })).toBeDefined()
   expect(screen.queryByText(/账户余额/)).toBeNull()
   await user.keyboard("{Escape}{Escape}")
   await settings("账户")
