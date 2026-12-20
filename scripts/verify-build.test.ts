@@ -1,6 +1,18 @@
 import { gzipSync } from "node:zlib"
 import { expect, test } from "vitest"
-import { checkInitialScripts } from "./verify-build.ts"
+import { checkInitialScripts, checkSourceModuleIds } from "./verify-build.ts"
+
+test("同一源码文件在构建中有大小写不同的路径时失败，精确重复或依赖包中的文件不受影响", () => {
+  const src = "D:/app/src"
+  const site = "D:/app/src/config/site.ts"
+  const first = { moduleIds: [site, "D:/app/node_modules/lib/src/index.js"] }
+  const shared = { moduleIds: [site, "d:/app/node_modules/lib/src/index.js"] }
+  expect(() => checkSourceModuleIds([first, shared], src)).not.toThrow()
+  expect(() => checkSourceModuleIds([first, { moduleIds: ["d:/app/src/config/site.ts"] }], src))
+    .toThrow("D:/app/src/config/site.ts、d:/app/src/config/site.ts")
+  expect(() => checkSourceModuleIds([{ moduleIds: [site, "D:\\app\\src\\Config\\site.ts"] }], src))
+    .toThrow(/Config/)
+})
 
 function script(fileName: string, imports: string[] = [], isEntry = false, code = fileName) {
   return { fileName, imports, isEntry, code }

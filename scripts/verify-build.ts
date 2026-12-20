@@ -1,9 +1,25 @@
+import path from "node:path"
 import { gzipSync } from "node:zlib"
 import type { Plugin, Rolldown } from "vite"
 
 const libraries = ["katex", "shiki", "react-shiki", "beautiful-mermaid", "pdfjs-dist", "mammoth"]
 const limit = 450_000 // 与 Vite 体积报告一致，1 kB = 1000 字节。
 type Script = Pick<Rolldown.OutputChunk, "fileName" | "code" | "isEntry" | "imports">
+
+// 路径大小写不同时，打包器会为同一个文件创建两个独立的模块实例。
+export function checkSourceModuleIds(chunks: Pick<Rolldown.OutputChunk, "moduleIds">[], srcDir: string) {
+  const prefix = srcDir.replaceAll("\\", "/").toLowerCase() + "/"
+  const seen = new Map<string, string>()
+  for (const chunk of chunks) {
+    for (const id of chunk.moduleIds) {
+      const key = id.replaceAll("\\", "/").toLowerCase()
+      if (!key.startsWith(prefix)) continue
+      const previous = seen.get(key)
+      if (previous && previous !== id) throw new Error(`同一源码文件存在两种路径写法：${previous}、${id}。`)
+      seen.set(key, id)
+    }
+  }
+}
 
 export function checkInitialScripts(chunks: Script[]) {
   const byName = new Map(chunks.map((file) => [file.fileName, file]))
@@ -37,6 +53,7 @@ export const verifyBuild: Plugin = {
     order: "post",
     handler(_options, bundle) {
       const chunks = Object.values(bundle).filter((file) => file.type === "chunk")
+      checkSourceModuleIds(chunks, path.resolve(import.meta.dirname, "../src"))
       const { initial, bytes } = checkInitialScripts(chunks)
       this.info(`首屏 JS gzip 后 ${(bytes / 1000).toFixed(2)} kB，上限 ${limit / 1000} kB。`)
       for (const library of libraries) {
