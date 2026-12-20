@@ -60,7 +60,7 @@ function merge(models: ModelInfo[], previous: CatalogModel[]) {
 }
 
 function createCatalog(session: Session) {
-  const key = `new-api-chat:${session.accountId}:models`
+  const key = `new-api-chat:${session.keyId ?? session.accountId}:models`
   const filterKey = key + ":filters"
   const listeners = new Set<() => void>()
   let state = { models: load(key), filters: loadFilters(filterKey), loading: false, error: "", warning: "" }

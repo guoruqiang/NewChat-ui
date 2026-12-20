@@ -161,3 +161,16 @@ test("模型验证中退出后，迟到的成功响应也不能激活 OAuth 或�
   expect(localStorage.getItem(savedKey)).toBeNull()
   expect(isAuthorizingPreset()).toBe(false)
 })
+
+test("预设静默授权也优先使用只有 GPT 模型的密钥", async () => {
+  const { respond, result } = await start()
+  request.mockResolvedValueOnce(Response.json({ token_type: "Bearer", access_token: "temporary" }))
+    .mockResolvedValueOnce(Response.json({ data: [{ token: "sk-other" }, { token: "sk-only-gpt" }] }))
+    .mockResolvedValueOnce(Response.json({ sub: "multi" }))
+    .mockResolvedValueOnce(Response.json({ data: [{ id: "deepseek-chat" }] }))
+    .mockResolvedValueOnce(Response.json({ data: [{ id: "gpt-6.3" }] }))
+  respond()
+  expect((await result)?.apiKey).toBe("sk-only-gpt")
+  expect(JSON.stringify([localStorage, sessionStorage])).not.toMatch(/sk-preset|sk-other|temporary/)
+  expect(request).toHaveBeenCalledTimes(5)
+})

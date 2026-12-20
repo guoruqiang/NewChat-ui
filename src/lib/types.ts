@@ -9,6 +9,8 @@ export interface Session {
   apiBase: string
   apiKey: string
   accountId: string
+  /** OAuth 的模型目录和选择按密钥隔离，对话按账号隔离。 */
+  keyId?: string
   profile?: OAuthProfile
 }
 

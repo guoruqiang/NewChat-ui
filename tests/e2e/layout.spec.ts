@@ -1315,6 +1315,84 @@ for (const width of [1280, 390]) {
   })
 }
 
+for (const width of [1280, 390]) {
+  test("OAuth 多密钥切换后保留对话和草稿，更新额度和模型，宽度 " + width, async ({ page, baseURL, api }) => {
+    await page.setViewportSize({ width, height: width > 768 ? 800 : 844 })
+    await mockOAuth(page, baseURL!)
+    const tokens = ["sk-sample-aaa1", "sk-sample-bbb2", "sk-sample-ccc3"]
+    await page.route(oauthBase + "/api/v1/oauth/tokens", route =>
+      route.fulfill({ json: { data: tokens.map(token => ({ token })) } }))
+    await page.route(oauthBase + "/oauth2/userinfo", route =>
+      route.fulfill({ json: { sub: "multi-user", preferred_username: "林晴" } }))
+    const queries = [0, 0, 0]
+    const usage: number[] = []
+    await page.route(site.apiBase + "/v1/models", route => {
+      const index = tokens.indexOf(route.request().headers().authorization.slice(7))
+      queries[index]++
+      if (index === 2) return route.fulfill({ status: 403, json: { error: { message: "访问受限 " + tokens[index] } } })
+      const id = index === 1 ? site.defaultModel : queries[index] === 1 ? "deepseek-chat" : "deepseek-updated"
+      return route.fulfill({ json: { data: [{ id }] } })
+    })
+    await page.route(site.apiBase + "/api/usage/token/", route => {
+      const index = tokens.indexOf(route.request().headers().authorization.slice(7))
+      usage.push(index)
+      return route.fulfill({ json: { data: { total_available: (index + 1) * 500000, user_quota: { total_available: 5000000 } } } })
+    })
+    await page.goto("/auto_login")
+    await expect(page.getByRole("combobox")).toContainText("6.3")
+    const box = page.getByRole("textbox", { name: "输入问题" })
+    await box.fill("第一把密钥下的问题")
+    await box.press("Enter")
+    await expect(page.getByText(reply)).toBeVisible()
+    await box.fill("保留这份草稿")
+    await openAccount(page)
+    await page.getByRole("menuitem", { name: "设置", exact: true }).click()
+    const settings = await selectCategory(page, "账户")
+    const trigger = settings.getByRole("button", { name: /切换 API 密钥/ })
+    const remember = settings.getByRole("switch", { name: "在此设备记住全部密钥" })
+    await expect(remember).not.toBeChecked()
+    await expect(trigger).toContainText("bbb2")
+    await expect(settings.getByRole("group", { name: "令牌额度" })).toContainText("2.00")
+    expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toMatch(/aaa1|ccc3|mock-access/)
+    await trigger.click()
+    const option = (suffix: string) => page.getByRole("menuitemradio").filter({ hasText: suffix })
+    await expect(option("bbb2")).toContainText("仅 GPT")
+    await expect(option("aaa1")).toContainText("其他系列")
+    await expect(page.locator("body")).not.toContainText("sk-sample-")
+    await checkWidth(page)
+    await page.screenshot({ path: "test-results/oauth-keys-" + width + ".png", animations: "disabled" })
+    await option("ccc3").click()
+    await expect(settings.getByRole("alert")).toContainText("HTTP 403 访问受限 [已隐藏]")
+    await expect(trigger).toContainText("bbb2")
+    await remember.click()
+    await trigger.click()
+    await option("aaa1").click()
+    await expect(trigger).toContainText("aaa1")
+    await expect(settings.getByRole("group", { name: "令牌额度" })).toContainText("1.00")
+    await expect(remember).toBeChecked()
+    expect(usage).toEqual([1, 0])
+    expect(queries).toEqual([2, 1, 2])
+    await settings.getByRole("button", { name: "关闭", exact: true }).click()
+    if (width < 768) await page.keyboard.press("Escape")
+    await expect(box).toHaveValue("保留这份草稿")
+    await expect(page.getByText(reply)).toBeVisible()
+    await expect(page.getByRole("combobox")).toContainText("deepseek-updated")
+    const sent = page.waitForRequest(site.apiBase + "/v1/responses")
+    await box.press("Enter")
+    expect((await sent).headers().authorization === "Bearer " + tokens[0]).toBe(true)
+    await expect.poll(() => api.chats.length).toBe(2)
+    expect(JSON.parse(api.chats[1]).model).toBe("deepseek-updated")
+    expect(api.chats[1]).toContain("第一把密钥下的问题")
+    await expect(page.getByText(reply)).toHaveCount(2)
+    await page.reload()
+    await openAccount(page)
+    await page.getByRole("menuitem", { name: "设置", exact: true }).click()
+    await selectCategory(page, "账户")
+    await expect(trigger).toContainText("aaa1")
+    await expect(remember).toBeChecked()
+  })
+}
+
 test("深色窄屏的长用户名不会挤掉余额，个人资料可读完整用户名和邮箱", async ({ page, baseURL }, info) => {
   await page.setViewportSize({ width: 320, height: 640 })
   await page.emulateMedia({ colorScheme: "dark" })

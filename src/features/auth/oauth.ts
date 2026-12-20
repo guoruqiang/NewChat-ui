@@ -19,6 +19,10 @@ export function setBalanceAccess(session: Session, access?: BalanceAccess) {
   else balanceAccessBySession.delete(session)
 }
 
+export function transferBalanceAccess(from: Session, to: Session) {
+  setBalanceAccess(to, balanceAccessBySession.get(from))
+}
+
 // 仅在密钥用量接口没有返回用户额度时调用。授权过期不代表聊天密钥已失效。
 export async function readOAuthQuota(session: Session) {
   const grant = balanceAccessBySession.get(session)
@@ -189,7 +193,7 @@ async function exchangeCode(pending: Authorization, params: URLSearchParams, sig
   if (!response.ok || site.oauth !== oauth) return { error: "failedOAuth" } as const
   const data = await readData<Array<{ token: string }>>(response)
   if (!Array.isArray(data)) return { error: "failedOAuth" } as const
-  const keys = data.map((item) => item?.token).filter(isApiKey)
+  const keys = [...new Set(data.map((item) => item?.token).filter(isApiKey))]
   if (!keys.length) return { error: "emptyOAuth" } as const
   const profile = scopes.has("openid")
     ? await fetchOAuthProfile(oauth, token.access_token, token.id_token, signal)

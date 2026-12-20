@@ -46,7 +46,8 @@ function subscribe(listener: () => void) {
 }
 
 function storageKey(name = "tools") {
-  const account = getSession()?.accountId
+  const session = getSession()
+  const account = session?.keyId ?? session?.accountId
   return account && "new-api-chat:" + account + ":" + name
 }
 

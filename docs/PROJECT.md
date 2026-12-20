@@ -222,7 +222,8 @@ export interface OAuthProfile {
 export interface Session {
   apiBase: string;         // 此会话验证过的接口根地址
   apiKey: string;          // 带 sk- 前缀
-  accountId: string;       // 由 API 根地址与令牌一起做 SHA-256 后取前 16 位，用来隔离本机数据
+  accountId: string;       // 有可信 OAuth 用户 ID 时按服务和用户隔离，否则按接口与密钥隔离
+  keyId?: string;          // OAuth 模型目录使用接口与密钥的独立摘要
   profile?: OAuthProfile;  // 仅用于展示
 }
 export interface AuthStore {
@@ -314,7 +315,8 @@ export interface ChatSettings {
 - 页面不加载任何第三方脚本、字体或统计。
 - Markdown 不渲染原始 HTML。
 - 项目目录保存在账号对应的 IndexedDB 键下，会话通过 assistant-ui 的 `custom.projectId` 关联。项目指令和文件正文随项目内每次提问发送。删除项目保留对话。导入备份时为项目分配新编号，用户核对并保存后才启用其指令和文件。
-- 聊天记录只在本机，按 `accountId` 分开。退出时可选清除本机记录。用户换了令牌后旧记录不再显示，这是已知取舍。
+- 聊天记录只在本机，按 `accountId` 分开。OAuth 以 API 根地址、授权根地址、客户端 ID 和已验证的用户 ID 共同计算摘要。首次授权将对应密钥的旧记录各复制一次，手动登录保留原件。未验证身份时按接口和密钥隔离。退出时可选清除本机记录。
+- OAuth 优先上次手选的密钥，再按纯 GPT、含 GPT、其他可用对话模型选择。模型目录和选择按密钥隔离。「设置 → 账户 → 当前密钥」切换前重新验证，成功后查询一次新额度。默认仅持久保存当前密钥，其他密钥在页面内存中，用户可选择在此设备记住全部。退出登录时清除保存的密钥。
 - 支持整页和控制台内嵌两种方式。跨域嵌入需要在 CSP 的 `frame-ancestors` 中显式允许控制台的源。
 - 余额接口有按 IP 的频率限制（原版默认 20 分钟 20 次），校园网多人共用出口 IP 时很容易用完。只在页面加载和用户手动点击时查询，收到 429 时静默处理。
 - 自动化测试一律用模拟接口。真实密钥只由负责人在本机浏览器里用。

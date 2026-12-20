@@ -4,7 +4,8 @@ import { serverDetail } from "@/lib/api/errors"
 import { clearChatStorage } from "@/lib/storage"
 import { ApiError, type AuthStore, type Session } from "@/lib/types"
 import { isApiKey, parseHash } from "./parse-hash"
-import { authorizationUrl, authorizePreset, clearPendingOAuth, exchangeOAuthCode, setBalanceAccess, type BalanceAccess } from "./oauth"
+import { authorizationUrl, authorizePreset, clearPendingOAuth, exchangeOAuthCode, setBalanceAccess, transferBalanceAccess, type BalanceAccess } from "./oauth"
+import { chooseOAuthKey, fingerprint, forgetOAuthKeys, HistoryMigrationError, restoreOAuthKeys, storeCredentials, verifyOAuthSwitch } from "./oauth-keys"
 import { restoreOAuthProfile, saveOAuthProfile } from "./oauth-profile"
 
 const keyName = () => `new-api-chat:${site.apiBase}:apiKey`
@@ -18,6 +19,7 @@ const notices = {
   failedOAuth: "授权登录失败，请检查服务配置或手动输入 API 密钥。",
   modelsOAuth: "获取模型列表失败，请检查 API 密钥是否有效、分组是否正确。",
   emptyOAuth: "没有可用的 API 密钥，请在 New API 控制台创建 API 密钥后重新登录。",
+  historyOAuth: "旧对话未能复制到授权账号，原记录已保留。请检查浏览器存储空间和权限后重新登录。",
 }
 const listeners = new Set<() => void>()
 let session: Session | null = null
@@ -80,7 +82,10 @@ function readCredentials(saved: string | null) {
 
 function removeKey(current: Session) {
   // 另一标签页可能已经登录了新账号。
-  if (localStorage.getItem(keyName()) === credentials(current.apiBase, current.apiKey)) localStorage.removeItem(keyName())
+  if (localStorage.getItem(keyName()) === credentials(current.apiBase, current.apiKey)) {
+    forgetOAuthKeys(current)
+    localStorage.removeItem(keyName())
+  }
 }
 
 export function expireSession(current: Session, source?: "models", error?: ApiError) {
@@ -90,44 +95,60 @@ export function expireSession(current: Session, source?: "models", error?: ApiEr
 }
 
 async function createSession(apiKey: string, apiBase: string): Promise<Session> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([apiBase, apiKey])))
-  const accountId = Array.from(new Uint8Array(digest, 0, 8), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("")
+  const accountId = await fingerprint(apiBase, apiKey)
   return { apiBase, apiKey, accountId }
 }
 
 export async function signInWithApiKey(input: string, signal: AbortSignal, draft?: string, address = site.apiBase) {
   const apiKey = input.trim()
   if (!isApiKey(apiKey)) throw new TypeError("API 密钥格式无效")
-  await verifyAndSave(apiKey, signal, beginLogin(), draft, manualApiBase(address))
+  await verifyAndSave({ apiKey, base: manualApiBase(address) }, signal, beginLogin(), draft)
 }
 
 async function verifyAndSave(
-  apiKey: string, signal: AbortSignal, version: number, draft?: string, base = site.apiBase,
-  oauth?: { profile?: Session["profile"]; balanceAccess?: BalanceAccess },
+  login: { apiKey: string; base: string } | { keys: string[]; profile?: Session["profile"]; balanceAccess?: BalanceAccess },
+  signal: AbortSignal, version: number, draft?: string,
 ) {
   const currentSite = site
   const previous = localStorage.getItem(keyName())
-  const candidate = await createSession(apiKey, base)
   function checkCurrent() {
     signal.throwIfAborted()
     if (version !== loginVersion || currentSite !== site || previous !== localStorage.getItem(keyName())) {
       throw new Error("登录状态已变更")
     }
   }
-  checkCurrent()
-  await verifyApiKey(candidate, signal)
+  let candidate: Session
+  if ("keys" in login) {
+    candidate = await chooseOAuthKey(login.keys, login.profile, signal, checkCurrent)
+    setBalanceAccess(candidate, login.balanceAccess)
+  } else {
+    candidate = await createSession(login.apiKey, login.base)
+    checkCurrent()
+    await verifyApiKey(candidate, signal)
+  }
   checkCurrent()
 
   // 只恢复访客输入的文字，不把已登录账号的草稿带到另一个账号。
   if (!session && draft) sessionStorage.setItem(draftName(), draft)
   else sessionStorage.removeItem(draftName())
   clearPendingOAuth()
-  localStorage.setItem(keyName(), credentials(base, apiKey))
-  if (oauth?.profile) candidate.profile = oauth.profile
-  if (oauth?.balanceAccess) setBalanceAccess(candidate, oauth.balanceAccess)
+  storeCredentials(keyName(), credentials(candidate.apiBase, candidate.apiKey), candidate)
   update(candidate)
+}
+
+export async function switchOAuthKey(current: Session, index: number, signal: AbortSignal) {
+  const currentSite = site
+  if (session !== current || !current.keyId || localStorage.getItem(keyName()) !== current.apiKey) {
+    throw new Error("登录状态已变更")
+  }
+  const version = beginLogin()
+  const next = await verifyOAuthSwitch(current, index, AbortSignal.any([signal, AbortSignal.timeout(15_000)]))
+  signal.throwIfAborted()
+  if (version !== loginVersion || session !== current || site !== currentSite ||
+    localStorage.getItem(keyName()) !== current.apiKey) throw new Error("登录状态已变更")
+  storeCredentials(keyName(), next.apiKey, next, true)
+  transferBalanceAccess(current, next)
+  update(next)
 }
 
 export async function completeOAuth(params: URLSearchParams) {
@@ -144,10 +165,11 @@ export async function completeOAuth(params: URLSearchParams) {
     }
     const draft = sessionStorage.getItem(draftName()) ?? undefined
     verifying = true
-    await verifyAndSave(result.keys[0], signal, version, draft, currentSite.apiBase, result)
+    await verifyAndSave(result, signal, version, draft)
   } catch (error) {
     if (version === loginVersion && site === currentSite) {
-      if (verifying && error instanceof ApiError) update(null, "modelsOAuth", serverDetail(error))
+      if (error instanceof HistoryMigrationError) update(null, "historyOAuth")
+      else if (verifying && error instanceof ApiError) update(null, "modelsOAuth", serverDetail(error))
       else update(null, "failedOAuth")
     }
   }
@@ -166,7 +188,7 @@ async function tryPresetOAuth(version: number) {
     if (!current()) return "superseded"
     if (!result.error) {
       const draft = sessionStorage.getItem(draftName()) ?? undefined
-      await verifyAndSave(result.keys[0], signal, version, draft, currentSite.apiBase, result)
+      await verifyAndSave(result, signal, version, draft)
       return "signedIn"
     }
   } catch {
@@ -203,12 +225,13 @@ export const authStore: AuthStore = {
       if (site.oauthOnPreset && !hash.startsWith("#/?")) {
         if (await tryPresetOAuth(version) !== "fallback") return session
       }
-      localStorage.setItem(keyName(), link.apiKey)
+      storeCredentials(keyName(), link.apiKey)
     }
     const saved = localStorage.getItem(keyName())
     const login = readCredentials(saved)
     if (!login) return update(null)
     const candidate = await createSession(login.apiKey, login.apiBase)
+    if (link.kind === "none") await restoreOAuthKeys(candidate)
     // 切换账号或退出时，较早开始的异步登录不能重新激活旧会话。
     if (version !== loginVersion || localStorage.getItem(keyName()) !== saved) return session
     if (link.kind === "none") {

@@ -58,7 +58,9 @@ Browser tests use the installed Chrome on Windows. On other platforms, run `npx 
 
 ## Data and attachments
 
-The browser stores the API key and per-account model list in `localStorage` and conversations in IndexedDB. Refresh the list manually in **设置 → 模型**. JSON backups include projects, conversation branches, and processed attachments. Imports append new records. Review and save imported projects to enable their instructions and documents. History is separate for each API root and token. Signing out keeps local history unless you choose to clear it.
+OAuth sign-in prefers your last manual choice, then a key with only GPT chat models, then a mixed list with GPT, then any other usable key. Switch keys in **设置 → 账户 → 当前密钥**. Switching refreshes models and quota. Only the active key is saved by default. Enable **在此设备记住全部密钥** on a private device to keep all keys across reloads. Signing out removes the saved keys.
+
+The browser stores keys and per-key model lists in `localStorage` and conversations in IndexedDB. Verified OAuth users share history across their keys on the same service. Manual sign-in and sessions without a verified user ID keep history separate per key. Refresh models in **设置 → 模型**. JSON backups include projects, conversation branches, and processed attachments. Imports append new records. Review and save imported projects to enable their instructions and documents. Signing out keeps local history unless you choose to clear it.
 
 The browser posts to `/v1/responses` with `store: false`. If a channel requires `/v1/chat/completions`, switch that model in **设置 → 模型**. Requests are never automatically retried on the other endpoint. Project instructions and extracted document text accompany each project question. Temporary chats stay out of the local history and backups. Check the data retention policies of New API and your provider.
 
@@ -128,7 +130,9 @@ Windows 上的浏览器测试默认使用本机 Chrome。其他系统首次运�
 
 ### 数据和附件
 
-浏览器将 API 密钥和模型列表保存在 `localStorage`，将对话保存在 IndexedDB。不同接口根地址和 API 密钥的记录相互隔离。在「设置 → 模型」点击「刷新模型列表」可手动刷新。导出的 JSON 备份包含项目、对话分支和处理后的附件，导入时保留原记录。导入的项目需核对并保存后才会启用指令和文件。退出登录时默认保留记录，也可以选择清空。
+OAuth 登录优先使用上次手选的密钥。首次登录或手选密钥不可用时，依次优先选只有 GPT 对话模型、含 GPT 的混合列表、其他可用模型。在「设置 → 账户 → 当前密钥」切换后，模型列表和额度会自动刷新。默认只保存当前密钥。私人设备可打开「在此设备记住全部密钥」，刷新后仍可切换。退出登录会移除保存的密钥。
+
+浏览器将 API 密钥和各密钥的模型列表保存在 `localStorage`，将对话保存在 IndexedDB。同一服务下通过 OAuth 确认身份的用户可在不同密钥间共享记录。手动登录或未取得用户 ID 时，记录按接口地址和密钥隔离。在「设置 → 模型」点击「刷新模型列表」可手动刷新。导出的 JSON 备份包含项目、对话分支和处理后的附件，导入时保留原记录。导入的项目需核对并保存后才会启用指令和文件。退出登录时默认保留记录，也可以选择清空。
 
 默认向 `/v1/responses` 发起请求，设置 `store: false`。只支持 `/v1/chat/completions` 的渠道可在「设置 → 模型」里单独切换，前端不会自动改用另一接口重发。项目指令和文件正文会随项目内每次提问发送。临时聊天不进入本机历史和备份。New API 和上游的留存策略需另行核实。
 

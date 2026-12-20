@@ -5,7 +5,7 @@ import { isApiKey } from "./parse-hash"
 type OAuth = NonNullable<typeof site.oauth>
 const profileKey = "new-api-chat:oauth:profile"
 
-// 资料只用于显示。服务端用户 ID 不参与本机对话的隔离，也不替代聊天密钥验证。
+// 只用本次授权验证过的 sub 建立账号。显示名和邮箱不参与账号识别。
 function field(value: unknown, limit: number) {
   if (typeof value !== "string") return
   const text = value.trim()

@@ -110,7 +110,7 @@ export function ModelPicker({ signedIn = true }: { signedIn?: boolean }) {
   const session = getSession()
   return (
     <div data-model-picker className="flex min-w-0 items-center">
-      {!signedIn ? <GuestModels /> : session ? <AccountModels key={session.accountId} session={session} /> : null}
+      {!signedIn ? <GuestModels /> : session ? <AccountModels key={session.keyId ?? session.accountId} session={session} /> : null}
     </div>
   )
 }

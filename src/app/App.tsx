@@ -34,7 +34,7 @@ function Chat({ session, onExpired }: { session: Session; onExpired: (draft: str
   const [temporary, setTemporary] = useState(false)
   const directory = useProjectDirectory(session.accountId)
   const balance = useBalance(session)
-  const preference = useStoredModel(session.accountId)
+  const preference = useStoredModel(session.keyId ?? session.accountId)
   const [settings, openSettings] = useState<SettingsRequest>()
   const beginSwitch = useRef<BeginThreadSwitch | null>(null)
   const key = "new-api-chat:" + session.accountId + ":effort"
@@ -53,10 +53,11 @@ function Chat({ session, onExpired }: { session: Session; onExpired: (draft: str
   const runtime = useRemoteThreadListRuntime({
     runtimeHook: function useChatRuntime() {
       const aui = useAui()
+      const active = useSyncExternalStore(authStore.subscribe, authStore.getSession)
       const model = useMemo(() => withChatErrors(
         createModelAdapter(() => aui.threadListItem.getState().custom?.projectId),
-        () => expireSession(session),
-      ), [aui])
+        () => { if (active) expireSession(active) },
+      ), [aui, active])
       const context = useRuntimeAdapters()?.modelContext
       const attachments = useMemo(
         () => createAttachmentAdapter(() => context?.getModelContext().config?.modelName),

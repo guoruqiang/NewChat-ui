@@ -14,6 +14,7 @@ import HistoryConfirmation from "@/features/account/history-confirmation"
 import type { useBalance } from "@/features/account/use-balance"
 import { AssistantPicker } from "@/features/assistants/assistant-picker"
 import { ApiKeyForm } from "@/features/auth/api-key-dialog"
+import { OAuthKeyPicker } from "@/features/auth/oauth-key-picker"
 import type { Session } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { useChatHistory } from "@/runtime/use-chat-history"
@@ -66,7 +67,7 @@ function AccountSettings({ session, balance, onClose, busy }: Omit<SettingsProps
   return (
     <div className="min-w-0 divide-y">
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-3 py-4 text-right wrap-anywhere [&_dt]:text-muted-foreground [&_dt]:text-left">
-        <dt>登录状态</dt><dd>{session.profile ? "已登录 · OAuth" : "已登录"}</dd>
+        <dt>登录状态</dt><dd>{session.keyId ? "已登录 · OAuth" : "已登录"}</dd>
         {session.profile && <ProfileFields profile={session.profile} />}
       </dl>
       <div className="grid gap-2 py-3">
@@ -92,13 +93,16 @@ function KeySetting({ session, busy, onClose }: { session: Session; busy: boolea
     )
   }
   return (
-    <div className="flex items-center justify-between gap-2 py-4">
-      <span className="font-medium">API 密钥</span>
-      <Button variant="outline" size="lg" className="rounded-full px-4" disabled={busy} autoFocus={cancelled}
-        onClick={() => setEditing(true)}>
-        更换 API 密钥
-      </Button>
-    </div>
+    <>
+      <OAuthKeyPicker key={session.keyId} session={session} busy={busy} />
+      <div className="flex items-center justify-between gap-2 py-4">
+        <span className="font-medium">API 密钥</span>
+        <Button variant="outline" size="lg" className="rounded-full px-4" disabled={busy} autoFocus={cancelled}
+          onClick={() => setEditing(true)}>
+          更换 API 密钥
+        </Button>
+      </div>
+    </>
   )
 }
 
@@ -167,7 +171,7 @@ export default function SettingsDialog({ session, request, balance, onClose }: S
               )}
               {/* 表单首次打开才加载，切换分类时保留未保存的编辑。 */}
               {visited.includes("模型") && (
-                <div hidden={category !== "模型"}><ModelManager session={session} /></div>
+                <div hidden={category !== "模型"}><ModelManager key={session.keyId} session={session} /></div>
               )}
               {(visited.includes("对话") || visited.includes("助手")) && (
                 <div hidden={!editingChat}>

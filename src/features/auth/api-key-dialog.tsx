@@ -4,21 +4,9 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { manualApiBase, site } from "@/config/site"
-import { serverDetail } from "@/lib/api/errors"
-import { groupHint } from "@/lib/model-catalog"
-import { ApiError } from "@/lib/types"
+import { failureMessage } from "./key-error"
 import { authStore, signInWithApiKey } from "./auth-store"
 import { isApiKey } from "./parse-hash"
-
-function failureMessage(error: unknown) {
-  if (error instanceof ApiError) {
-    const detail = serverDetail(error)
-    if (error.status === 401 || error.status === 403) return "API 密钥无效或没有访问权限，请检查 API 密钥和分组设置。" + detail
-    if (error.kind === "rate") return "验证过于频繁，请稍后再试。" + groupHint + detail
-    return "获取模型列表失败，请核对接口地址和网络。" + groupHint + detail
-  }
-  return "API 密钥未保存，请检查浏览器存储权限或刷新页面后重试。"
-}
 
 type LoginProps = { draft?: string; onClose: () => void }
 type FormProps = LoginProps & { currentBase?: string; busy?: boolean; onCancel?: () => void }

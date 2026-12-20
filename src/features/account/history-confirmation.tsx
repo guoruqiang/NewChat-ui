@@ -42,7 +42,7 @@ export default function HistoryConfirmation({ action, accountId, onClose }: {
           <AlertDialogDescription>
             {removeHistory
               ? "将删除当前账号在此浏览器中的全部对话、项目和附件，删除后无法恢复。"
-              : "本机对话记录将保留。下次使用相同的 API 密钥登录时，可以继续查看。"}
+              : "本机对话记录将保留。下次使用相同的账号和登录方式登录时，可以继续查看。"}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {logout && (

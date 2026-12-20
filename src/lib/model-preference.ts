@@ -6,16 +6,19 @@ export const ModelPreference = createContext<{ preferred: string | null; remembe
 
 export function useStoredModel(accountId: string) {
   const storageKey = `new-api-chat:${accountId}:model`
-  const [preferred, setPreferred] = useState(() => {
+  function read() {
     try {
       return localStorage.getItem(storageKey)
     } catch {
       return null
     }
-  })
+  }
+  const [selection, setSelection] = useState(() => ({ storageKey, id: read() }))
+  // 同账号切换密钥时保留线程和草稿，仅重读该密钥的模型偏好。
+  if (selection.storageKey !== storageKey) setSelection({ storageKey, id: read() })
 
   function remember(id: string) {
-    setPreferred(id)
+    setSelection({ storageKey, id })
     try {
       localStorage.setItem(storageKey, id)
     } catch {
@@ -23,7 +26,7 @@ export function useStoredModel(accountId: string) {
     }
   }
 
-  return { preferred, remember }
+  return { preferred: selection.id, remember }
 }
 
 export function useModelPreference(models: ModelInfo[]) {

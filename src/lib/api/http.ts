@@ -66,7 +66,9 @@ const verified = new WeakMap<Session, ModelInfo[]>();
 
 export async function verifyApiKey(candidate: Session, signal: AbortSignal) {
   verified.delete(candidate);
-  verified.set(candidate, await loadModels(candidate, signal));
+  const models = await loadModels(candidate, signal);
+  verified.set(candidate, models);
+  return models;
 }
 
 export function takeVerifiedModels(session: Session) {
