@@ -4,6 +4,7 @@ import type { ChatDelta, ChatRequest, Session, TaskMode } from "@/lib/types"
 import type { Project } from "@/lib/projects"
 import type { ThreadMessage } from "@assistant-ui/react"
 import { ApiError } from "@/lib/types"
+import { credentialName, redactCredentials } from "./redact"
 
 export const limits = {
   mainRounds: 24, requests: 60, parallel: 3, agents: 8, childRounds: 8, callsPerRound: 8,
@@ -62,14 +63,8 @@ export function initialState(input: TaskInput): TaskState {
   }
 }
 
-export function redactQuery(text: string) {
-  return text.replace(/([?&#](?:api[-_]?key|(?:access|refresh|id)[-_]?token|token|authorization|password)=)[^&#\s"'<>\\)]+/gi, "$1[已隐藏]")
-}
-
 export function clean(text: string, session: Session) {
-  return redactQuery(session.apiKey ? text.replaceAll(session.apiKey, "[已隐藏]") : text)
-    .replace(/\bsk-[A-Za-z0-9._/+=-]+/gi, "[已隐藏]")
-    .replace(/Bearer\s+[\w.+/=-]+/gi, "Bearer [已隐藏]")
+  return redactCredentials(text, session.apiKey)
 }
 
 // 引用来自工具或上游的结构化字段，不经过正文脱敏。含凭据的链接直接舍弃，保留安全网址的正常查询参数。
@@ -77,8 +72,7 @@ export function publicSource(source: NonNullable<ChatDelta["source"]>, session: 
   if (!URL.canParse(source.url)) return
   const url = new URL(source.url)
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return
-  const sensitive = /^(?:api[-_]?key|(?:access|refresh|id)[-_]?token|token|authorization|password)$/i
-  if ([...url.searchParams.keys()].some(name => sensitive.test(name))) return
+  if ([...url.searchParams.keys()].some(name => credentialName.test(name))) return
   try {
     const decoded = decodeURIComponent(source.url)
     if (clean(decoded, session) !== decoded || clean(source.url, session) !== source.url) return

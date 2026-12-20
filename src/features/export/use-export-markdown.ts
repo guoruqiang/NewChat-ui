@@ -1,4 +1,6 @@
 import { translate as t } from "@/i18n"
+import { getSession } from "@/lib/api/session"
+import { redactCredentials } from "@/runtime/tasks/redact"
 import { useAui, useAuiState, type ThreadMessage } from "@assistant-ui/react"
 
 function hasContent(message: ThreadMessage) {
@@ -45,24 +47,26 @@ export function useExportMarkdown() {
     const messages = aui.thread.getState().messages.filter(hasContent)
     if (!messages.length) return
 
+    const key = getSession()?.apiKey
+    const safe = (value: string) => redactCredentials(value, key)
     const title = aui.threads.item("main").getState().title?.trim()
     const heading = title && title !== "New Thread"
-      ? title.replace(/\s+/g, " ").replace(/[\\`*_<>[\]#~]/g, "\\$&")
+      ? safe(title).replace(/\s+/g, " ").replace(/[\\`*_<>[\]#~]/g, "\\$&")
       : t("对话记录")
     const sections = [`# ${heading}`]
     for (const message of messages) {
       sections.push(message.role === "user" ? "## " + t("用户") : t("## 助手"))
       const body = aui.thread.message({ id: message.id }).getCopyText()
-      if (body.trim()) sections.push(body)
+      if (body.trim()) sections.push(safe(body))
 
       for (const part of message.content) {
-        if (part.type === "source" && part.sourceType === "url") sections.push("<" + part.url + ">")
+        if (part.type === "source" && part.sourceType === "url") sections.push("<" + safe(part.url) + ">")
         if (part.type === "image" || part.type === "file") {
-          sections.push(attachmentLabel(part.filename || t(part.type === "image" ? "图片" : "文件")))
+          sections.push(attachmentLabel(safe(part.filename || t(part.type === "image" ? "图片" : "文件"))))
         }
       }
       for (const file of message.attachments ?? []) {
-        sections.push(attachmentLabel(file.name))
+        sections.push(attachmentLabel(safe(file.name)))
       }
     }
     downloadFile(sections.join("\n\n") + "\n", "md")

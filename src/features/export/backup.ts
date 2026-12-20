@@ -1,7 +1,7 @@
 import { exportedArtifacts, importArtifacts } from "@/features/artifacts/backup"
 import { getSession } from "@/lib/api/session"
 import { readTask } from "./task-record"
-import { redactQuery } from "@/runtime/tasks/state"
+import { redactCredentials } from "@/runtime/tasks/redact"
 import { getMany, promisifyRequest } from "idb-keyval"
 import { chatStore, createChatStorage, prefixFor } from "@/lib/storage"
 import { projectKey, readProjects, refreshProjects, type Project } from "@/lib/projects"
@@ -185,8 +185,7 @@ export async function exportConversations(accountId: string, include = fileOptio
     if (key === "fileId" && !ids.has(value)) return undefined
     if ((key === "account" || key === "keyId") && value === "") return undefined
     if (typeof value !== "string") return value
-    const safe = session?.apiKey && session.accountId === accountId ? value.replaceAll(session.apiKey, "[已隐藏]") : value
-    return redactQuery(safe).replace(/\b(?:sk-[A-Za-z0-9._-]+|Bearer\s+[\w.+/=-]+)/gi, "[已隐藏]")
+    return redactCredentials(value, session?.accountId === accountId ? session.apiKey : undefined)
   })
 }
 

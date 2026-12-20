@@ -41,3 +41,11 @@
 新增模拟用例先复现了引用标题、带密钥的链接和子任务分片尾段进入公开记录的问题。主任务和子任务现在对结构化引用分别校验，丢弃带敏感查询项、编码密钥和身份信息的链接，保留普通来源和查询参数。子任务只在运行栈临时拼接原始分片，写入状态和交付主任务前统一脱敏。备份对普通文本中的敏感查询值也做遮盖。涉及 `src/runtime/tasks/{state,engine,scheduler,recovery.test}.ts` 及 `src/features/export/backup.ts`，跨入 AO、AP 的引用入口是为了在呈现、存盘和回传前完成处理，普通聊天请求不变。
 
 `src/runtime/tasks/recovery.test.ts` 两项新增用例核对主消息、嵌套消息、回答、工具输出、检查点与导出。`npm run check` 通过 47 个文件、1,078 项，跳过 0，首屏 JS gzip 406.08 kB。
+
+
+## 联调修复
+### 当前分支的文本导出
+
+AV 通过真实浏览器下载复现了普通聊天 Markdown 保留旧标题、正文和链接凭据的问题。现在 `src/runtime/tasks/redact.ts` 在标题转义和写出正文、来源与附件名之前统一处理密钥、Bearer、网址身份字段和认证参数。任务状态和 JSON 备份复用同一处理，普通查询、代码标识以及发给模型的普通聊天请求保持不变。用户主动勾选的原始文件按原始字节备份。新增和修改均在 AR 路径内，跨功能的浏览器联调用例随 AV 提交。
+
+`src/runtime/tasks/redact.test.ts` 检验编码和嵌套参数、幂等及安全标识保留。`npm run check` 通过 49 个文件、1,102 项，跳过 0，首屏 JS gzip 406.47 kB。`release.spec.ts`、`language.spec.ts` 和 `recovery.spec.ts` 的 27 项浏览器回归通过，包括修复前失败的下载检查。
