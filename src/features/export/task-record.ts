@@ -63,7 +63,7 @@ export function readTask(value: unknown) {
   })
   const task: TaskState = {
     id: crypto.randomUUID(), readOnly: true, account: "", keyId: "", threadId: "", parentId: "", messageId: "",
-    mode: "work", model: text(value.model), protocol: value.protocol === "chat" ? "chat" : "responses",
+    mode: value.mode === "code" ? "code" : "work", model: text(value.model), protocol: value.protocol === "chat" ? "chat" : "responses",
     started: time(value.started), ended: time(value.ended ?? value.started), phase: phase(value.phase),
     artifacts: value.artifacts === undefined ? undefined : records(value.artifacts).map(ref => ({
       id: text(ref.id), version: time(ref.version), name: text(ref.name), kind: fileKind(text(ref.name)),

@@ -4,11 +4,15 @@ import { clean, type Invocation, type TaskInput, type TaskState } from "./state"
 import type { Scheduler } from "./scheduler"
 
 const scopes = ["question", "web_search", "image_generation", "write_file", "delegate", "operation"]
-export const askUser = defineTool("request_user_input",
+const codeScopes = scopes.map(s => s === "write_file" ? "propose_change" : s)
+const ask = (options: string[]) => defineTool("request_user_input",
   "需要真实选择或授权时暂停主任务，先询问再行动。question 为要用户回答的问题，options 为备选项，可空。scope 指待授权操作或普通问题 question。收到拒绝后不得执行对应操作。", {
     question: { type: "string" }, options: { type: "array", items: { type: "string" } },
-    scope: { type: "string", enum: scopes },
+    scope: { type: "string", enum: options },
   }, ["question", "scope"])
+
+export const askUser = ask(scopes)
+export const askCodeUser = ask(codeScopes)
 
 export type Decision = { id: string; question: string; options: string[]; scope: string }
 
@@ -76,10 +80,11 @@ export class Interaction {
   allowed(name: string) {
     const denied = [...this.state.denied, ...this.renew]
     if (denied.includes("operation") && !["update_plan", "wait_agent", "close_agent", "request_user_input"].includes(name)) return false
-    if (this.state.uncertain?.includes(name) && ["web_run", "generate_image", "edit_image", "write_file"].includes(name)) return false
+    if (this.state.uncertain?.includes(name) && ["web_run", "generate_image", "edit_image", "write_file", "propose_change"].includes(name)) return false
     if (name === "web_run") return !denied.includes("web_search")
     if (name === "generate_image" || name === "edit_image") return !denied.includes("image_generation")
     if (name === "spawn_agent" || name === "send_input") return !denied.includes("delegate")
+    if (name === "propose_change") return !denied.includes("write_file") && !denied.includes(name)
     return !denied.includes(name)
   }
 
@@ -109,7 +114,7 @@ export class Interaction {
   async ask(args: Values, call: Invocation) {
     const { question, options = [], scope = "operation" } = args
     if (this.decision || typeof question !== "string" || !question.trim() || question.length > 2000 ||
-        typeof scope !== "string" || !scopes.includes(scope) || !Array.isArray(options) || options.length > 8 ||
+        typeof scope !== "string" || !(this.state.mode === "code" ? codeScopes : scopes).includes(scope) || !Array.isArray(options) || options.length > 8 ||
         !options.every(item => typeof item === "string" && !!item.trim() && item.length <= 300)) return invalid()
     this.signal.throwIfAborted()
     this.state.question = { id: call.id, question, options, scope }

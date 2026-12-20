@@ -132,7 +132,7 @@ class Directory {
   }
 
   saveArtifact(file: Artifact) {
-    const { versions: _versions, copiedFrom: _source, ...entry } = file
+    const { versions: _versions, copiedFrom: _source, review: _review, ...entry } = file
     const index = this.artifacts.findIndex(item => item.id === file.id)
     const previous = this.artifacts[index]?.size ?? 0
     checkSpace(usedBytes(this.files) + usedBytes(this.artifacts), file.size - previous)

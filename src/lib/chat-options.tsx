@@ -154,7 +154,7 @@ export function useTools() {
 
 
 // 模式只由会话元数据决定。关闭功能后旧记录仍可读，后续消息回到聊天。
-type Feature = "work" | "agents" | "office"
+type Feature = "code" | "work" | "agents" | "office"
 export const featureEnabled = (name: Feature) => preference(storageKey("feature:" + name)) !== "off"
 export function useFeature(name: Feature) {
   const enabled = useSyncExternalStore(subscribe, () => featureEnabled(name))
@@ -162,20 +162,21 @@ export function useFeature(name: Feature) {
 }
 
 export function taskMode(value: unknown) {
-  return value === "work" && featureEnabled(value) ? value : undefined
+  return (value === "work" || value === "code") && featureEnabled(value) ? value : undefined
 }
 
 export function useTaskMode() {
   const aui = useAui()
   const [work] = useFeature("work")
+  const [code] = useFeature("code")
   const value = useAuiState(s => s.threads.threadItems.find(i => i.id === s.threads.mainThreadId)?.custom?.mode)
   const running = useAuiState(s => s.thread.isRunning)
-  function choose(mode?: "work") {
+  function choose(mode?: "work" | "code") {
     if (aui.thread.getState().isRunning) return
     const item = aui.threads.item("main")
     const { mode: _previous, ...other } = item.getState().custom ?? {}
     item.updateCustom(mode ? { ...other, mode } : other)
     document.querySelector<HTMLTextAreaElement>("[data-chat-input]")?.focus()
   }
-  return { work, selected: taskMode(value), running, choose }
+  return { work, code, selected: taskMode(value), running, choose }
 }

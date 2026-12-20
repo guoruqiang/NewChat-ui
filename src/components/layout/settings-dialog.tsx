@@ -65,6 +65,7 @@ function Choice({ label, value, choices, onChange }: {
 function GeneralSettings() {
   const theme = useThemePreference()
   const [work, setWork] = useFeature("work")
+  const [code, setCode] = useFeature("code")
   const [office, setOffice] = useFeature("office")
   const [agents, setAgents] = useFeature("agents")
   const language = useLanguage()
@@ -80,6 +81,8 @@ function GeneralSettings() {
       {failed && <p role="alert">{t("无法加载英文，请稍后重试。")}</p>}
       <Choice label={t("工作模式")} value={work ? "on" : "off"} choices={{ on: t("开启"), off: t("停用") }}
         onChange={value => setWork(value === "on")} />
+      <Choice label={t("编程模式")} value={code ? "on" : "off"} choices={{ on: t("开启"), off: t("停用") }}
+        onChange={value => setCode(value === "on")} />
       <Choice label={t("子智能体")} value={agents ? "on" : "off"} choices={{ on: t("开启"), off: t("停用") }}
         onChange={value => setAgents(value === "on")} />
       <Choice label={t("办公文件导出")} value={office ? "on" : "off"} choices={{ on: t("开启"), off: t("停用") }}

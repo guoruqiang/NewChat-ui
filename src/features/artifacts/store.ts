@@ -89,27 +89,44 @@ function nextFile(scope: FileScope, change: Change, files: ArtifactIndex[], curr
   } satisfies Artifact
 }
 
-export async function saveArtifact(scope: FileScope, change: Change): Promise<Artifact> {
+type Batch = {
+  files: ArtifactIndex[]
+  read(id: string): Promise<Artifact | undefined>
+  write(file: Artifact): void
+}
+
+// 事务回调只读写本次目录，所有检查和保存使用同一快照，临时会话也在整批验证后才替换。
+export async function updateArtifacts<T>(scope: FileScope, apply: (batch: Batch) => Promise<T>): Promise<T> {
   checkScope(scope)
-  let saved: Artifact
+  let saved: T
   if (scope.temporary) {
     const key = memoryKey(scope)
-    const files = temporary.get(key) ?? new Map<string, Artifact>()
-    const current = change.id ? files.get(change.id) : undefined
-    saved = nextFile(scope, change, [...files.values()], current)
-    checkSpace(usedBytes([...files.values()]), saved.size - (current?.size ?? 0))
-    files.set(saved.id, structuredClone(saved))
+    const previous = temporary.get(key)
+    const files = new Map(previous)
+    saved = await apply({
+      files: [...files.values()],
+      read: async id => structuredClone(files.get(id)),
+      write: file => { files.set(file.id, structuredClone(file)) },
+    })
+    checkScope(scope)
+    if (previous !== temporary.get(key)) throw new Error(unavailable)
+    checkSpace(0, usedBytes([...files.values()]))
     temporary.set(key, files)
   } else {
     saved = await withFiles(scope.account, async directory => {
       const raw = await promisifyRequest<string | undefined>(directory.store.get(prefixFor(scope.account) + "threads"))
       const threads: { remoteId: string }[] = JSON.parse(raw ?? "[]")
       if (!threads.some(t => t.remoteId === scope.threadId)) throw new Error(unavailable)
-      const current = change.id ? await directory.artifact(change.id) : undefined
-      checkScope(scope)
-      const file = nextFile(scope, change, directory.artifacts, current)
-      directory.saveArtifact(file)
-      return file
+      const result = await apply({
+        files: directory.artifacts,
+        read: id => directory.artifact(id),
+        write: file => {
+          checkScope(scope)
+          if (file.threadId !== scope.threadId) throw new Error(unavailable)
+          directory.saveArtifact(file)
+        },
+      })
+      return result
     }).catch(err => {
       if (err instanceof FileProblem || err instanceof Error && err.name === "Error") throw err
       throw new Error(storageError)
@@ -120,4 +137,13 @@ export async function saveArtifact(scope: FileScope, change: Change): Promise<Ar
     try { channel?.postMessage(null) } catch { /* 其他标签页在重开文件时读取最新版本 */ }
   }
   return saved
+}
+
+export function saveArtifact(scope: FileScope, change: Change): Promise<Artifact> {
+  return updateArtifacts(scope, async batch => {
+    const current = change.id ? await batch.read(change.id) : undefined
+    const file = nextFile(scope, change, batch.files, current)
+    batch.write(file)
+    return file
+  })
 }

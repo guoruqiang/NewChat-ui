@@ -8,7 +8,7 @@ import { forThread, generation, listen, loadArtifact } from "./store"
 import { downloadDraft } from "./download"
 import { refOf, versionOf, type ArtifactRef } from "./types"
 
-export function ArtifactCards({ files, temporary }: { files: ArtifactRef[]; temporary?: boolean }) {
+export function ArtifactCards({ files, temporary, code }: { files: ArtifactRef[]; temporary?: boolean; code?: boolean }) {
   const t = useT()
   const open = useOpenFile()
   const threadId = useAuiState(s => s.threads.threadItems.find(i => i.id === s.threads.mainThreadId)?.remoteId ?? s.threads.mainThreadId)
@@ -28,7 +28,8 @@ export function ArtifactCards({ files, temporary }: { files: ArtifactRef[]; temp
     if (!account) return
     try {
       const data = await loadArtifact({ account, threadId, temporary }, file.id)
-      await downloadDraft(data, versionOf(data, file.version).text)
+      const text = data.review ? (await import("./code/changes")).chosenText(data) : versionOf(data, file.version).text
+      await downloadDraft(data, text)
       setFailed(undefined)
     } catch { setFailed(file) }
   }
@@ -36,7 +37,7 @@ export function ArtifactCards({ files, temporary }: { files: ArtifactRef[]; temp
     {files.map(ref => {
       const file = updates.find(f => f.id === ref.id && f.version > ref.version) ?? ref
       const kind = file.kind === "code" ? t("代码") : file.kind === "text" ? t("纯文本") : file.kind === "csv" ? "CSV" : "Markdown"
-      return <ArtifactCard key={ref.id} title={file.name} meta={kind + " · " + t("版本 {n}", { n: file.version })}
+      return <ArtifactCard key={ref.id} title={file.name} meta={code ? t("查看文件修改") : kind + " · " + t("版本 {n}", { n: file.version })}
         onOpen={() => open({ threadId, file })} onDownload={() => download(file)} />
     })}
     {failed && <p role="alert" className="text-destructive text-sm">{t("下载失败，请重试。")}

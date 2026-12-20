@@ -1,12 +1,14 @@
 export type Kind = "markdown" | "text" | "csv" | "code"
 export type FileScope = { account: string; threadId: string; temporary?: boolean }
 export type ArtifactRef = { id: string; name: string; kind: Kind; version: number }
-export type ArtifactIndex = ArtifactRef & { threadId: string; messageId: string; size: number }
+export type FileDecision = "pending" | "kept" | "discarded"
+export type Proposal = { source: string; base: number; content?: string; decision: FileDecision; revision: number }
+export type ArtifactIndex = ArtifactRef & { group?: string; threadId: string; messageId: string; size: number }
 export type Version = {
   version: number; base?: number; text: string; by: "model" | "user" | "restore"
   created: number; conflict?: boolean; restoredFrom?: number
 }
-export type Artifact = ArtifactIndex & { versions: Version[]; copiedFrom?: { id: string; version: number } }
+export type Artifact = ArtifactIndex & { review?: Proposal; versions: Version[]; copiedFrom?: { id: string; version: number } }
 
 export const badPath = "请使用支持的文件扩展名和安全的相对路径。"
 export const unavailable = "文件或指定版本不在本次授权范围内。"

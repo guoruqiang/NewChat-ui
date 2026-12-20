@@ -15,7 +15,7 @@ import { stopCurrentTask } from "./task-controls"
 
 const labels = {
   request_user_input: "向你提问", spawn_agent: "分派任务", send_input: "补充指令", wait_agent: "等待结果", close_agent: "停止子任务",
-  list_files: "查看文件列表", read_file: "读取文件", write_file: "保存成果",
+  propose_change: "提出修改", list_files: "查看文件列表", read_file: "读取文件", write_file: "保存成果",
   update_plan: "更新计划", calculate: "计算器", count_text: "字数统计", web_run: "搜索网页",
   generate_image: "创建图像", edit_image: "创建图像",
 } as const satisfies Record<string, Phrase>
@@ -78,6 +78,7 @@ export default function TaskActivity({ data }: { data: unknown }) {
         {phase === "paused" && task.inFlight > 0 && <span>{t("仍有 {n} 个请求在途", { n: task.inFlight })}</span>}
       </div>}
     </>}>
-    {!!task.artifacts?.length && <ArtifactCards files={task.artifacts} temporary={task.temporary} />}
+    {task.mode === "code" && <p className="text-muted-foreground text-xs">{t("代码和测试均未运行。")}</p>}
+    {!!task.artifacts?.length && <ArtifactCards files={task.artifacts} code={task.mode === "code"} temporary={task.temporary} />}
   </RunActivity>
 }

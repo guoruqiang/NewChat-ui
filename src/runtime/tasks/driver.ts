@@ -158,7 +158,7 @@ export class Driver implements TaskDriver {
         }
         const call: Invocation = { id, name, signature, stepId, phase: "running", started: Date.now() }
         const reused = this.state.resumedFrom && this.calls.find(c => c.signature === signature &&
-          c.phase === "completed" && ["web_run", "generate_image", "edit_image", "calculate", "count_text", "write_file"].includes(name))
+          c.phase === "completed" && ["web_run", "generate_image", "edit_image", "calculate", "count_text", "write_file", "propose_change"].includes(name))
         if (reused) call.reusedFrom = reused.id
         this.calls.push(call)
         this.hooks.changed(call)

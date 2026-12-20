@@ -156,8 +156,8 @@ export async function exportConversations(accountId: string, include = fileOptio
     const data = JSON.parse(await loadScans(accountId, remoteId, repositories[index] ?? '{"messages":[]}'))
     const project = projects.findIndex(p => p.id === custom?.projectId)
     const attached = files.filter(f => f?.threadId === remoteId).map(file => {
-      const { id, name, messageId, versions, copiedFrom } = file!
-      return { id, name, messageId, versions, copiedFrom }
+      const { id, name, messageId, versions, copiedFrom, group, review } = file!
+      return { id, name, messageId, versions, copiedFrom, group, review }
     })
     return conversation({ artifacts: attached.length ? attached : undefined, title: title ?? "", status, headId: data.headId, messages: data.messages,
       projectIndex: project < 0 ? undefined : project })

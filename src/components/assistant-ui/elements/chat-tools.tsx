@@ -1,7 +1,7 @@
 import { useT } from "@/i18n"
 import { lazy, Suspense, useState } from "react"
 import { useAuiEvent } from "@assistant-ui/react"
-import { BriefcaseBusinessIcon, MessageSquareIcon, CalculatorIcon, CheckIcon, GlobeIcon, ImageIcon, PencilIcon, XIcon } from "lucide-react"
+import { CodeXmlIcon, BriefcaseBusinessIcon, MessageSquareIcon, CalculatorIcon, CheckIcon, GlobeIcon, ImageIcon, PencilIcon, XIcon } from "lucide-react"
 import {
   DropdownMenuGroup, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuLabel, DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu"
@@ -18,17 +18,20 @@ const modes = {
 
 export function ModeItems() {
   const t = useT()
-  const { work, selected, choose, running } = useTaskMode()
-  if (!work) return null
+  const { work, code, selected, choose, running } = useTaskMode()
+  if (!work && !code) return null
   return <DropdownMenuGroup>
     <DropdownMenuRadioGroup value={selected ?? "chat"} aria-label={t("对话模式")}
-      onValueChange={mode => choose(mode === "work" ? mode : undefined)}>
+      onValueChange={mode => choose(mode === "work" || mode === "code" ? mode : undefined)}>
       <DropdownMenuRadioItem value="chat" disabled={running} closeOnClick className="min-h-9 gap-2.5 rounded-lg pl-3">
         <MessageSquareIcon />{t("聊天")}
       </DropdownMenuRadioItem>
-      <DropdownMenuRadioItem value="work" disabled={running} closeOnClick className="min-h-9 gap-2.5 rounded-lg pl-3">
+      {work && <DropdownMenuRadioItem value="work" disabled={running} closeOnClick className="min-h-9 gap-2.5 rounded-lg pl-3">
         <BriefcaseBusinessIcon />{t("工作")}
-      </DropdownMenuRadioItem>
+      </DropdownMenuRadioItem>}
+      {code && <DropdownMenuRadioItem value="code" disabled={running} closeOnClick className="min-h-9 gap-2.5 rounded-lg pl-3">
+        <CodeXmlIcon />{t("编程")}
+      </DropdownMenuRadioItem>}
     </DropdownMenuRadioGroup>
     {running && <DropdownMenuLabel className="px-3">{t("请先停止当前回复再切换模式。")}</DropdownMenuLabel>}
   </DropdownMenuGroup>
@@ -77,7 +80,8 @@ export function ComposerMode() {
         title={mode.running ? t("请先停止当前回复再切换模式。") : t("返回聊天")} aria-disabled={mode.running}
         onClick={() => mode.choose()}
         className="flex items-center gap-1 rounded-full bg-blue-500/10 px-3 py-1 text-blue-600 dark:text-blue-300">
-        <BriefcaseBusinessIcon className="size-4" />{t("工作")}<XIcon className="size-3.5" />
+        {mode.selected === "code" ? <><CodeXmlIcon className="size-4" />{t("编程")}</> :
+          <><BriefcaseBusinessIcon className="size-4" />{t("工作")}</>}<XIcon className="size-3.5" />
       </button>}
       {required.map(key => {
         const { icon: Icon, title } = modes[key]

@@ -15,6 +15,7 @@ import { grantRevision } from "./grant"
 import { downloadDraft } from "./download"
 import { refOf, versionOf, type Artifact, type ArtifactRef, type FileScope } from "./types"
 
+const Review = lazy(() => import("./code/review"))
 const OfficePreview = lazy(() => import("./office/preview"))
 const SheetPreview = lazy(() => import("./office/preview").then(module => ({ default: module.SheetPreview })))
 type Drafts = Map<string, { text: string; version: number }>
@@ -45,7 +46,9 @@ export default function Workspace({ scope, file, drafts, close }: Props) {
           <Button variant="outline" size="sm" onClick={() => retry(n => n + 1)}>{t("重试")}</Button>
           {!loaded && <Button variant="ghost" size="sm" onClick={close}>{t("关闭工作区")}</Button>}
         </div>}
-        {loaded ? <Editor onSave={setLoaded} file={loaded} scope={scope} drafts={drafts} close={close} />
+        {loaded?.group ? <Suspense fallback={<p className="p-3">{t("正在读取…")}</p>}>
+          <Review scope={scope} file={loaded} close={close} />
+        </Suspense> : loaded ? <Editor onSave={setLoaded} file={loaded} scope={scope} drafts={drafts} close={close} />
           : !failed && <span className="text-muted-foreground p-4 text-sm">{t("正在读取…")}</span>}
       </CanvasSplitDocument>
     </CanvasSplit>

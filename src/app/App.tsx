@@ -35,7 +35,8 @@ const SettingsDialog = lazy(() => import("@/components/layout/settings-dialog"))
 function useTaskQueue() {
   const mode = useAuiState(s => s.threadListItem.custom?.mode)
   const [work] = useFeature("work")
-  return work && mode === "work"
+  const [code] = useFeature("code")
+  return work && mode === "work" || code && mode === "code"
 }
 
 function Chat({ session, onExpired }: { session: Session; onExpired: (draft: string) => void }) {

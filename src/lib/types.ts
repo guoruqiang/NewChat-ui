@@ -73,7 +73,7 @@ export interface WireMessage {
   content: WireContent
 }
 
-export type TaskMode = "work"
+export type TaskMode = "work" | "code"
 
 export interface ChatRequest {
   /** 仅任务运行传入，不参与协议序列化。 */

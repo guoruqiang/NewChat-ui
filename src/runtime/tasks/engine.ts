@@ -9,11 +9,11 @@ import { featureEnabled } from "@/lib/chat-options"
 import { agentTools, delegation, taskCallPart } from "./agent-tools"
 import { Scheduler } from "./scheduler"
 import { Checkpoint } from "./checkpoint"
-import { fileTools, isFileTool, TaskFiles } from "./files"
+import { isFileTool, TaskFiles } from "./files"
 export { takeRevision } from "@/features/artifacts/grant"
 import { holdTask, recoveryPrompt, restoreState, scopeError, scopeOf } from "./recovery"
 import { register } from "./active"
-import { askUser, Interaction } from "./interaction"
+import { askCodeUser, askUser, Interaction } from "./interaction"
 import { Driver } from "./driver"
 import { applyPlan, invalid, updatePlan, workPrompt } from "./plan"
 import {
@@ -104,7 +104,7 @@ export class Task {
     }
     const files = new TaskFiles(this.input, state)
     const driver = new Driver(state, session, options, {
-      declarations: [updatePlan, askUser, ...fileTools, ...(this.agents ? agentTools : [])],
+      declarations: [updatePlan, state.mode === "code" ? askCodeUser : askUser, ...files.declarations, ...(this.agents ? agentTools : [])],
       invoke: async (name, args, call) => name === updatePlan.name ? applyPlan(state, args)
         : name === askUser.name ? this.interaction.ask(args, call)
         : isFileTool(name) ? files.invoke(name, args)
@@ -156,7 +156,7 @@ export class Task {
         throw new ApiError("server", "模型未返回可显示的内容，请重试。")
       }
       if (state.steps.some(s => s.phase !== "completed") ||
-          state.calls.findLast(c => c.name === "write_file")?.phase === "failed") phase = "failed"
+          state.calls.findLast(c => c.name === "write_file" || c.name === "propose_change")?.phase === "failed") phase = "failed"
     } catch (cause) {
       const error = cause instanceof ApiError && cause.status === 401 ? cause :
         driver.signal.aborted ? driver.signal.reason : cause

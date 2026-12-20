@@ -24,16 +24,21 @@ function number(value: unknown) {
 export function importArtifacts(value: unknown, threadId: string, messages: Message[]) {
   const files = new Map<string, Artifact>()
   const names = new Set<string>()
+  const groups = new Map<string, string>()
   const copies = new Map<Artifact, { id: string; version: number }>()
   if (value !== undefined) {
     check(Array.isArray(value))
     for (const object of value) {
       check(record(object))
       const { id, name, messageId, versions, copiedFrom } = object
-      check(typeof id === "string" && !!id && !files.has(id) && typeof name === "string" && !names.has(name.toLowerCase()))
+      const { group, review } = object
+      check(typeof id === "string" && !!id && !files.has(id) && typeof name === "string")
+      check(group === undefined || typeof group === "string" && group && review !== undefined)
+      const key = JSON.stringify([group, name.toLowerCase()])
+      check(!names.has(key))
       check(typeof messageId === "string" && messages.some(m => m.message.id === messageId && m.message.role === "assistant"))
       check(Array.isArray(versions) && versions.length)
-      names.add(name.toLowerCase())
+      names.add(key)
       const file: Artifact = { id: crypto.randomUUID(), kind: fileKind(name), threadId, messageId, name, version: versions.length, size: 0, versions: [] }
       for (const v of versions) {
         check(record(v))
@@ -47,6 +52,17 @@ export function importArtifacts(value: unknown, threadId: string, messages: Mess
         file.size += validateText(text)
         const validated: Version = { version, base, text, by, created, restoredFrom, conflict: !!base && base !== version - 1 }
         file.versions.push(validated)
+      }
+      if (review !== undefined) {
+        check(record(review) && typeof group === "string" && !!group && file.kind === "code" && copiedFrom === undefined)
+        const { source, content, decision, base, revision } = review
+        check(typeof source === "string" && /^F[1-9]\d*$/.test(source) && base === 1 && typeof revision === "number" &&
+          Number.isSafeInteger(revision) && revision >= 0 && (decision === "pending" || decision === "kept" || decision === "discarded"))
+        check(typeof content === "string" || content === undefined && decision === "pending")
+        if (!groups.has(group)) groups.set(group, crypto.randomUUID())
+        file.group = groups.get(group)
+        file.review = { source, content, base, decision, revision }
+        if (content) file.size += validateText(content)
       }
       if (copiedFrom !== undefined) {
         check(record(copiedFrom) && typeof copiedFrom.id === "string" && copiedFrom.id !== id)

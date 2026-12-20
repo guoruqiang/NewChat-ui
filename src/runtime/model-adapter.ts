@@ -72,7 +72,11 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       const project = snapshot ? snapshot.project :
         id && session ? (await readProjects(session.accountId)).find(p => p.id === id) : undefined
       if (session !== getSession() || abortSignal.aborted) return
-      const history = contextHistory(messages, settings, project)
+      const selectedMode = runConfig.custom?.mode ? taskMode(runConfig.custom.mode) : undefined
+      // 任务授权只涵盖本轮选择的附件。保留旧对话文字，不再次传送其他回合的附件内容。
+      const allowed = selectedMode ? messages.map((m, i) =>
+        i === messages.length - 1 || m.role !== "user" ? m : { ...m, attachments: [] }) : messages
+      const history = contextHistory(allowed, settings, project)
       if (!supportsImages(model) && history.some(({ content }) => Array.isArray(content))) {
         throw new VisionRequiredError()
       }
@@ -83,7 +87,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
         imageModel: getImageModel(),
         builtinSearch,
         onSearchMode: mode.setValue,
-        editableImages: enabled.image_generation ? editableImages(messages) : undefined,
+        editableImages: enabled.image_generation ? editableImages(selectedMode ? messages.slice(-1) : messages) : undefined,
         requiredTools: required,
         searchId: unstable_threadId || messages[0]?.id,
         searchInput: enabled.web_search ? recentText(messages, settings.contextCount) : undefined,
@@ -92,7 +96,6 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
         messages: history,
         temperature: sendTemperature ? settings.temperature : undefined,
       }
-      const selectedMode = runConfig.custom?.mode ? taskMode(runConfig.custom.mode) : undefined
       if (runConfig.custom?.resumeTask === true && (!recovery || !selectedMode || !session)) throw new ApiError("server", "无法读取已保存的任务。")
       if (selectedMode && session) {
         if (selected?.tools === false) throw new ApiError("server", "当前模型不支持任务工具，请切换模型或返回聊天。")
