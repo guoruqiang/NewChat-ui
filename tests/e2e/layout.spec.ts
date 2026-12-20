@@ -1012,6 +1012,83 @@ test("可编辑接口地址时，空地址会阻止密钥登录，补全后才�
   expect(validations).toBe(1)
 })
 
+test("关闭 OAuth 时 /auto_login 直接回到首页，忽略预设和跳转参数", async ({ page, baseURL }) => {
+  await page.goto("/auto_login?next=" + encodeURIComponent(site.loginUrl) + home.slice(1))
+  await expect(page.getByRole("button", { name: "登录", exact: true })).toBeVisible()
+  await expect(page).toHaveURL(baseURL + "/")
+})
+
+test("访客打开 /auto_login 自动授权一次，登录后再打开保留当前账号", async ({ page, baseURL, api }) => {
+  await mockOAuth(page, baseURL!)
+  await page.route(oauthBase + "/oauth2/userinfo", route => route.fulfill({
+    json: { sub: "108", preferred_username: "xiaoyu" },
+  }))
+  await page.route(oauthBase + "/api/v1/oauth/balance", route => route.fulfill({ json: { data: { quota: 0 } } }))
+  const attempts: URL[] = []
+  page.on("request", request => {
+    if (request.url().startsWith(oauthBase + "/oauth2/auth?")) attempts.push(new URL(request.url()))
+  })
+  await page.goto("/auto_login?next=other" + home.slice(1), { waitUntil: "commit" })
+  const account = page.getByRole("button", { name: "账户菜单" })
+  await expect(account).toContainText("xiaoyu")
+  await expect(page).toHaveURL(baseURL + "/")
+  await page.goto("/auto_login/")
+  await expect(account).toContainText("xiaoyu")
+  await expect(page).toHaveURL(baseURL + "/")
+  expect(attempts).toHaveLength(1)
+  expect(attempts[0].searchParams.has("prompt")).toBe(false)
+  expect(attempts[0].searchParams.has("next")).toBe(false)
+  expect(attempts[0].href).not.toContain("sk-browser-test")
+  expect(api.chats).toHaveLength(0)
+})
+
+test("已有 API 密钥登录时 /auto_login 不会切换账号", async ({ page, baseURL }) => {
+  await presetConfig(page, false)
+  await page.goto(home)
+  await expect(page.getByRole("combobox")).toBeVisible()
+  await page.goto("/auto_login")
+  await expect(page.getByRole("combobox")).toBeVisible()
+  await expect(page).toHaveURL(baseURL + "/")
+  const sent = page.waitForRequest(site.apiBase + "/v1/responses")
+  const input = page.getByRole("textbox", { name: "输入问题" })
+  await input.fill("验证当前账号")
+  await input.press("Enter")
+  expect((await sent).headers().authorization).toBe("Bearer sk-browser-test")
+})
+
+test("取消 /auto_login 授权后留在首页，刷新不重试", async ({ page, baseURL }) => {
+  await presetConfig(page, false)
+  let attempts = 0
+  await page.route(oauthBase + "/oauth2/auth?**", route => {
+    attempts++
+    const state = new URL(route.request().url()).searchParams.get("state")
+    const location = baseURL + "/oauth/callback?error=access_denied&state=" + state
+    return route.fulfill({ status: 302, headers: { location } })
+  })
+  await page.goto("/auto_login", { waitUntil: "commit" })
+  await expect(page.getByRole("alert")).toContainText("已取消授权")
+  await expect(page).toHaveURL(baseURL + "/")
+  await page.reload()
+  await expect(page.getByRole("button", { name: "登录", exact: true })).toBeVisible()
+  expect(attempts).toBe(1)
+})
+
+test("/auto_login 无法保存授权状态时仍可在首页手动登录", async ({ page, baseURL }) => {
+  await presetConfig(page, false)
+  await page.addInitScript(() => {
+    const setItem = Storage.prototype.setItem
+    Storage.prototype.setItem = function (key, value) {
+      if (this === sessionStorage && key === "new-api-chat:oauth:pending") throw new DOMException()
+      setItem.call(this, key, value)
+    }
+  })
+  await page.goto("/auto_login")
+  await expect(page.getByRole("alert")).toContainText("授权登录失败")
+  await expect(page).toHaveURL(baseURL + "/")
+  await page.getByRole("button", { name: "登录", exact: true }).click()
+  await expect(page.getByLabel("API 密钥", { exact: true })).toBeVisible()
+})
+
 async function presetConfig(page: Page, oauthOnPreset: boolean) {
   await page.route("**/config.json", route => route.fulfill({
     json: { ...testConfig, oauthEnabled: true, oauthBase, oauthClientId: "browser-chat", oauthOnPreset },

@@ -33,6 +33,8 @@ The welcome screen and automated tests work without a token. To send messages, c
 
 To test a preset locally, set `apiBase` and the optional `apiKey` in `config.yml`, restart `npm run dev` and open the printed `/dev-login` link on the same machine. With OAuth configured, set `oauthOnPreset: true` to try it first. The key is excluded from `/config.json`. Git and Docker exclude `config.yml`. Only Docker Compose uses `.env`.
 
+To link directly to sign-in, use `https://chat.example.com/auto_login` with your chat domain. Guests start OAuth automatically when enabled. If OAuth is disabled or the user is already signed in, the link opens `/`. Keep the OAuth callback at `/oauth/callback`.
+
 Each user signs in through OAuth, a chat preset, or the API key dialog. The browser stores their key locally. Keep credentials out of deployment settings and keep preset links private.
 
 ## Docker Compose
@@ -100,6 +102,8 @@ npm run dev
 4. 可以在弹窗里填写 API 密钥，也可以通过 `#key={key}&url={address}` 聊天预设登录。将 `allowApiBaseEdit` 设为 `true` 可允许修改接口根地址。登录后从侧栏账户菜单打开「设置 → 账户」，点击「更换 API 密钥」展开输入框。也可在「账户」查看余额和令牌额度，在「模型」管理模型，在「数据」导入导出对话。
 
 本机测试预设登录时，在 `config.yml` 填写 `apiBase` 和可选的 `apiKey`，重启 `npm run dev`，用本机浏览器打开终端输出的 `/dev-login` 链接。已配置 OAuth 时可加上 `oauthOnPreset: true` 优先尝试授权。密钥不会写入 `/config.json`。Git 和 Docker 构建均排除 `config.yml`。`.env` 仅供 Docker Compose 使用。
+
+在其他页面添加登录链接时，将 `https://chat.example.com/auto_login` 中的域名换成自己的聊天站点域名。启用 OAuth 后，访客打开链接会自动发起授权。未启用 OAuth 或用户已登录时，链接直接打开首页 `/`。授权回调地址仍为 `/oauth/callback`。
 
 每位用户通过 OAuth、聊天预设或手动输入 API 密钥登录，密钥保存在自己的浏览器中。部署配置中请勿填写密钥。含有登录凭据的链接请勿分享。
 

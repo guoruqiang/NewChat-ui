@@ -60,7 +60,7 @@ docker compose ps
 - 容器以普通用户运行。启动时读取镜像内置的 `/app/dist/config.json`，用公开变量覆盖对应字段，生成浏览器可见的 `/config.json`。部署配置只填公开信息，包括公共客户端 ID。请勿在 `.env` 或 `config.json` 中填写 API 密钥或 OAuth 客户端密钥。
 - 每位用户通过 OAuth 获取自己的聊天密钥，也可以从控制台预设进入或手动输入密钥。密钥由用户浏览器的 `localStorage` 保存，直接用于访问配置的聊天接口。聊天容器只提供静态文件。
 - 容器自动允许连接配置的 API 和 OAuth 源。需要额外的可信接口源时填写 `API_ORIGIN`。控制台内嵌聊天页时，填写 `CONSOLE_ORIGIN`，例如 `https://console.example.com`。这两个变量只填协议、主机和必要的端口。开启预设授权后，容器还会允许在页面内加载授权服务和同源回调。
-- HTTPS 由外层反向代理提供。同源部署时，将 API 路径和授权服务路径交给 New API，保留 `/oauth/callback` 给聊天容器。跨域部署需在 New API 开放对应的跨域请求。
+- HTTPS 由外层反向代理提供。同源部署时，将 API 路径和授权服务路径交给 New API，保留 `/auto_login` 和 `/oauth/callback` 给聊天容器。跨域部署需在 New API 开放对应的跨域请求。
 
 ## 2. 配置 New API
 
@@ -172,8 +172,16 @@ CHAT_OAUTH_CLIENT_ID=your-public-client-id
 
 1. 在 New API 的「OAuth 授权服务器」启用公共客户端和 PKCE，允许 `openid profile email balance:read tokens:read`。客户端密钥留空。无需申请 `offline_access`、`usage:read` 或 `tokens:write`。旧版只申请了读取令牌的权限，升级后请退出并重新授权一次。
 2. 在「重定向 URI」中为每个聊天站点单独添加一行。填写完整的聊天页源加 `/oauth/callback`，例如 `http://localhost:5173/oauth/callback` 或 `https://chat.example.com/oauth/callback`。协议、主机名、端口和路径必须与浏览器实际访问地址一致。保留其他客户端的回调地址。
-3. 聊天站点需让 `/oauth/callback` 回退到 `index.html`。`oauthBase` 提供授权页 `/oauth2/auth`、换码接口 `POST /oauth2/token` 以及下表的查询接口。聊天页从令牌列表中选取第一个格式有效的密钥，向 `apiBase` 验证后登录。没有可用密钥时，先在控制台创建令牌。
+3. 聊天站点需让 `/auto_login` 和 `/oauth/callback` 都回退到 `index.html`。`oauthBase` 提供授权页 `/oauth2/auth`、换码接口 `POST /oauth2/token` 以及下表的查询接口。聊天页从令牌列表中选取第一个格式有效的密钥，向 `apiBase` 验证后登录。没有可用密钥时，先在控制台创建令牌。
 4. OAuth 登录后自动读取一次余额。聊天令牌仅提供自身额度时，用户余额通过 `balance:read` 获取，无需给聊天密钥额外授权。打开菜单、发送消息和切换会话不重复查询。设 `CHAT_OAUTH_ENABLED=false` 可恢复普通登录。
+
+在门户或控制台添加登录链接时，将下方域名替换为聊天站点域名。链接无需携带密钥或参数，OAuth 客户端仍只登记 `/oauth/callback` 作为本站回调路径。
+
+```html
+<a href="https://chat.example.com/auto_login">打开聊天</a>
+```
+
+启用 OAuth 后，访客点击链接会直接进入授权流程，授权服务仍可能要求登录或确认。用户取消授权后回到首页，刷新不会重试。未启用 OAuth 时链接直接打开首页 `/`，不会跳转到 `loginUrl`。已有登录的用户会保留当前账号。此入口与 `CHAT_OAUTH_ON_PRESET` 无关。
 
 | 读取内容 | 授权服务接口 | 所需权限 |
 |---|---|---|

@@ -59,6 +59,7 @@ F 通用化（1 个 AI）  站点配置、独立部署、界面和文档
 | AG | 简化 Compose 配置与镜像发布流程 | AF | Codex | 待合并 |
 | AH | 合并 alpha 登录弹窗与模型分组 | AD AF AG | Codex | 待合并 |
 | AI | Compose 直接部署已发布镜像 | AF AG | Codex | 待合并 |
+| AJ | OAuth 自动登录链接 | I AF AH | Codex | 待合并 |
 
 T0 到 Q 已合并进 `main`。
 
@@ -254,6 +255,12 @@ T0 到 Q 已合并进 `main`。
 - **独占路径**　`docker-compose.yml`、`.env.example`、`scripts/public-env.test.ts`、README、部署指南、本任务卡和 `docs/handoff/AI.md`。
 - **目标**　使用已发布镜像和部署环境变量启动，不依赖源码、Dockerfile 或宿主机配置挂载。同一份 Compose 继续提供两种配置示例。
 - **验收**　在独立目录检查两种配置的解析结果、镜像与端口。验证镜像内置配置可被公开变量覆盖，保留手动从源码构建的入口。
+
+### AJ OAuth 自动登录链接
+
+- **独占路径**　`src/main.tsx`、`src/features/auth/auth-store.ts`、`tests/e2e/layout.spec.ts`、README、项目书、部署指南、本任务卡和 `docs/handoff/AJ.md`。
+- **目标**　访客访问 `/auto_login` 时，启用 OAuth 的站点自动发起授权。关闭时直接返回首页。保留已有会话。
+- **验收**　用模拟接口验证授权成功、取消、发起失败、关闭 OAuth 和已登录场景，确认返回首页后刷新不会重复授权，原有登录入口可用。
 
 ## 5. 发布前核对
 

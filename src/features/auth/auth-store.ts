@@ -177,6 +177,19 @@ async function tryPresetOAuth(version: number) {
   return current() ? "fallback" : "superseded"
 }
 
+export async function redirectToOAuth(navigation: "assign" | "replace") {
+  const version = beginLogin()
+  try {
+    const url = await authorizationUrl()
+    if (version !== loginVersion) return false
+    location[navigation](url)
+    return true
+  } catch {
+    if (version === loginVersion) update(null, "failedOAuth")
+    return false
+  }
+}
+
 export const authStore: AuthStore = {
   getSession: () => session,
   async bootstrap(hash = location.hash) {
@@ -222,12 +235,7 @@ export const authStore: AuthStore = {
         location.assign(site.loginUrl)
         return
       }
-      const version = beginLogin()
-      void authorizationUrl().then((url) => {
-        if (version === loginVersion) location.assign(url)
-      }).catch(() => {
-        if (version === loginVersion) update(null, "failedOAuth")
-      })
+      void redirectToOAuth("assign")
     } catch {
       update(null, "failedOAuth")
     }
