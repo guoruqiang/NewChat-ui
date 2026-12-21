@@ -53,7 +53,7 @@ docker compose up -d
 docker compose ps
 ```
 
-打开 [http://localhost:3000](http://localhost:3000)。`NEW_CHAT_PORT` 指定宿主机端口，容器内固定为 3000。如需固定版本，可设置 `NEW_CHAT_IMAGE=ag471782517/new-chat:v0.1.3`。若服务器安装的是 `docker-compose`，上述命令使用同名的连字符形式即可。
+打开 [http://localhost:3000](http://localhost:3000)。`NEW_CHAT_PORT` 指定宿主机端口，容器内固定为 3000。如需固定版本，可设置 `NEW_CHAT_IMAGE=ag471782517/new-chat:v0.2.0`。若服务器安装的是 `docker-compose`，上述命令使用同名的连字符形式即可。
 
 - **从旧模板迁移**。替换 Compose 文件，或删除原有的 `build`、`pull_policy: build` 和 `./public/config.json:/app/dist/config.json:ro` 挂载。曾通过挂载配置的站点应先把自定义设置转入部署变量。若旧 `.env` 中有 `NEW_CHAT_IMAGE=new-chat:latest`，删除这行或换成带仓库名的镜像地址。执行 `docker compose pull` 后运行 `docker compose up -d --force-recreate`。旧挂载报 `not a directory` 时也可按此方法恢复，无需删除宿主机目录。
 - 只改变量后运行 `docker compose up -d`。更新镜像时先运行 `docker compose pull`。需要自行构建时，在源码目录执行 `docker build -t new-chat:local .`，再用 `NEW_CHAT_IMAGE=new-chat:local docker compose up -d --pull never` 启动。
