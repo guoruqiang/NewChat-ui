@@ -3,6 +3,8 @@ import { openComposerMenu, selectCategory } from "./controls"
 import { test, waitForSavedReply } from "./mock-api"
 import { ask, calculate, plan, responses, setup, shot, turn } from "./task-fixtures"
 
+test.use({ features: { unified: false } })
+
 for (const width of [1280, 390]) for (const color of ["light", "dark"] as const) {
   test("工作模式完成计划并保留会话选择 " + width + color, async ({ page, api }) => {
     const requests: string[] = []

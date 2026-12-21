@@ -1,9 +1,9 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import {
   AssistantRuntimeProvider,
+  type ChatModelAdapter, type LocalRuntimeOptions,
   InMemoryThreadListAdapter,
   useAui,
-  useAuiState,
   useRuntimeAdapters,
   useLocalRuntime,
   useRemoteThreadListRuntime,
@@ -21,7 +21,7 @@ import { RestoreDraft } from "@/features/auth/restore-draft"
 import { useVisualViewport } from "@/hooks/use-visual-viewport"
 import { ProjectContext, useProjectDirectory } from "@/lib/projects"
 import { createChatStorage } from "@/lib/storage"
-import { efforts, Options, useFeature } from "@/lib/chat-options"
+import { savedEffort, savePreference, Options } from "@/lib/chat-options"
 import type { Session } from "@/lib/types"
 import { createModelAdapter } from "@/runtime/model-adapter"
 import { withChatErrors } from "./chat-errors"
@@ -31,12 +31,18 @@ import "@/styles/chat.css"
 
 const SettingsDialog = lazy(() => import("@/components/layout/settings-dialog"))
 
-// 只为已选择任务模式的会话开启本地队列，普通聊天保留旧的发送与取消行为。
-function useTaskQueue() {
-  const mode = useAuiState(s => s.threadListItem.custom?.mode)
-  const [work] = useFeature("work")
-  const [code] = useFeature("code")
-  return work && mode === "work" || code && mode === "code"
+// 每个已挂载的会话只观察自己的运行时。队列还有下一问时不能销毁它。
+function useTaskQueue(model: ChatModelAdapter, adapters: LocalRuntimeOptions["adapters"]) {
+  const [enabled, setEnabled] = useState(false)
+  const runtime = useLocalRuntime(model, { adapters, unstable_enableMessageQueue: enabled })
+  const thread = runtime.thread
+  useEffect(() => thread.subscribe(() => {
+    const { messages, isRunning } = thread.getState()
+    const last = messages.at(-1)
+    setEnabled(thread.composer.getState().queue.length > 0 || isRunning && last?.role === "assistant" &&
+      last.content.some(part => part.type === "data" && part.name === "task"))
+  }), [thread])
+  return runtime
 }
 
 function Chat({ session, onExpired }: { session: Session; onExpired: (draft: string) => void }) {
@@ -47,15 +53,10 @@ function Chat({ session, onExpired }: { session: Session; onExpired: (draft: str
   const [settings, openSettings] = useState<SettingsRequest>()
   const beginSwitch = useRef<BeginThreadSwitch | null>(null)
   const key = "new-api-chat:" + session.accountId + ":effort"
-  const [effort, change] = useState(() => {
-    try {
-      const saved = localStorage.getItem(key)
-      return efforts.find(e => e.id === saved)?.id ?? "auto"
-    } catch { return "auto" }
-  })
+  const [effort, change] = useState(() => savedEffort(key))
   function setEffort(value: string) {
     change(value)
-    try { localStorage.setItem(key, value) } catch { /* 当前页仍可切换 */ }
+    savePreference(key, value)
   }
   const speech = useMemo(() => createSpeechAdapters(site.features), [])
   const adapter = useMemo(() => createChatStorage(session.accountId), [session.accountId])
@@ -75,7 +76,7 @@ function Chat({ session, onExpired }: { session: Session; onExpired: (draft: str
         () => createAttachmentAdapter(() => context?.getModelContext().config?.modelName),
         [context],
       )
-      return useLocalRuntime(model, { adapters: { attachments, ...speech }, unstable_enableMessageQueue: useTaskQueue() })
+      return useTaskQueue(model, { attachments, ...speech })
     },
     adapter,
   })
@@ -109,7 +110,7 @@ function Chat({ session, onExpired }: { session: Session; onExpired: (draft: str
 
 function TemporaryChat({ onClose }: { onClose(): void }) {
   const adapter = useMemo(() => new InMemoryThreadListAdapter(), [])
-  const [effort, setEffort] = useState("auto")
+  const [effort, setEffort] = useState("low")
   const runtime = useRemoteThreadListRuntime({
     adapter,
     runtimeHook: function useTemporaryRuntime() {
@@ -123,7 +124,7 @@ function TemporaryChat({ onClose }: { onClose(): void }) {
       const attachments = useMemo(
         () => createAttachmentAdapter(() => context?.getModelContext().config?.modelName), [context],
       )
-      return useLocalRuntime(model, { adapters: { attachments }, unstable_enableMessageQueue: useTaskQueue() })
+      return useTaskQueue(model, { attachments })
     },
   })
   return (

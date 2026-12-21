@@ -62,7 +62,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
     const selected = session && modelCatalog(session).snapshot().models.find(m => m.id === model)
     const enabled = toolOptions(selected ?? undefined)
     const { reasoningEfforts, sendTemperature } = modelParameters(selected ?? undefined)
-    const effort = context.config?.reasoningEffort
+    const effort = typeof runConfig.custom?.effort === "string" ? runConfig.custom.effort : context.config?.reasoningEffort
     const required = requiredTools(runConfig.custom)
     try {
       if (!model) throw new ApiError("model", "请先选择可用模型。")
@@ -132,6 +132,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
         if (delta.activity) extra.push({ type: "data", name: "activity", data: delta.activity })
         // 每次传累计内容，收到正文前保留思考块的生成状态。
         yield {
+          metadata: { custom: { mode: "chat", effort: request.effort } },
           content: [
             ...(reasoning ? [{ type: "reasoning" as const, text: reasoning }] : []),
             ...(text ? [{ type: "text" as const, text }] : []),

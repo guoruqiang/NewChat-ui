@@ -4,6 +4,8 @@ import { openComposerMenu, selectCategory } from "./controls"
 import { ask, call, completions, join, latch, responses, setup, shot, spawn, turn, useCompletions } from "./task-fixtures"
 import { button, download, writeFile } from "./artifact-fixtures"
 
+test.use({ features: { unified: false } })
+
 type Language = "zh-CN" | "en"
 const office = /\/(?:jszip\.min|word|presentation|workbook|package|generate)-[^/]+\.js/
 const feature = /\/(?:engine|workspace|review|preview)-[^/]+\.js/

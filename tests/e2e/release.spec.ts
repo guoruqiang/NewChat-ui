@@ -9,6 +9,8 @@ import { openComposerMenu, selectCategory } from "./controls"
 import { mockOAuth, oauthBase, site, test, waitForSavedReply } from "./mock-api"
 import { ask, call, completions, responses, selectMode, setup, shot, turn, useCompletions } from "./task-fixtures"
 
+test.use({ features: { unified: false } })
+
 // 使用容器自己的启动脚本生成公开配置和响应头，所有目录及变量均为当前测试独有。
 async function useContainerPolicy(page: Page, baseURL: string) {
   const root = resolve("test-results")
@@ -17,7 +19,7 @@ async function useContainerPolicy(page: Page, baseURL: string) {
   try {
     mkdirSync(join(cwd, "dist"))
     mkdirSync(join(cwd, "web"))
-    writeFileSync(join(cwd, "dist/config.json"), JSON.stringify(testConfig))
+    writeFileSync(join(cwd, "dist/config.json"), JSON.stringify({ ...testConfig, features: { unified: false } }))
     execFileSync(process.execPath, ["--experimental-strip-types", resolve("deploy/serve-config.mjs")], {
       cwd, stdio: "pipe", env: { SystemRoot: process.env.SystemRoot, TEMP: cwd, TMP: cwd, TMPDIR: cwd },
     })
@@ -72,7 +74,7 @@ for (const protocol of ["responses", "chat"] as const) {
       } else issues.push("意外身份标识")
       usage.set(req.url(), 1 + (usage.get(req.url()) ?? 0))
     })
-    await mockOAuth(page, baseURL!)
+    await mockOAuth(page, baseURL!, undefined, { unified: false })
     await page.route(oauthBase + "/oauth2/userinfo", route => route.fulfill({ json: { sub: "matrix-user", preferred_username: "小夏" } }))
     await page.route(oauthBase + "/api/v1/oauth/balance", route => route.fulfill({ json: { data: { quota: 5000000 } } }))
     await page.route(site.apiBase + "/api/usage/token/", route => route.fulfill({ json: { data: { total_available: 2500000 } } }))

@@ -186,7 +186,7 @@ function ModelForm({ model, models, onSave, onBack }: {
         <fieldset className="min-w-0" disabled={!options.reasoning}>
           <legend>{t("支持的思考强度")}</legend>
           <div className="mt-1 flex flex-wrap justify-between gap-2 disabled:opacity-50">
-            {efforts.slice(1).map(({ id, name }) => (
+            {efforts.map(({ id, name }) => (
               <label key={id} className="flex min-h-8 items-center gap-1.5">
                 <input type="checkbox" checked={levels.includes(id)} onChange={event =>
                   setLevels(event.target.checked ? [...levels, id] : levels.filter(level => level !== id))} />

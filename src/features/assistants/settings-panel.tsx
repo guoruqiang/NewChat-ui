@@ -14,7 +14,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { assistants, findAssistant } from "@/config/assistants"
 import { useModelPreference } from "@/lib/model-preference"
 import { getSession } from "@/lib/api/session"
-import { modelEfforts, useEffort } from "@/lib/chat-options"
+import { modelEffort, modelEfforts, useEffort } from "@/lib/chat-options"
 import { useModelCatalog } from "@/lib/model-catalog"
 import type { ChatSettings, Session } from "@/lib/types"
 import type { AssistantSection } from "./assistant-picker"
@@ -51,7 +51,8 @@ function AccountSettings({ session, accountId, section, initial, onSaved }: Pane
   const { selected } = useModelPreference(visibleModels.filter(model => model.enabled))
   const efforts = modelEfforts(selected)
   const [level, setLevel] = useState(effort)
-  const activeLevel = efforts.find(item => item.id === level) ?? efforts[0]
+  const activeLevel = modelEffort(selected, level)
+  const levelLabel = activeLevel ? localLabel(activeLevel.name) : t("选择强度")
   const [temperature, setTemperature] = useState(initial.temperature)
   const [count, setCount] = useState(initial.contextCount?.toString() ?? "")
   const [error, setError] = useState("")
@@ -64,7 +65,7 @@ function AccountSettings({ session, accountId, section, initial, onSaved }: Pane
     setSelectedId("")
     setCustom("")
     if (fullSettings) {
-      setLevel("auto")
+      setLevel("low")
       setTemperature(undefined)
       setCount("")
     }
@@ -171,15 +172,15 @@ function AccountSettings({ session, accountId, section, initial, onSaved }: Pane
               {invalidCount ? t("请填写大于或等于 1 的整数。") : t("只发送最近几条消息，包含当前提问。留空发送全部。")}
             </p>
           </div>
-          <div className="flex items-center justify-between gap-2">
+          {!!efforts.length && <div className="flex items-center justify-between gap-2">
             <span className="font-medium">{t("思考强度")}</span>
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="outline" className="min-w-24 justify-between" />}
-                aria-label={t("默认思考强度，{level}", { level: localLabel(activeLevel.name) })}>
-                {localLabel(activeLevel.name)}<ChevronDownIcon />
+                aria-label={t("默认思考强度，{level}", { level: levelLabel })}>
+                {levelLabel}<ChevronDownIcon />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="rounded-xl">
-                <DropdownMenuRadioGroup value={activeLevel.id} onValueChange={setLevel}>
+                <DropdownMenuRadioGroup value={activeLevel?.id ?? ""} onValueChange={setLevel}>
                   {efforts.map(item => (
                     <DropdownMenuRadioItem key={item.id} value={item.id} closeOnClick className="min-h-9">
                       {localLabel(item.name)}
@@ -188,7 +189,7 @@ function AccountSettings({ session, accountId, section, initial, onSaved }: Pane
                 </DropdownMenuRadioGroup>
               </DropdownMenuContent>
             </DropdownMenu>
-          </div>
+          </div>}
         </>
       )}
 

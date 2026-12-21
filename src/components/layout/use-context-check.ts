@@ -3,7 +3,7 @@ import { useAui, type ThreadMessage } from "@assistant-ui/react"
 import { userText } from "@/app/chat-errors"
 import { defaultContextLimit } from "@/config/models"
 import { getSession } from "@/lib/api/session"
-import { requiredTools, taskMode } from "@/lib/chat-options"
+import { modelEffort, requiredTools, runMode, taskMode, useEffort } from "@/lib/chat-options"
 import { modelCatalog } from "@/lib/model-catalog"
 import { readProjects, type Project } from "@/lib/projects"
 import { contextCharacters, contextHistory, contextSettings, rememberContext, sameDraft } from "@/runtime/context"
@@ -15,6 +15,7 @@ export const ConfirmContext = createContext<(notice: ContextNotice) => void>(() 
 export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "retry" | "recent") {
   const aui = useAui()
   const notify = useContext(ConfirmContext)
+  const { effort } = useEffort()
   return async (event: SyntheticEvent) => {
     event.preventDefault()
     const session = getSession()
@@ -24,22 +25,28 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
     if (!session || !model || isDisabled || (queue ? !isRunning || !capabilities.queue : isRunning)) return
     const threadId = aui.threads.getState().mainThreadId
     const { projectId, mode } = aui.threads.item("main").getState().custom ?? {}
-    const selected = taskMode(mode)
+    const info = modelCatalog(session).snapshot().models.find(m => m.id === model)
     const composer = action === "edit" ? aui.composer : aui.thread.composer()
     const draft = composer.getState()
     const last = messages.at(-1)
     const restored = last?.role === "assistant" && last.id === draft.runConfig.custom?.restoredMessage &&
       !!draft.text && !draft.attachments.length && draft.text === userText(messages)
-    if (queue && !selected) return
+    if (queue && !last?.content.some(part => part.type === "data" && part.name === "task")) return
     const target = queue ? undefined : action !== "send" ? aui.message.getState() : restored && capabilities.reload ? last : undefined
     const reload = target?.role === "assistant" ? target : undefined
     if (!(reload ? capabilities.reload : draft.canSend)) return
+    const previous = reload ?? (target && messages[target.index + 1])
+    const original = previous?.role === "assistant" ? previous.metadata.custom : undefined
+    const level = modelEffort(info, typeof original?.effort === "string" ? original.effort : effort)
+    const selected = original?.mode
+      ? taskMode(original.mode)
+      : runMode(mode, info?.tools === false ? "" : level?.id ?? "")
 
     // 读取项目和等待确认期间，用户可能已经切换会话、修改输入或重新选择模型。
     function current() {
       if (getSession() !== session || aui.threads.getState().mainThreadId !== threadId ||
           aui.modelContext.getState().modelName !== model ||
-          taskMode(aui.threads.item("main").getState().custom?.mode) !== selected ||
+          aui.threads.item("main").getState().custom?.mode !== mode ||
           aui.threads.item("main").getState().custom?.projectId !== projectId) return false
       const thread = aui.thread.getState()
       if (thread.isRunning !== queue || thread.isDisabled || thread.messages.at(-1)?.id !== last?.id) return false
@@ -64,20 +71,16 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
     })
     const recentOnly = action === "recent"
     const settings = contextSettings(recentOnly)
-    const limit = modelCatalog(session).snapshot().models.find(m => m.id === model)?.contextLimit ?? defaultContextLimit
+    const limit = info?.contextLimit ?? defaultContextLimit
     const count = contextCharacters(contextHistory(history, settings, project))
 
     const send = () => {
       if (!current()) return
       // 编辑器会继承主输入框的配置。编辑、重试和重新生成都不能拿走新草稿的必用工具。
       const source = action === "send" ? draft.runConfig.custom : reload?.metadata.custom
-      const runConfig = reload || action === "edit"
-        ? { custom: { recentOnly, requiredTools: requiredTools(source) } }
-        : { ...draft.runConfig }
-      if (selected || runConfig.custom?.mode) {
-        const { mode: _previous, ...other } = runConfig.custom ?? {}
-        runConfig.custom = selected ? { ...other, mode: selected } : other
-      }
+      const custom = reload || action === "edit"
+        ? { recentOnly, requiredTools: requiredTools(source) } : draft.runConfig.custom
+      const runConfig = { custom: { ...custom, mode: selected, effort: level?.id } }
       rememberContext(runConfig, { settings, project, model })
       if (reload) {
         if (restored && reload.id === last?.id && action !== "reload") composer.setText("")

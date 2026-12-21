@@ -87,6 +87,7 @@ docker compose ps
 | `features.dictation` | `false` | 开启中文语音输入，Docker 变量为 `CHAT_DICTATION` |
 | `features.voiceMode` | `false` | 显示禁用的语音模式按钮，Docker 变量为 `CHAT_VOICE_MODE` |
 | `features.readAloud` | `false` | 开启助手回答朗读，Docker 变量为 `CHAT_READ_ALOUD` |
+| `features.unified` | `true` | 聊天与工作合并。关闭后用加号手动切换，Docker 变量为 `CHAT_UNIFIED` |
 | `features.work` | `true` | 提供工作模式，Docker 变量为 `CHAT_WORK_MODE`。关闭后全站不再显示入口和设置项 |
 | `features.code` | `true` | 提供编程模式，Docker 变量为 `CHAT_CODE_MODE` |
 | `features.agents` | `true` | 允许工作和编程模式分派子智能体，Docker 变量为 `CHAT_AGENTS` |

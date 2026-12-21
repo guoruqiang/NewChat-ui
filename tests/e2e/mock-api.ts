@@ -22,9 +22,9 @@ const models = [site.defaultModel, "deepseek-chat"].map((id) => ({
   supported_endpoint_types: ["openai"],
 }))
 
-export async function mockOAuth(page: Page, baseURL: string, idToken?: string) {
+export async function mockOAuth(page: Page, baseURL: string, idToken?: string, features?: object) {
   await page.route("**/config.json", (route) => route.fulfill({
-    json: { ...testConfig, oauthBase, oauthEnabled: true, oauthClientId: "browser-chat" },
+    json: { ...testConfig, features, oauthBase, oauthEnabled: true, oauthClientId: "browser-chat" },
   }))
   await page.route(oauthBase + "/oauth2/auth?**", async (route) => {
     const query = new URL(route.request().url()).searchParams
@@ -50,8 +50,9 @@ export interface MockApi {
 }
 
 // 两套测试共用同一条网络规则。新标签页也只放行本机预览，其余请求在浏览器内模拟。
-export const test = base.extend<{ api: MockApi }>({
-  api: [async ({ context, baseURL }, use) => {
+export const test = base.extend<{ api: MockApi; features: Record<string, boolean> }>({
+  features: [{}, { option: true }],
+  api: [async ({ context, baseURL, features }, use) => {
     const api: MockApi = { reply, requests: [], chats: [] }
     const errors: string[] = []
     const outside: string[] = []
@@ -65,7 +66,7 @@ export const test = base.extend<{ api: MockApi }>({
       const req = route.request()
       const url = new URL(req.url())
       if (url.origin === baseURL || url.origin === embeddedChat) {
-        if (url.pathname === "/config.json") return route.fulfill({ json: testConfig })
+        if (url.pathname === "/config.json") return route.fulfill({ json: { ...testConfig, features } })
         api.requests.push(url.pathname)
         if (url.origin === baseURL && req.resourceType() !== "document") return route.continue()
         // 让本地预览与模拟的跨域内嵌页都执行待部署的 CSP。

@@ -120,7 +120,11 @@ function conversation(value: unknown) {
   check(headId == null || typeof headId === "string" && ids.has(headId))
   const projectIndex = value.projectIndex
   check(projectIndex === undefined || typeof projectIndex === "number" && Number.isSafeInteger(projectIndex))
-  return { title, status, headId, messages, projectIndex, artifacts: value.artifacts }
+  const custom = value.custom
+  if (custom !== undefined) record(custom)
+  const mode = custom?.mode
+  check(mode === undefined || mode === "work" || mode === "code")
+  return { title, status, headId, messages, projectIndex, artifacts: value.artifacts, custom: mode ? { mode } : undefined }
 }
 
 function projectFields(value: unknown) {
@@ -160,7 +164,7 @@ export async function exportConversations(accountId: string, include = fileOptio
       const { id, name, messageId, versions, copiedFrom, group, review } = file!
       return { id, name, messageId, versions, copiedFrom, group, review }
     })
-    return conversation({ artifacts: attached.length ? attached : undefined, title: title ?? "", status, headId: data.headId, messages: data.messages,
+    return conversation({ custom: { mode: custom?.mode }, artifacts: attached.length ? attached : undefined, title: title ?? "", status, headId: data.headId, messages: data.messages,
       projectIndex: project < 0 ? undefined : project })
   }))
   const originals = []
@@ -232,14 +236,14 @@ async function restore(accountId: string, text: string) {
   }))
   check(data.conversations.length || projects.length)
   const prefix = prefixFor(accountId)
-  const entries = data.conversations.map(conversation).map(({ title, status, messages, headId, projectIndex, artifacts }) => {
+  const entries = data.conversations.map(conversation).map(({ title, status, messages, headId, projectIndex, artifacts, custom }) => {
     const date = messages.at(-1)?.message.createdAt
     check(projectIndex === undefined || projects[projectIndex])
     const projectId = projectIndex === undefined ? undefined : projects[projectIndex].id
     const remoteId = crypto.randomUUID()
     return {
       artifacts: importArtifacts(artifacts, remoteId, messages),
-      thread: { remoteId, title, status, custom: { projectId, lastMessageAt: date ? Date.parse(date) : Date.now() } },
+      thread: { remoteId, title, status, custom: { ...custom, projectId, lastMessageAt: date ? Date.parse(date) : Date.now() } },
       messages, headId,
     }
   })

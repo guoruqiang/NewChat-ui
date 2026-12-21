@@ -211,3 +211,8 @@ test("允许手动修改接口地址需要显式开启，错误只提示变量�
   expect(readPublicEnv({ CHAT_ALLOW_API_BASE_EDIT: "false" })).toEqual({ allowApiBaseEdit: false })
   expect(() => readPublicEnv({ CHAT_ALLOW_API_BASE_EDIT: "other" })).toThrow("CHAT_ALLOW_API_BASE_EDIT 应为 true 或 false。")
 })
+
+test("公开变量可以只关闭合并，不影响手动工作模式", () => {
+  const config = mergePublicConfig({ features: { work: true } }, readPublicEnv({ CHAT_UNIFIED: "false" }))
+  expect(parseSite(config, "http://localhost").features).toMatchObject({ unified: false, work: true })
+})

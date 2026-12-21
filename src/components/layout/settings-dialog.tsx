@@ -64,6 +64,7 @@ function Choice({ label, value, choices, onChange }: {
 
 function GeneralSettings() {
   const theme = useThemePreference()
+  const [unified, setUnified] = useFeature("unified")
   const [work, setWork] = useFeature("work")
   const [code, setCode] = useFeature("code")
   const [office, setOffice] = useFeature("office")
@@ -79,6 +80,8 @@ function GeneralSettings() {
         choices={{ "zh-CN": "简体中文", en: "English" }}
         onChange={value => void setLanguage(value as Language).then(ok => setFailed(!ok))} />
       {failed && <p role="alert">{t("无法加载英文，请稍后重试。")}</p>}
+      {siteFeature("unified") && siteFeature("work") && <Choice label={t("聊天与工作合并")} value={unified ? "on" : "off"}
+        choices={{ on: t("开启"), off: t("停用") }} onChange={value => setUnified(value === "on")} />}
       {siteFeature("work") && <Choice label={t("工作模式")} value={work ? "on" : "off"} choices={{ on: t("开启"), off: t("停用") }}
         onChange={value => setWork(value === "on")} />}
       {siteFeature("code") && <Choice label={t("编程模式")} value={code ? "on" : "off"} choices={{ on: t("开启"), off: t("停用") }}

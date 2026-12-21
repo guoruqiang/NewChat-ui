@@ -19,7 +19,7 @@ const families = [
 export const supportedVendors = families.map(family => family.vendor);
 
 // P2 中两个 Astra 代表模型均接受四档强度和自定义温度。其他型号的未测组合沿用原行为。
-const levels = ["low", "medium", "high", "xhigh"];
+const levels = ["low", "medium", "high", "xhigh", "ultra"];
 // 仅用于本机发送前提醒。P5 未给出任何模型的精确上限。
 export const defaultContextLimit = 120_000;
 
@@ -28,7 +28,7 @@ export function modelParameters(model?: Pick<ModelInfo, "contextLimit" | "sendTe
   return {
     contextLimit: contextLimit && Number.isSafeInteger(contextLimit) && contextLimit > 0 ? contextLimit : defaultContextLimit,
     sendTemperature: sendTemperature !== false,
-    reasoningEfforts: levels.filter(id => !Array.isArray(reasoningEfforts) || reasoningEfforts.includes(id)),
+    reasoningEfforts: levels.filter(id => Array.isArray(reasoningEfforts) ? reasoningEfforts.includes(id) : id !== "ultra"),
   };
 }
 

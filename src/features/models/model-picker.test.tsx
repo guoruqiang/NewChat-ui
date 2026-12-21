@@ -35,7 +35,7 @@ test("默认选站点模型，按厂商分组，支持搜索厂商和选择模�
   vi.spyOn(apiClient, "listModels").mockResolvedValue(models)
   const user = userEvent.setup()
   render(<PickerTest />)
-  await user.click(await screen.findByRole("combobox", { name: "当前模型 GPT-6.3 Astra" }))
+  await user.click(await screen.findByRole("combobox", { name: "当前模型 GPT-6.3 Astra 轻度" }))
   const group = await screen.findByRole("group", { name: "DeepSeek" })
   expect(within(group).getAllByRole("option").map((item) => item.textContent))
     .toEqual(["DeepSeek Chat", "DeepSeek Reasoner"])

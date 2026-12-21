@@ -5,6 +5,8 @@ import {
   ask, call, completions, join, latch, plan, question, responses, setup, shot, spawn, turn, useCompletions,
 } from "./task-fixtures"
 
+test.use({ features: { unified: false } })
+
 const summary = "两份资料有冲突，缺少运费。"
 const addition = "只采用附件，不再联网"
 const work = "比较两份资料"

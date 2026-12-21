@@ -6,6 +6,8 @@ import { openComposerMenu, selectCategory } from "./controls"
 import { ask, call, completions, join, latch, responses, setup, shot, spawn, turn, useCompletions } from "./task-fixtures"
 import { action, button, closeFile, download, exportAll, openFile, panel, pick, restoreAll } from "./artifact-fixtures"
 
+test.use({ features: { unified: false } })
+
 const html = [
   '<!doctype html><html lang="zh"><head><link rel="stylesheet" href="./layout.css"></head>',
   '<body><main class="container"><h1>田间观测</h1><p>本周降雨 16 毫米</p></main></body></html>',

@@ -3,6 +3,8 @@ import { test, waitForSavedReply } from "./mock-api"
 import { ask, call, latch, responses, selectMode, setup, shot, turn } from "./task-fixtures"
 import { action, button, closeFile, download, edit, exportAll, history, openFile, panel, pick, restoreAll, writeFile } from "./artifact-fixtures"
 
+test.use({ features: { unified: false } })
+
 const name = "试验报告.md"
 const draft = "# 三种方案汇总\n\n推荐 A，成本低。\n\n- A 方案 10 元\n- B 方案 15 元\n- C 方案待核实"
 const manual = draft.replace("成本低", "价格仅供参考")

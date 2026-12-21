@@ -4,16 +4,27 @@ import { site } from "@/config/site"
 import { modelParameters } from "@/config/models"
 import { getSession } from "./api/session"
 import { modelCatalog } from "./model-catalog"
-import type { ChatRequest, ChatTool, ModelInfo } from "./types"
+import type { ChatRequest, ChatTool, ModelInfo, TaskMode } from "./types"
 
 export const efforts = [
-  { id: "auto", name: "自动" }, { id: "low", name: "低" }, { id: "medium", name: "中" },
-  { id: "high", name: "高" }, { id: "xhigh", name: "极高" },
+  { id: "low", name: "轻度" }, { id: "medium", name: "中" },
+  { id: "high", name: "高" }, { id: "xhigh", name: "极高" }, { id: "ultra", name: "Ultra" },
 ]
 
 export function modelEfforts(model?: ModelInfo) {
+  if (model?.reasoning === false) return []
   const supported = modelParameters(model).reasoningEfforts
-  return efforts.filter(item => item.id === "auto" || model?.reasoning !== false && supported.includes(item.id))
+  return efforts.filter(item => supported.includes(item.id))
+}
+
+export function savedEffort(key: string) {
+  const value = preference(key)
+  return efforts.find(item => item.id === value)?.id ?? "low"
+}
+
+export function modelEffort(model: ModelInfo | undefined, value: string) {
+  const levels = modelEfforts(model)
+  return levels.find(item => item.id === value) ?? levels.find(item => item.id === "low")
 }
 
 type ToolId = NonNullable<ChatRequest["enabledTools"]>[number]
@@ -29,7 +40,7 @@ export function abilities(model?: ModelInfo) {
   } as const
 }
 
-export const Options = createContext({ effort: "auto", setEffort: (_value: string) => {} })
+export const Options = createContext({ effort: "low", setEffort: (_value: string) => {} })
 export const useEffort = () => useContext(Options)
 const noop = () => () => {}
 
@@ -57,7 +68,7 @@ function preference(key?: string) {
   catch { return memory.get(key) ?? "" }
 }
 
-function savePreference(key: string | undefined, value: string) {
+export function savePreference(key: string | undefined, value: string) {
   if (!key) return
   try {
     if (value) localStorage.setItem(key, value)
@@ -119,14 +130,19 @@ export function requiredTools(custom?: Record<string, unknown>): ChatTool[] {
   return values.filter((item): item is ChatTool => item === "web_search" || item === "image_generation" || item === "local")
 }
 
+function useCurrentModel() {
+  const id = useAuiState(s => s.modelContext.modelName)
+  const session = getSession()
+  const catalog = session && modelCatalog(session)
+  return useSyncExternalStore(catalog?.subscribe ?? noop,
+    () => catalog?.snapshot().models.find(m => m.id === id))
+}
+
 export function useTools() {
   const aui = useAui()
   const id = useAuiState(s => s.modelContext.modelName)
   const custom = useAuiState(s => s.composer.runConfig.custom)
-  const session = getSession()
-  const catalog = session && modelCatalog(session)
-  const model = useSyncExternalStore(catalog?.subscribe ?? noop,
-    () => catalog?.snapshot().models.find(m => m.id === id))
+  const model = useCurrentModel()
   const { disabled } = useToolPreferences()
   const enabled = toolOptions(model, disabled)
   const selected = requiredTools(custom)
@@ -153,21 +169,36 @@ export function useTools() {
 }
 
 
-// 模式只由会话元数据决定。关闭功能后旧记录仍可读，后续消息回到聊天。站点关闭时用户无法单独开启。
-type Feature = "code" | "work" | "agents" | "office"
+// 站点控制是否可用，用户只保存与默认值不同的选择。
+const defaults = { code: true, work: true, agents: true, office: true, unified: true }
+type Feature = keyof typeof defaults
 export const siteFeature = (name: Feature) => site.features[name]
-export const featureEnabled = (name: Feature) => siteFeature(name) && preference(storageKey("feature:" + name)) !== "off"
+export function featureEnabled(name: Feature) {
+  const saved = preference(storageKey("feature:" + name))
+  return siteFeature(name) && (defaults[name] ? saved !== "off" : saved === "on")
+}
 export function useFeature(name: Feature) {
   const enabled = useSyncExternalStore(subscribe, () => featureEnabled(name))
-  return [enabled, (next: boolean) => savePreference(storageKey("feature:" + name), next ? "" : "off")] as const
+  return [enabled, (next: boolean) => savePreference(storageKey("feature:" + name), next === defaults[name] ? "" : next ? "on" : "off")] as const
 }
 
 export function taskMode(value: unknown) {
   return (value === "work" || value === "code") && featureEnabled(value) ? value : undefined
 }
 
+export function runMode(threadMode: unknown, effort: string): TaskMode | undefined {
+  const mode = taskMode(threadMode)
+  if (mode === "code" || !featureEnabled("unified")) return mode
+  // v0.2 的显式工作会话可继续使用，标签关闭后才交还档位决定。
+  if (effort && (mode === "work" || ["medium", "high", "xhigh", "ultra"].includes(effort))) return taskMode("work")
+}
+
 export function useTaskMode() {
   const aui = useAui()
+  const [unified] = useFeature("unified")
+  const { effort, setEffort } = useEffort()
+  const model = useCurrentModel()
+  const level = modelEffort(model, effort)
   const [work] = useFeature("work")
   const [code] = useFeature("code")
   const value = useAuiState(s => s.threads.threadItems.find(i => i.id === s.threads.mainThreadId)?.custom?.mode)
@@ -179,5 +210,11 @@ export function useTaskMode() {
     item.updateCustom(mode ? { ...other, mode } : other)
     document.querySelector<HTMLTextAreaElement>("[data-chat-input]")?.focus()
   }
-  return { work, code, selected: taskMode(value), running, choose }
+  const selected = runMode(value, model?.tools === false ? "" : level?.id ?? "")
+  function clear() {
+    if (running) return
+    if (unified && selected === "work") setEffort("low")
+    if (value) choose()
+  }
+  return { work, code, unified, selected, level, running, choose, clear }
 }

@@ -3,6 +3,8 @@ import { selectCategory } from "./controls"
 import { home, mockOAuth, oauthBase, site, test, waitForSavedReply } from "./mock-api"
 import { ask, call, completions, latch, question, responses, selectMode, setup, shot, turn, useCompletions } from "./task-fixtures"
 
+test.use({ features: { unified: false } })
+
 const prompt = "整理已核实的公开数据"
 const recovered = "已复用检索结果并完成整理。"
 const resume = "从已保存步骤继续"
@@ -124,7 +126,7 @@ test("等待时刷新不自动重发，两个标签页只有一个获准恢复",
 
 
 test("OAuth 同账号切换同模型的另一密钥可以看旧记录，不能继续未完成任务", async ({ page, baseURL }) => {
-  await mockOAuth(page, baseURL!)
+  await mockOAuth(page, baseURL!, undefined, { unified: false })
   await page.route(oauthBase + "/api/v1/oauth/tokens", route =>
     route.fulfill({ json: { data: [{ token: "sk-test-aaaa" }, { token: "sk-test-bbbb" }] } }))
   await page.route(oauthBase + "/oauth2/userinfo", route =>

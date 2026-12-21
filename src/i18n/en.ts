@@ -1,6 +1,9 @@
 import type { Phrase } from "./zh-CN"
 
 export default {
+  "聊天与工作合并": "Combine chat and work",
+  "工作 · {level}": "Work · {level}",
+  "选择强度": "Choose effort",
   "设置": "Settings",
   "设置分类": "Settings categories",
   "通用": "General",
@@ -170,11 +173,11 @@ export default {
   "上传图片和文件": "Upload images and files",
   "上传文件（当前模型不支持图片）": "Upload files (no image support)",
   "大文件请使用 app": "Use the app for large files",
-  "自动": "Auto",
-  "低": "Low",
+  "轻度": "Light",
+  "Ultra": "Ultra",
   "中": "Medium",
   "高": "High",
-  "极高": "Extra high",
+  "极高": "Extra High",
   "选择模型": "Select model",
   "当前模型 {name}": "Current model {name}",
   "显示已过滤的模型": "Show filtered models",

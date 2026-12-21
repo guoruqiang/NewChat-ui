@@ -3,6 +3,8 @@ import { expect, type Page } from "@playwright/test"
 import { checkWidth, openComposerMenu, selectCategory } from "./controls"
 import { home, reply, site, test, waitForSavedReply } from "./mock-api"
 
+test.use({ features: { unified: false } })
+
 async function ask(page: Page, text: string) {
   const box = page.getByRole("textbox", { name: "输入问题" })
   await box.fill(text)
@@ -61,7 +63,7 @@ test("本机项目的指令和文档随提问发送，刷新保留归属，移�
   await expect(nav.getByText("一共有多少份？")).toBeVisible()
 })
 
-test("联网搜索与思考强度通过 Responses 发送，真实引用可点，自动模式省略强制要求", async ({ page, api }, info) => {
+test("联网搜索与思考强度通过 Responses 发送，真实引用可点，轻度省略强制工具要求", async ({ page, api }, info) => {
   const source = { type: "url_citation", url: "https://example.test/pub", title: "资料来源" }
   await page.route(site.apiBase + "/v1/alpha/search", route => route.fulfill({
     json: { output: "已找到资料", results: [source] },
@@ -105,13 +107,13 @@ test("联网搜索与思考强度通过 Responses 发送，真实引用可点，
   await page.screenshot({ path: info.outputPath("search.png"), animations: "disabled" })
   await page.getByRole("button", { name: "新对话" }).click()
   await page.getByRole("combobox").click()
-  await page.getByRole("radio", { name: "自动" }).click()
+  await page.getByRole("radio", { name: "轻度" }).click()
   await page.keyboard.press("Escape")
   await ask(page, "普通问题")
   await expect(page.getByText(reply)).toBeVisible()
   expect(JSON.parse(api.chats[0])).toEqual({
     store: false, model: site.defaultModel, stream: true, input: [{ role: "user", content: "普通问题" }],
-    include: ["reasoning.encrypted_content"], tools: [
+    reasoning: { effort: "low", summary: "auto" }, include: ["reasoning.encrypted_content"], tools: [
       expect.objectContaining({ type: "function", name: "web_run" }),
       expect.objectContaining({ type: "function", name: "calculate" }),
       expect.objectContaining({ type: "function", name: "count_text" }),

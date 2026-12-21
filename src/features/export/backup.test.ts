@@ -106,3 +106,14 @@ test.each(["未知格式", "断开的分支", "重复消息", "外部图片", "�
   await expect(importConversations("bad", backup)).rejects.toThrow()
   expect((await keys<string>()).some(key => key.startsWith(prefixFor("bad")))).toBe(false)
 })
+
+test.each(["work", "code"])("旧备份只还原允许的模式 %s 并支持再次导出", async mode => {
+  const account = "legacy-" + mode
+  await importConversations(account, JSON.stringify({ format: "new-api-chat/1", conversations: [
+    { ...conversation, custom: { mode, arbitrary: "不能导入" } },
+  ] }))
+  const { threads } = await createChatStorage(account).list()
+  expect(threads[0].custom?.mode).toBe(mode)
+  expect(threads[0].custom).not.toHaveProperty("arbitrary")
+  expect(JSON.parse(await exportConversations(account)).conversations[0].custom).toEqual({ mode })
+})

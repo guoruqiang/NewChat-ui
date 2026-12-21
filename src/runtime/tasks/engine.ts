@@ -15,7 +15,7 @@ import { holdTask, recoveryPrompt, restoreState, scopeError, scopeOf } from "./r
 import { register } from "./active"
 import { askCodeUser, askUser, Interaction } from "./interaction"
 import { Driver } from "./driver"
-import { applyPlan, invalid, updatePlan, workPrompt } from "./plan"
+import { applyPlan, delegationRule, invalid, updatePlan, workPrompt } from "./plan"
 import {
   budgetError, clean, finishState, initialState, limits, publicError, publicSource,
   type Phase, type TaskEvent, type TaskInput, type TaskState,
@@ -90,8 +90,9 @@ export class Task {
       ...this.state.calls.map(call => taskCallPart(call, this.state.agents)), ...this.extra,
     ]
     if (this.answer) content.push({ type: "text", text: clean(this.answer, this.input.session) })
+    const metadata = { custom: { mode: this.state.mode, effort: this.state.effort } }
     return this.state.phase === "cancelled"
-      ? { content, status: { type: "incomplete", reason: "cancelled" } } : { content }
+      ? { content, metadata, status: { type: "incomplete", reason: "cancelled" } } : { content, metadata }
   }
 
   async run() {
@@ -107,7 +108,7 @@ export class Task {
     }
     const files = new TaskFiles(this.input, state)
     const instructions = () => {
-      const prompt = this.agents ? [workPrompt, delegation, "可分配资料编号 " + JSON.stringify(this.scheduler.catalog())].join("\n") : workPrompt
+      const prompt = this.agents ? [workPrompt, state.effort === "ultra" ? delegationRule.ultra : delegationRule.manual, delegation, "可分配资料编号 " + JSON.stringify(this.scheduler.catalog())].join("\n") : workPrompt
       return { role: "system" as const, content: prompt + "\n" + files.prompt() }
     }
     let restricted = false

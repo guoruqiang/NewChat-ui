@@ -5,6 +5,8 @@ import { test, waitForSavedReply } from "./mock-api"
 import { ask, call, completions, join, latch, responses, setup, shot, spawn, turn, useCompletions } from "./task-fixtures"
 import { action, button, closeFile, download, edit, history, openFile, panel, pick, writeFile } from "./artifact-fixtures"
 
+test.use({ features: { unified: false } })
+
 const prompt = "比较三种灌溉方案，生成一页报告和对比表"
 const addition = "只采用附件，不再联网"
 const a = "田间调研：滴灌每亩 120 元，微喷每亩 150 元，沟灌每亩 90 元。滴灌节水 30%，微喷节水 20%。"

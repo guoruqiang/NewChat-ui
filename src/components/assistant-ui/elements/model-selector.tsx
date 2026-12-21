@@ -213,7 +213,7 @@ function ModelSelectorEffort({
         value={effort ?? ""}
         onValueChange={setEffort}
         aria-label={typeof label === "string" ? label : t("思考强度")}
-        className="flex items-center gap-0.5"
+        className="flex flex-wrap items-center gap-0.5"
       >
         {efforts.map((option) => (
           <Radio.Root

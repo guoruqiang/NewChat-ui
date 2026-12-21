@@ -6,19 +6,19 @@ import { useModelSelectorContext } from "@/components/assistant-ui/elements/mode
 import { Button } from "@/components/ui/button"
 import { useLogin } from "@/components/layout/login-context"
 import { useModelPreference } from "@/lib/model-preference"
-import { modelEfforts, useEffort } from "@/lib/chat-options"
+import { modelEffort, modelEfforts, useEffort } from "@/lib/chat-options"
 import { useModelCatalog } from "@/lib/model-catalog"
 import { getSession } from "@/lib/api/session"
 import type { ModelInfo, Session } from "@/lib/types"
 
 const trigger = "text-muted-foreground hover:bg-black/[0.07] hover:text-foreground h-9 min-w-0 max-w-36 gap-1 sm:max-w-56 rounded-full px-2.5 text-[15px] dark:hover:bg-white/15"
 
-// 去掉 GPT- 前缀，和 ChatGPT 输入框里的「6.3 Astra」写法一致；思考强度非自动时紧跟在后面。
+// 去掉 GPT- 前缀，和 ChatGPT 输入框里的「6.3 Astra」写法一致；支持的思考强度紧跟在后面。
 function PickerValue() {
   const t = useT()
   const { selectedModel, efforts, effort } = useModelSelectorContext()
   if (!selectedModel) return <span>{t("选择模型")}</span>
-  const level = effort && effort !== "auto" ? efforts?.find(item => item.id === effort)?.name : undefined
+  const level = efforts?.find(item => item.id === effort)?.name
   return (
     <span className="flex min-w-0 items-center gap-1">
       <span className="truncate">{String(selectedModel.name).replace(/^gpt-(?=\d)/i, "")}</span>
@@ -36,7 +36,7 @@ function AvailableModels({ models }: { models: ModelInfo[] }) {
   for (const model of models) {
     const { id, label, vendor } = model
     const efforts = modelEfforts(model).map(item => ({ ...item, name: localLabel(item.name) }))
-    const option = { id, name: label, keywords: [vendor], efforts: efforts.length > 1 ? efforts : undefined }
+    const option = { id, name: label, keywords: [vendor], efforts: efforts.length > 0 ? efforts : undefined }
     const group = groups.get(vendor)
     if (group) group.push(option)
     else groups.set(vendor, [option])
@@ -47,7 +47,7 @@ function AvailableModels({ models }: { models: ModelInfo[] }) {
       models={Array.from(groups.values()).flat()}
       value={selected.id}
       onValueChange={remember}
-      effort={modelEfforts(selected).some(item => item.id === effort) ? effort : "auto"}
+      effort={modelEffort(selected, effort)?.id ?? ""}
       onEffortChange={setEffort}
       variant="ghost"
       className={trigger}
@@ -72,7 +72,7 @@ function AvailableModels({ models }: { models: ModelInfo[] }) {
           </ModelSelector.Group>
         ))}
       </ModelSelector.List>
-      <ModelSelector.Effort className="gap-1 px-2" />
+      <ModelSelector.Effort className="flex-wrap gap-1 px-2" />
     </ModelSelector>
   )
 }

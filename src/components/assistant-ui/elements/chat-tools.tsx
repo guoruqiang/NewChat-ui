@@ -1,9 +1,9 @@
-import { useT } from "@/i18n"
+import { localLabel, useT } from "@/i18n"
 import { lazy, Suspense, useState } from "react"
 import { useAuiEvent } from "@assistant-ui/react"
 import { CodeXmlIcon, BriefcaseBusinessIcon, MessageSquareIcon, CalculatorIcon, CheckIcon, GlobeIcon, ImageIcon, PencilIcon, XIcon } from "lucide-react"
 import {
-  DropdownMenuGroup, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuLabel, DropdownMenuSeparator,
+  DropdownMenuCheckboxItem, DropdownMenuGroup, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuLabel, DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu"
 import { useFeature, useTaskMode, useTools } from "@/lib/chat-options"
 import { useProjects } from "@/lib/projects"
@@ -18,7 +18,11 @@ const modes = {
 
 export function ModeItems() {
   const t = useT()
-  const { work, code, selected, choose, running } = useTaskMode()
+  const { work, code, unified, selected, choose, running } = useTaskMode()
+  if (unified) return code && <DropdownMenuCheckboxItem checked={selected === "code"} disabled={running}
+    className="min-h-9 gap-2.5 rounded-lg pl-3" closeOnClick onCheckedChange={on => choose(on ? "code" : undefined)}>
+    <CodeXmlIcon />{t("编程")}
+  </DropdownMenuCheckboxItem>
   if (!work && !code) return null
   return <DropdownMenuGroup>
     <DropdownMenuRadioGroup value={selected ?? "chat"} aria-label={t("对话模式")}
@@ -78,10 +82,10 @@ export function ComposerMode() {
       </button>}
       {mode.selected && <button type="button" aria-label={mode.running ? t("请先停止当前回复再切换模式。") : t("返回聊天")}
         title={mode.running ? t("请先停止当前回复再切换模式。") : t("返回聊天")} aria-disabled={mode.running}
-        onClick={() => mode.choose()}
+        onClick={mode.clear}
         className="flex items-center gap-1 rounded-full bg-blue-500/10 px-3 py-1 text-blue-600 dark:text-blue-300">
         {mode.selected === "code" ? <><CodeXmlIcon className="size-4" />{t("编程")}</> :
-          <><BriefcaseBusinessIcon className="size-4" />{t("工作")}</>}<XIcon className="size-3.5" />
+          <><BriefcaseBusinessIcon className="size-4" />{mode.unified && mode.level ? t("工作 · {level}", { level: localLabel(mode.level.name) }) : t("工作")}</>}<XIcon className="size-3.5" />
       </button>}
       {required.map(key => {
         const { icon: Icon, title } = modes[key]

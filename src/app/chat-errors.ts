@@ -67,7 +67,8 @@ export function withChatErrors(
         // 原提问的必用工具已从输入框清空。重试只读取这条消息记录的选择。
         yield {
           status: { type: "incomplete", reason: "error", error: failure },
-          metadata: { custom: { requiredTools: requiredTools(options.runConfig.custom) } },
+          metadata: { custom: { requiredTools: requiredTools(options.runConfig.custom),
+            mode: options.runConfig.custom?.mode ?? "chat", effort: options.runConfig.custom?.effort } },
         }
       }
     },
