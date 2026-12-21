@@ -57,7 +57,7 @@ function Items({ label, empty, attach }: {
       <ComposerPrimitive.TriggerPopoverItem key={item.id} item={item} index={index} onMouseDown={e => e.preventDefault()}
         className="hover:bg-accent focus:bg-accent data-[highlighted]:bg-accent flex w-full shrink-0 items-center gap-2 px-3 py-2 text-start transition-colors outline-none">
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{item.label}</span>
-        <span title={item.description} className="text-muted-foreground max-w-1/2 shrink-0 truncate text-xs leading-tight">{item.description}</span>
+        <span title={item.description} className={"text-muted-foreground max-w-1/2 shrink-0 text-xs leading-tight" + (item.id === "research" ? "" : " truncate")}>{item.description}</span>
       </ComposerPrimitive.TriggerPopoverItem>
     )) : <span className="text-muted-foreground px-3 py-2 text-sm">{empty}</span>}
   </ComposerPrimitive.TriggerPopoverItems>
@@ -69,7 +69,7 @@ export default function ComposerTriggers({ mention, loading, onLoading }: {
   const t = useT()
   const aui = useAui()
   const { enabled, choose } = useTools()
-  const { canToggleCode, toggleCode } = useTaskMode()
+  const { canToggleCode, toggleCode, canResearch, toggleResearch, searchLabel } = useTaskMode()
   const { current, projects } = useProjects()
   const locked = useAuiState(s => s.threads.threadItems.find(i => i.id === s.threads.mainThreadId)?.custom?.locked)
   const attachments = useAuiState(s => s.composer.attachments)
@@ -111,6 +111,7 @@ export default function ComposerTriggers({ mention, loading, onLoading }: {
   if (canToggleCode) commands.push({ id: "code", description: t("编程"), execute: toggleCode })
   if (enabled.web_search) commands.push({ id: "search", description: t("搜索网页"), execute: () => choose("web_search") })
   if (enabled.image_generation) commands.push({ id: "image", description: t("创建图像"), execute: () => choose("image_generation") })
+  if (canResearch) commands.push({ id: "research", description: t("深度研究") + " · " + t(searchLabel), execute: toggleResearch })
   const { adapter, action } = unstable_useSlashCommandAdapter({ commands, removeOnExecute: true })
 
   const items: TriggerItem[] = []

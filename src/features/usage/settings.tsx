@@ -1,6 +1,7 @@
 import { del } from "idb-keyval"
 import { useEffect, useState } from "react"
 import { useAuiState } from "@assistant-ui/react"
+import { Chart } from "@/components/assistant-ui/elements/chart-block"
 import { Button } from "@/components/ui/button"
 import { countLabel, useT } from "@/i18n"
 import { chatStore, prefixFor } from "@/lib/storage"
@@ -56,6 +57,10 @@ export default function UsageSettings({ session }: { session: Session }) {
       const sorted = [...totals.values()].sort((a, b) => group === "day" ? b.day.localeCompare(a.day)
         : b.input + b.output - a.input - a.output || b.requests - a.requests)
       return <div key={group} className="min-w-0 overflow-x-auto">
+        {group === "day" && sorted.length > 0 && <Chart type="bar" title={t("每日 token 用量")}
+          x={sorted.map(row => row.day.slice(5)).reverse()}
+          series={[{ name: t("输入"), data: sorted.map(row => row.input).reverse() },
+            { name: t("输出"), data: sorted.map(row => row.output).reverse() }]} />}
         <table aria-label={t(groups[group])} className="w-full text-right text-xs tabular-nums [&_td]:px-1 [&_th]:px-1 [&_th]:py-2">
           <thead><tr className="border-b whitespace-nowrap">
             <th className="text-left">{t(groups[group])}</th>

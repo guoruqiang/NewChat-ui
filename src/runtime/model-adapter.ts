@@ -75,24 +75,37 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
     const { reasoningEfforts, sendTemperature } = modelParameters(selected ?? undefined)
     const effort = typeof runConfig.custom?.effort === "string" ? runConfig.custom.effort : context.config?.reasoningEffort
     const required = requiredTools(runConfig.custom)
+    const preset = runConfig.custom?.preset === "research" && runConfig.custom.mode !== "code" ? "research" : undefined
+    if (preset && !required.includes("web_search")) required.push("web_search")
     try {
       if (!model) throw new ApiError("model", "请先选择可用模型。")
       if (snapshot && snapshot.model !== model) throw new ApiError("model", "模型已切换，请确认后重试。")
       if (required.some(tool => !enabled[tool])) throw new ApiError("server", "当前模型未启用该工具，请切换模型或关闭工具。")
       const grant = takeRevision(runConfig)
       const revision = grant?.revision
-      const selectedMode = runConfig.custom?.mode ? taskMode(runConfig.custom.mode) : undefined
-      if ((runConfig.custom?.revision || isPartialRevision(messages, messages.length - 1)) &&
+      let imageEdit: ChatRequest["imageEdit"]
+      if (grant?.imageEdit || runConfig.custom?.imageEdit) {
+        const { branchImage } = await import("@/lib/api/images")
+        const image = grant?.imageEdit && branchImage(messages, grant.imageEdit.imageId)
+        const part = messages.at(-1)?.content[0]
+        if (!grant?.imageEdit || !image || part?.type !== "text" || !enabled.image_generation)
+          throw new ApiError("server", "请回到图片预览重新框选区域。")
+        imageEdit = { image, mask: grant.imageEdit.mask, prompt: part.text }
+      }
+      const selectedMode = taskMode(preset ? "work" : runConfig.custom?.mode)
+      if (preset && !selectedMode) throw new ApiError("server", "当前模型未启用该工具，请切换模型或关闭工具。")
+      if (!imageEdit && (runConfig.custom?.revision || isPartialRevision(messages, messages.length - 1)) &&
           (!revision || selectedMode !== "work")) throw new ApiError("server", unavailable)
-      const id = revision || locked() ? undefined : projectId?.()
+      const isolated = revision || imageEdit
+      const id = isolated || locked() ? undefined : projectId?.()
       const saved = snapshot ? snapshot.project :
         id && session ? (await readProjects(session.accountId)).find(p => p.id === id) : undefined
-      const memory = !revision && threadId && !locked() && featureEnabled("memory")
+      const memory = !isolated && threadId && !locked() && featureEnabled("memory")
         ? await (await import("@/lib/memories")).readMemories(session.accountId) : []
       if (session !== getSession() || abortSignal.aborted) return
-      const scope = revision ? messages.slice(-1) : messages
-      const project = revision || locked() ? undefined : saved
-      const history = contextHistory(scope, revision ? {} : settings, project, selectedMode,
+      const scope = isolated ? messages.slice(-1) : messages
+      const project = isolated || locked() ? undefined : saved
+      const history = contextHistory(scope, isolated ? {} : settings, project, selectedMode,
         !locked() && featureEnabled("memory") ? memory : [])
       if (!supportsImages(model) && history.some(({ content }) => Array.isArray(content))) {
         throw new VisionRequiredError()
@@ -100,15 +113,15 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       const request: ChatRequest = {
         model,
         protocol: enabled.protocol,
-        enabledTools: revision ? [] : enabled.enabledTools,
+        imageEdit, enabledTools: isolated ? [] : enabled.enabledTools,
         imageModel: getImageModel(),
         builtinSearch,
         onSearchMode: mode.setValue,
-        editableImages: enabled.image_generation ? editableImages(selectedMode ? messages.slice(-1) : messages) : undefined,
+        editableImages: !isolated && enabled.image_generation ? editableImages(selectedMode ? messages.slice(-1) : messages) : undefined,
         requiredTools: required,
         threadId: threadId || undefined,
         searchId: unstable_threadId || messages[0]?.id,
-        searchInput: enabled.web_search && !revision ? recentText(messages, settings.contextCount) : undefined,
+        searchInput: enabled.web_search && !isolated ? recentText(messages, settings.contextCount) : undefined,
         effort: enabled.reasoning && effort && reasoningEfforts.includes(effort) ? effort : undefined,
         signal: abortSignal,
         messages: history,
@@ -119,7 +132,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
         if (selected?.tools === false) throw new ApiError("server", "当前模型不支持任务工具，请切换模型或返回聊天。")
         const { runTask } = await import("./tasks/engine")
         yield* runTask({
-          mode: selectedMode, ...grant, request, session, project, messages: scope, temporary: !projectId, persistent: !!getThreadId, recovery,
+          mode: selectedMode, preset, ...grant, request, session, project, messages: scope, temporary: !projectId, persistent: !!getThreadId, recovery,
           threadId: unstable_threadId || getThreadId?.() || messages[0]?.id || crypto.randomUUID(),
           messageId: unstable_assistantMessageId || crypto.randomUUID(),
         })

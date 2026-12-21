@@ -1,3 +1,6 @@
+import type { ThreadMessage } from "@assistant-ui/react"
+import { getSession } from "./session"
+import { parseUsage } from "@/features/usage/store"
 import { site } from "@/config/site"
 import { ApiError, type ChatRequest } from "@/lib/types"
 import { emptyResultError, isAbortError, readToolPayload } from "./errors"
@@ -57,7 +60,16 @@ export function imageTask(call: FunctionCall, refs: Map<string, Reference>): Ima
   return { prompt, size, quality, background, count }
 }
 
-function editBody(model: string, prompt: string, image: string) {
+// 图片的 id 可空，消息号和该消息内的位置能区分同名图片，也能在分支变更后撤销选择。
+export function branchImage(messages: readonly ThreadMessage[], imageId: string) {
+  const pos = imageId.lastIndexOf(":")
+  const message = messages.find(m => m.id === imageId.slice(0, pos))
+  const part = message?.content[Number(imageId.slice(pos + 1))]
+  if (message?.role === "assistant" && part?.type === "image" && /^data:image\/(png|jpeg|webp);base64,/.test(part.image))
+    return part.image
+}
+
+function editBody(model: string, prompt: string, image: string, mask?: Blob) {
   const parts = /^data:image\/(png|jpeg|webp);base64,([a-zA-Z0-9+/]+=*)$/.exec(image)
   if (!parts) throw new Error("无法读取原图。")
   const raw = atob(parts[2])
@@ -67,6 +79,7 @@ function editBody(model: string, prompt: string, image: string) {
   body.append("model", model)
   body.append("prompt", prompt)
   body.append("image", new Blob([bytes], { type: "image/" + parts[1] }), "image." + parts[1])
+  if (mask) body.append("mask", mask, "mask.png")
   return body
 }
 
@@ -98,18 +111,21 @@ async function download(url: string, signal: AbortSignal) {
 
 export async function requestImage(task: ImageTask, options: ChatRequest, endpoints?: ImageEndpoints) {
   if (!endpoints) throw new Error("缺少图像接口。")
+  const key = getSession()?.apiKey
   const { signal, imageModel: model = site.imageModel } = options
   const { image, count: _count, ...params } = task
   const response = image
-    ? await endpoints.edit(editBody(model, task.prompt, image))
+    ? await endpoints.edit(editBody(model, task.prompt, image, options.imageEdit?.mask))
     : await endpoints.generate({ model, ...params, n: 1 })
   const payload = await readToolPayload(response, "image")
+  const usage = options.imageEdit && parseUsage(payload?.usage)
   const item = Array.isArray(payload?.data) ? payload.data[0] : undefined
   let url: URL
   try {
-    if (typeof item?.b64_json === "string" && item.b64_json) return { image: localImage(item.b64_json) }
+    if (typeof item?.b64_json === "string" && item.b64_json) return { image: localImage(item.b64_json), usage }
     if (typeof item?.url !== "string" || !item.url) throw new Error("图像接口没有返回图片。")
-    if (!URL.canParse(item.url)) throw new Error("图片地址无效。")
+    if (!URL.canParse(item.url) || key && (item.url.includes(key) || decodeURIComponent(item.url).includes(key)))
+      throw new Error("图片地址无效。")
     url = new URL(item.url)
     const local = url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
     if (url.username || url.password || (url.protocol !== "https:" && !local)) throw new Error("图片地址无效。")
@@ -118,9 +134,9 @@ export async function requestImage(task: ImageTask, options: ChatRequest, endpoi
   }
   signal.throwIfAborted()
   try {
-    return { image: await download(url.href, signal) }
+    return { image: await download(url.href, signal), usage }
   } catch (error) {
     if (signal.aborted || isAbortError(error)) throw error
-    return { previewUrl: url.href }
+    return { previewUrl: url.href, usage }
   }
 }

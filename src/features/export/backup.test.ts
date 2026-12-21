@@ -15,7 +15,7 @@ const user = {
 }
 const answer = {
   role: "assistant", createdAt: user.createdAt, content: [{ type: "text", text: "回答" }],
-  metadata: { custom: { secret: "不导出" } },
+  metadata: { custom: { secret: "不导出", preset: "research" } },
 }
 const conversation = {
   status: "regular", title: "导入测试", headId: "a",
@@ -34,6 +34,7 @@ test("备份保留分支、标题、图片和文档，追加导入时重建会�
   await set(prefixFor("source") + "extra", "不导出")
   const backup = await exportConversations("source")
   expect(backup).not.toContain("不导出")
+  expect(backup).not.toContain("research")
   expect(backup).not.toContain("remoteId")
   const target = createChatStorage("target")
   const old = await target.initialize("old")

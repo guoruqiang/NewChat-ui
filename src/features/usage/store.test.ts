@@ -1,5 +1,6 @@
 import { get, set, del } from "idb-keyval"
 import { expect, test, vi } from "vitest"
+import { png } from "@/test/office"
 import { login, sse } from "@/test/chat"
 import { Task } from "@/runtime/tasks/engine"
 import { add, call, collectTask, mockTurns, spawn, taskInput, turn, wait } from "@/test/tasks"
@@ -90,4 +91,22 @@ test("同一日原子累加，清理九十天前的记录，不写入凭据", as
   expect(data[0].day).toBe(firstDay(90))
   expect(data[1].requests).toBe(6)
   expect(JSON.stringify(data)).not.toContain(session.apiKey)
+})
+
+test("遮罩编辑按实际图像模型统计一次，失败也计请求，不估算 token", async () => {
+  const session = await login("sk-mask-usage")
+  const req: ChatRequest = {
+    threadId: "图片对话", model: "聊天模型", imageModel: "绘图模型", signal: new AbortController().signal, messages: [],
+    imageEdit: { image: "data:image/png;base64,AA==", prompt: "替换天空", mask: new Blob(["x"], { type: "image/png" }) },
+  }
+  const calls = mockTurns("responses", Response.json({ data: [{ b64_json: png }] }),
+    Response.json({ error: { message: "拒绝编辑" } }, { status: 422 }),
+    Response.json({ data: [{ b64_json: png }], usage: { input_tokens: 7, output_tokens: 11 } }))
+  await send(req)
+  expect(await readUsage(session.accountId)).toMatchObject([{ model: "绘图模型", threadId: "图片对话", requests: 1, input: 0, output: 0, reasoning: 0 }])
+  await expect(send(req)).rejects.toMatchObject({ status: 422 })
+  expect(calls).toHaveLength(2)
+  expect(await readUsage(session.accountId)).toMatchObject([{ model: "绘图模型", requests: 2, input: 0, output: 0 }])
+  expect(await send(req)).toEqual([{ input: 7, output: 11, reasoning: 0 }])
+  expect(await readUsage(session.accountId)).toMatchObject([{ model: "绘图模型", requests: 3, input: 7, output: 11 }])
 })

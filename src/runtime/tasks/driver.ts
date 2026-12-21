@@ -49,6 +49,8 @@ export class Driver implements TaskDriver {
     this.signal = AbortSignal.any([options.signal, this.timeout.signal])
   }
 
+  // 自带搜索在渠道完成，首轮即使没有函数结果也要继续到章节计划。
+  get research() { return !this.child && this.state.preset === "research" }
   review() {
     this.stopTimer()
     return this.hooks.review()
@@ -161,7 +163,8 @@ export class Driver implements TaskDriver {
         continue
       }
       if (entry.output === undefined) {
-        const stepId = this.state.steps.find(step => step.phase === "running")?.id
+        // 研究可跨轮分派不同章节，由计划用唯一的成功调用号绑定各章。
+        const stepId = this.research && name === "spawn_agent" ? undefined : this.state.steps.find(step => step.phase === "running")?.id
         const cached = this.calls.find(c => c.id === id)
         if (cached) {
           if (cached.signature !== signature || cached.phase !== "completed" || name === "request_user_input") {

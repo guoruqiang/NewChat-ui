@@ -108,6 +108,7 @@ function MemoryChoice() {
 function GeneralSettings() {
   const theme = useThemePreference()
   const [sending, setSending] = useSendWhileRunning()
+  const [widgets, setWidgets] = useFeature("widgets")
   const [autoOpen, setAutoOpen] = useFeature("autoOpen")
   const [summary, setSummary] = useFeature("summary")
   const [suggestions, setSuggestions] = useFeature("suggestions")
@@ -140,6 +141,8 @@ function GeneralSettings() {
         onChange={value => setOffice(value === "on")} />}
       {(siteFeature("work") || siteFeature("code")) && <Choice label={t("运行中发送")} value={sending}
         choices={{ supplement: t("补充当前任务"), queue: t("排队作为下一问") }} onChange={setSending} />}
+      {siteFeature("widgets") && <Choice label={t("图表和交互小工具")} value={widgets ? "on" : "off"}
+        choices={{ on: t("开启"), off: t("停用") }} onChange={value => setWidgets(value === "on")} />}
       {siteFeature("autoOpen") && <Choice label={t("自动打开成果")} value={autoOpen ? "on" : "off"}
         choices={{ on: t("开启"), off: t("停用") }} onChange={value => setAutoOpen(value === "on")} />}
       {siteFeature("summary") && <div>

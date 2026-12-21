@@ -1,44 +1,12 @@
-import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { join, resolve } from "node:path"
 import { text } from "node:stream/consumers"
 import { expect, type Page } from "@playwright/test"
 import { testConfig } from "../../src/test/site"
 import { button, download, exportAll, openFile, panel, writeFile } from "./artifact-fixtures"
 import { openComposerMenu, selectCategory } from "./controls"
-import { mockOAuth, oauthBase, site, test, waitForSavedReply } from "./mock-api"
+import { mockOAuth, oauthBase, site, test, useContainerPolicy, waitForSavedReply } from "./mock-api"
 import { ask, call, completions, responses, selectMode, setup, shot, turn, useCompletions } from "./task-fixtures"
 
 test.use({ features: { unified: false } })
-
-// 使用容器自己的启动脚本生成公开配置和响应头，所有目录及变量均为当前测试独有。
-async function useContainerPolicy(page: Page, baseURL: string) {
-  const root = resolve("test-results")
-  mkdirSync(root, { recursive: true })
-  const cwd = mkdtempSync(join(root, "release-site-"))
-  try {
-    mkdirSync(join(cwd, "dist"))
-    mkdirSync(join(cwd, "web"))
-    writeFileSync(join(cwd, "dist/config.json"), JSON.stringify({ ...testConfig, features: { unified: false } }))
-    execFileSync(process.execPath, ["--experimental-strip-types", resolve("deploy/serve-config.mjs")], {
-      cwd, stdio: "pipe", env: { SystemRoot: process.env.SystemRoot, TEMP: cwd, TMP: cwd, TMPDIR: cwd },
-    })
-    const config = JSON.parse(readFileSync(join(cwd, "web/config.json"), "utf8"))
-    const serve = JSON.parse(readFileSync(join(cwd, "serve.json"), "utf8"))
-    const headers: { key: string; value: string }[] = serve.headers[0].headers
-    const policy = headers.find(h => h.key === "Content-Security-Policy")!.value
-    expect(config).toMatchObject(testConfig)
-    expect(policy).toContain("frame-src 'none'")
-    expect(policy).toContain("connect-src 'self' " + new URL(site.apiBase).origin)
-    await page.route(baseURL + "/config.json", route => route.fulfill({ json: config }))
-    await page.route(baseURL + "/", async route => {
-      const response = await route.fetch({ maxRedirects: 0 })
-      await route.fulfill({ response, headers: { ...response.headers(), "content-security-policy": policy } })
-    })
-  } finally {
-    rmSync(cwd, { recursive: true, force: true })
-  }
-}
 
 async function stored(page: Page) {
   return page.evaluate(async () => {
@@ -157,6 +125,7 @@ for (const protocol of ["responses", "chat"] as const) {
     expect((await download(page, button(panel(page), "下载编辑稿"), name)).toString()).toBe(original)
     await button(panel(page), "关闭工作区").click()
     const menu = await openComposerMenu(page)
+    await expect(menu.getByRole("menuitemcheckbox", { name: /深度研究/ })).toHaveCount(0)
     for (const mode of ["工作", "编程"]) await expect(menu.getByRole("menuitemradio", { name: mode, exact: true })).toHaveCount(0)
     await page.keyboard.press("Escape")
     await ask(page, "按原设置回答")
@@ -187,7 +156,8 @@ for (const width of [1280, 390]) for (const scheme of ["light", "dark"] as const
     const response = page.waitForResponse(r => r.url() === baseURL + "/" && r.request().resourceType() === "document")
     await setup(page, width, scheme, "")
     const policy = (await response).headers()["content-security-policy"]
-    expect(policy).toContain(scheme === "dark" ? "frame-src 'none'" : "frame-src 'self'")
+    expect(policy).toContain("frame-src 'self'")
+    expect(policy).toContain("script-src 'self';")
     if (protocol === "chat") await useCompletions(page)
     await (await openComposerMenu(page)).getByRole("menuitem", { name: "对话设置" }).click()
     await selectCategory(page, "通用")
@@ -252,6 +222,7 @@ test("站点关闭工作和编程后，加号菜单和通用设置都不再提�
   } }))
   await setup(page, 1280, "light", "")
   const menu = await openComposerMenu(page)
+  await expect(menu.getByRole("menuitemcheckbox", { name: /深度研究/ })).toHaveCount(0)
   for (const mode of ["工作", "编程"]) await expect(menu.getByRole("menuitemradio", { name: mode, exact: true })).toHaveCount(0)
   await menu.getByRole("menuitem", { name: "对话设置" }).click()
   const settings = await selectCategory(page, "通用")

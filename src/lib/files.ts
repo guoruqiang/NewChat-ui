@@ -83,6 +83,7 @@ export async function listOriginals(account: string) {
 
 export type FileItem = {
   addedAt?: number
+  imageId?: string; imageThread?: string
   name: string; text?: string; image?: string; fileId?: string; original?: FileEntry; sources: string[]; aliases?: string[]
   artifact?: ArtifactIndex; info?: DocumentInfo; scans?: string[]; generated?: boolean
 }
@@ -134,8 +135,10 @@ export async function listFiles(account: string, projects: Project[]) {
           if (part.type === "image") preview({ addedAt, name: file.name, fileId, image: part.image }, source)
         }
       }
-      for (const part of message.content) {
+      for (const [position, part] of message.content.entries()) {
         if (part.type === "image") preview({
+          imageId: message.role === "assistant" ? message.id + ":" + position : undefined,
+          imageThread: threads[index].remoteId,
           addedAt, name: part.filename || translate("图片"), image: part.image, generated: message.role === "assistant",
           fileId: (part as DocumentMeta).fileId,
         }, source)

@@ -69,7 +69,8 @@ export function withChatErrors(
         yield {
           status: { type: "incomplete", reason: "error", error: failure },
           metadata: { custom: { requiredTools: requiredTools(options.runConfig.custom),
-            mode: options.runConfig.custom?.mode ?? "chat", effort: options.runConfig.custom?.effort } },
+            mode: options.runConfig.custom?.mode ?? "chat", preset: options.runConfig.custom?.preset,
+            effort: options.runConfig.custom?.effort } },
         }
       }
     },

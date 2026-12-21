@@ -210,6 +210,7 @@ export class Scheduler {
       protocol: request.protocol, model: request.model, temperature: request.temperature, effort: request.effort,
       threadId: this.input.temporary ? undefined : this.input.threadId,
       signal, messages, searchId: crypto.randomUUID(), builtinSearch: request.builtinSearch,
+      requiredTools: this.state.preset === "research" && web ? ["web_search"] : [],
       enabledTools: this.state.enabled.filter(t => t === "calculate" || t === "count_text" || t === "web_search" && web),
     }
     // 仅在当前运行中拼接上游分片，写入公开状态前用累计原文脱敏，避免只遮住密钥前半段。

@@ -95,6 +95,7 @@ export type ToolRun = ReturnType<typeof createToolRun>
 
 // 工作模式按轮接管工具声明和执行。普通聊天不创建驱动，协议回放仍由各自的解析器负责。
 export interface TaskDriver {
+  readonly research?: boolean
   rounds: number
   final: boolean
   before(round: number, input: object[], builtins: ToolRun): Promise<{ tools?: object[] }>
@@ -427,6 +428,6 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
     },
     get hasImage() { return hasImage },
     get tryingFallback() { return !!fallback },
-    get pendingAfterSearch() { return requiredHosted && !pending.has("web_search") && pending.size > 0 },
+    get pendingAfterSearch() { return requiredHosted && !pending.has("web_search") && (pending.size > 0 || options.task?.research === true) },
   }
 }

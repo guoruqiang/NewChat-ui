@@ -3,7 +3,14 @@ import type { Revision } from "./selection"
 import type { ArtifactRef } from "./types"
 
 // 只有工作区的明确操作能授权本次修订。外部备份、历史元数据和模型参数均不能授予读取权限。
-const grants = new WeakMap<RunConfig, { target: ArtifactRef; revision?: Revision }>()
+const grants = new WeakMap<RunConfig, { target?: ArtifactRef; revision?: Revision; imageEdit?: { imageId: string; mask: Blob } }>()
+export function grantImageEdit(imageId: string, mask: Blob) {
+  const imageEdit = { imageId, mask }
+  const run = { custom: {} }
+  Object.defineProperty(run.custom, "imageEdit", { value: imageEdit, enumerable: false })
+  grants.set(run, { imageEdit })
+  return run
+}
 export function grantRevision(run: Required<RunConfig>, target: ArtifactRef, revision?: Revision) {
   // assistant-ui 将 runConfig 随消息序列化。选区正文仅在本次内存授权中可见。
   if (revision) Object.defineProperty(run.custom, "revision", { value: revision, enumerable: false })

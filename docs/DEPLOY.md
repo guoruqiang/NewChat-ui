@@ -87,6 +87,7 @@ docker compose ps
 | `features.dictation` | `false` | 开启中文语音输入，Docker 变量为 `CHAT_DICTATION` |
 | `features.voiceMode` | `false` | 显示禁用的语音模式按钮，Docker 变量为 `CHAT_VOICE_MODE` |
 | `features.readAloud` | `false` | 开启助手回答朗读，Docker 变量为 `CHAT_READ_ALOUD` |
+| `features.widgets` | `true` | 显示结构化图表，在隔离框架中运行回答里的交互小工具。用户可在「设置 → 通用」关闭，关闭后只显示代码。Docker 变量为 `CHAT_WIDGETS` |
 | `features.autoOpen` | `true` | 桌面上当前会话的任务成功完成后，自动打开第一个成果。用户可在「设置 → 通用」关闭。Docker 变量为 `CHAT_AUTO_OPEN` |
 | `features.memory` | `true` | 允许用户在「设置 → 通用」或「设置 → 个性化」开启记忆。用户默认关闭。开启后每轮成功的非临时、非锁定对话会额外调用一次模型，记忆保存到本机并随后续提问发送。Docker 变量为 `CHAT_MEMORY` |
 | `features.summary` | `true` | 允许用户在「设置 → 通用」开启对话摘要。用户默认关闭，每次点击「生成摘要」或「刷新」额外调用一次当前模型。Docker 变量为 `CHAT_SUMMARY` |
@@ -234,7 +235,7 @@ CHAT_OAUTH_CLIENT_ID=your-public-client-id
 1. 将 `dist/` 的全部内容发布到站点根目录，包括 `index.html`、`config.json` 和完整的 `assets/` 子目录。保留 PDF 工作线程、字符映射和公式字体的文件名与目录结构。
 2. 使用 HTTPS。若聊天页和 New API 同源，请确保服务器将接口请求交给已有的 New API 服务，避免这些请求落到静态页面的 SPA 回退规则。跨域时，由 New API 允许聊天页的源、`GET`、`POST`、预检请求，以及 `Authorization` 和 `Content-Type` 请求头。
 3. 使用 [Nginx 模板](../deploy/nginx.conf) 时，将 `<CHAT_HOST>`、`<CERTIFICATE>`、`<PRIVATE_KEY>` 和 `<WEB_ROOT>` 分别换成站点主机名、证书链路径、私钥路径和发布目录。将模板放在 `http` 块中。若已有站点配置，可合入对应的响应头和静态资源规则。
-4. 模板的 CSP 默认只允许同源接口和同源嵌入。跨域时，在 `connect-src 'self'` 后加上聊天 API 的源，启用 OAuth 时还要加上授权服务器的源。开启预设授权时，在 `frame-src 'self'` 后加上授权服务器的源。控制台需要嵌入聊天页时，在 `frame-ancestors 'self'` 后加上控制台的源。只填写协议、主机和必要的端口。保留 `worker-src 'self'` 供 PDF 解析使用。
+4. 模板的 CSP 默认只允许同源接口和同源嵌入。跨域时，在 `connect-src 'self'` 后加上聊天 API 的源，启用 OAuth 时还要加上授权服务器的源。开启预设授权时，在 `frame-src 'self'` 后加上授权服务器的源。控制台需要嵌入聊天页时，在主页面和 `/widget.html` 两处 `frame-ancestors 'self'` 后都加上控制台的源。只填写协议、主机和必要的端口。保留 `worker-src 'self'` 供 PDF 解析使用。
 5. 检查配置并重载 Nginx。后续发布请保留上一版文件，回退时一并恢复静态资源、站点配置和控制台预设。
 
 ```sh
@@ -260,7 +261,11 @@ sudo nginx -t && sudo nginx -s reload
 
 保持 HTTPS 和原有响应头。确认浏览器支持 IndexedDB 和 Web Locks。持久化不可用时请保留当前页并下载重要成果。缺少 Web Locks 时仍可查看记录，但无法排他恢复。页面冻结、断网或关闭可能丢失最后尚未写入的内容，恢复需要用户确认并可能再次消耗额度。临时聊天关闭后无法恢复。
 
-静态预览使用空 `sandbox` 和 `srcDoc`。静态站点继续使用 `frame-src 'self'`，容器未启用预设授权时保持 `frame-src 'none'`。预览自身禁止脚本、外部网络、弹窗、提交表单和读取宿主页面。无需为代码预览增加可访问的源。英文词表、任务、工作区、Office 生成器和 HTML 解析器按需加载，漏发对应资源会导致功能打开失败。
+交互小工具需要连同其他静态文件一起发布 `/widget.html`，仅该路径使用模板里的专用 CSP。主页面保持 `script-src 'self'`，不允许执行内联脚本。中继页和内部小工具均使用无同源权限的 `sandbox="allow-scripts"`。小工具使用 `default-src 'none'` 限制预取等资源请求，只允许内联脚本、样式和 data 图片。中继页与内层文档通过 `X-DNS-Prefetch-Control: off` 请求关闭 DNS 预解析，内层还在运行模型代码前禁用当前窗口的 `RTCPeerConnection` 和 `webkitRTCPeerConnection`。容器自动沿用配置的 `CONSOLE_ORIGIN`。
+
+Chrome 模拟检查覆盖父页面、存储、fetch、图片、预取、框架导航和上述两个 WebRTC 入口。DNS 预解析检查限于响应头和文档策略，未做网络抓包。浏览器对预解析控制的支持有差异。对不可信的回答，可在站点关闭 `features.widgets`。
+
+静态预览使用空 `sandbox` 和 `srcDoc`。静态站点和容器均至少允许 `frame-src 'self'`。预览自身禁止脚本、外部网络、弹窗、提交表单和读取宿主页面。无需为代码预览增加可访问的源。英文词表、任务、工作区、Office 生成器和 HTML 解析器按需加载，漏发对应资源会导致功能打开失败。
 
 ## 6. 停用、备份与回退
 

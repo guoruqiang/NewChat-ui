@@ -1,5 +1,10 @@
 "use client";
 
+import { useAui, useAuiState } from "@assistant-ui/react"
+import { grantImageEdit } from "@/features/artifacts/grant"
+import { branchImage } from "@/lib/api/images"
+import { getSession } from "@/lib/api/session"
+import { toolOptions, useCurrentModel, useToolPreferences } from "@/lib/chat-options"
 import { translate, useT } from "@/i18n"
 import {
   memo,
@@ -397,12 +402,124 @@ function ImageFilename({
   );
 }
 
+type RegionProps = { imageId: string; src: string; close(): void }
+
+function ImageRegion(props: RegionProps) {
+  const t = useT()
+  const model = useCurrentModel()
+  const { disabled } = useToolPreferences()
+  const editable = useAuiState(s => !s.thread.isRunning && branchImage(s.thread.messages, props.imageId) === props.src)
+  const [size, setSize] = useState<{ width: number; height: number }>()
+  if (!editable || !model || !toolOptions(model, disabled).image_generation) return null
+  if (!size) return <button type="button" className="bg-background text-foreground absolute bottom-5 rounded-full px-4 py-2 text-sm"
+    onClick={event => {
+      event.stopPropagation()
+      const image = event.currentTarget.parentElement!.querySelector("img")!
+      if (image.naturalWidth) setSize({ width: image.naturalWidth, height: image.naturalHeight })
+    }}>{t("编辑区域")}</button>
+  return <ImageMask {...props} {...size} />
+}
+
+// 可编辑权限变化时与画布一起卸载，不能沿用旧选区。
+function ImageMask({ imageId, src, close, width, height }: RegionProps & { width: number; height: number }) {
+  const t = useT()
+  const aui = useAui()
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const start = useRef<[number, number]>(undefined)
+  const [selected, select] = useState<{ x: number; y: number; width: number; height: number }>()
+  const [description, describe] = useState("")
+  const [saving, save] = useState(false)
+  const [failed, fail] = useState(false)
+  useEffect(() => { canvas.current!.focus() }, [])
+
+  function draw(x: number, y: number, w: number, h: number) {
+    const ctx = canvas.current!.getContext("2d")!
+    ctx.fillRect(0, 0, width, height)
+    ctx.clearRect(x, y, w, h)
+    select(!start.current && w && h ? { x, y, width: w, height: h } : undefined)
+  }
+
+  function drag(event: React.PointerEvent<HTMLCanvasElement>) {
+    if (!event.isPrimary || saving) return
+    const target = event.currentTarget
+    const rect = target.getBoundingClientRect()
+    const x = Math.max(0, Math.min(width, Math.round((event.clientX - rect.left) * width / rect.width)))
+    const y = Math.max(0, Math.min(height, Math.round((event.clientY - rect.top) * height / rect.height)))
+    if (event.type === "pointerdown") {
+      target.setPointerCapture(event.pointerId)
+      start.current = [x, y]
+    }
+    if (!start.current) return
+    const [left, top] = start.current
+    if (event.type === "pointerup") start.current = undefined
+    draw(Math.min(x, left), Math.min(y, top), Math.abs(x - left), Math.abs(y - top))
+  }
+
+  function adjust(event: React.KeyboardEvent<HTMLCanvasElement>) {
+    if (saving || start.current || event.nativeEvent.isComposing) return
+    const dx = Number(event.key === "ArrowRight") - Number(event.key === "ArrowLeft")
+    const dy = Number(event.key === "ArrowDown") - Number(event.key === "ArrowUp")
+    if (!dx && !dy) return
+    event.preventDefault()
+    if (!selected) return draw(Math.floor(width / 4), Math.floor(height / 4), Math.ceil(width / 2), Math.ceil(height / 2))
+    const { x, y, width: w, height: h } = selected
+    if (event.shiftKey) draw(x, y, Math.max(1, Math.min(w + dx, width - x)), Math.max(1, Math.min(h + dy, height - y)))
+    else draw(Math.max(0, Math.min(x + dx, width - w)), Math.max(0, Math.min(y + dy, height - h)), w, h)
+  }
+
+  return <form onKeyDown={event => {
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
+      event.stopPropagation()
+      if (event.key === "Enter") event.preventDefault()
+    }
+  }} className="absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto bg-black px-4 text-sm text-white"
+    onClick={event => event.stopPropagation()} onSubmit={event => {
+      event.preventDefault()
+      if (!selected || saving) return
+      const session = getSession()
+      const target = canvas.current!
+      save(true)
+      target.toBlob(mask => {
+        if (canvas.current !== target || session !== getSession()) return
+        if (!mask) {
+          fail(true)
+          save(false)
+          return
+        }
+        const { messages, isRunning } = aui.thread.getState()
+        if (isRunning || branchImage(messages, imageId) !== src) return
+        aui.thread.append({ role: "user", content: [{ type: "text", text: description.trim() }],
+          runConfig: grantImageEdit(imageId, mask), metadata: { custom: { partialRevision: true, imageRegion: true } } })
+        close()
+      }, "image/png")
+    }}>
+    <span className="text-center">{t("拖动框选要修改的区域")}<br />{t("方向键框选或移动，Shift + 方向键调整大小")}</span>
+    <div className="relative shrink-0" style={{ width: "min(90vw, " + 55 * width / height + "dvh)" }}>
+      <img src={src} alt={t("生成的图像")} className="block w-full select-none" draggable={false} />
+      <canvas ref={canvas} width={width} height={height} tabIndex={0} aria-label={t("编辑区域")}
+        aria-description={t("方向键框选或移动，Shift + 方向键调整大小")} onKeyDown={adjust}
+        className="absolute inset-0 size-full cursor-crosshair touch-none opacity-60 focus-visible:outline-2 focus-visible:outline-white"
+        onPointerDown={drag} onPointerMove={drag} onPointerUp={drag} onPointerCancel={() => { start.current = undefined; draw(0, 0, 0, 0) }} />
+      <span role="status" className="sr-only">{selected && t("左上角 {x}, {y}，宽 {width}，高 {height}", selected)}</span>
+    </div>
+    <div className="flex w-full max-w-xl items-center gap-2 rounded-[28px] bg-white p-2 text-[#0d0d0d] dark:bg-[#212121] dark:text-[#ececec]">
+      <input aria-label={t("描述要做的修改")} placeholder={t("描述要做的修改")} value={description}
+        onChange={event => describe(event.target.value)} className="min-w-0 flex-1 bg-transparent px-2 text-base outline-none" />
+      <button type="submit" disabled={saving || !selected || !description.trim()}
+        className="rounded-full bg-[#0d0d0d] px-3 py-2 text-white disabled:opacity-30 dark:bg-white dark:text-black">{t("局部重画")}</button>
+    </div>
+    {failed && <p role="alert">{t("无法生成遮罩，请重新框选。")}</p>}
+  </form>
+}
+
 type ImageZoomProps = PropsWithChildren<{
+  imageId?: string;
+  onEdit?(): void;
   src: string;
   alt?: string;
 }>;
 
-function ImageZoom({ src, alt = translate("图片预览"), children }: ImageZoomProps) {
+function ImageZoom({ src, imageId, onEdit, alt = translate("图片预览"), children }: ImageZoomProps) {
   const t = useT()
   const [isOpen, setIsOpen] = useState(false);
   const triggerRef = useRef<HTMLDivElement>(null);
@@ -418,13 +535,14 @@ function ImageZoom({ src, alt = translate("图片预览"), children }: ImageZoom
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Escape") {
         handleClose();
         return;
       }
       if (e.key !== "Tab") return;
       const focusables = overlayRef.current?.querySelectorAll<HTMLElement>(
-        'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        'a[href], input, button:not([disabled]), [tabindex]:not([tabindex="-1"])',
       );
       const first = focusables?.[0];
       const last = focusables?.[focusables.length - 1];
@@ -500,6 +618,7 @@ function ImageZoom({ src, alt = translate("图片预览"), children }: ImageZoom
                 }}
               />
             </picture>
+            {imageId && <ImageRegion imageId={imageId} src={src} close={() => { handleClose(); onEdit?.() }} />}
             <button
               ref={closeRef}
               type="button"

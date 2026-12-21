@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="X-DNS-Prefetch-Control" content="off">
+<meta name="referrer" content="no-referrer">
+<style>body{margin:0} iframe{display:block;border:0;width:100%;height:100vh}</style>
+<iframe title="交互小工具 / Interactive widget" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+<script>
+  const frame = document.querySelector("iframe")
+  const policy = Array.from(document.querySelectorAll("meta[http-equiv]"), meta => meta.outerHTML).join("")
+  addEventListener("message", ({ source, origin, data }) => {
+    if (source === frame.contentWindow && Number.isFinite(data)) {
+      parent.postMessage(data, location.origin)
+    }
+    if (parent !== window && source === parent && origin === location.origin && typeof data === "string") {
+      frame.srcdoc = '<!doctype html>' + policy +
+        '<script>for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"]) ' +
+        'Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false });' +
+        'addEventListener("DOMContentLoaded", () => new ResizeObserver(() => parent.postMessage(document.body.offsetHeight + 16, "*")).observe(document.body))<\/script>' + data
+    }
+  })
+</script>

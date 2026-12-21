@@ -44,12 +44,12 @@ export const apiClient: ApiClient = {
       if (!pending) return;
       pending = false;
       options.task?.clearIdleTimer();
-      return recordUsage(session!, options.model, options.threadId, usage);
+      return recordUsage(session!, options.imageEdit ? options.imageModel ?? site.imageModel : options.model, options.threadId, usage);
     }
     const post = (path: string) => (body: object) => withSession(async current => {
       signal.throwIfAborted();
       if (session !== current) throw new DOMException("会话已切换", "AbortError");
-      if (path === "/v1/responses" || path === "/v1/chat/completions") {
+      if (path === "/v1/responses" || path === "/v1/chat/completions" || options.imageEdit && path === "/v1/images/edits") {
         usage = undefined;
         pending = true;
       }
@@ -64,6 +64,14 @@ export const apiClient: ApiClient = {
     try {
       const search = post("/v1/alpha/search");
       const images = { generate: post("/v1/images/generations"), edit: post("/v1/images/edits") };
+      if (options.imageEdit) {
+        const { requestImage } = await import("./images");
+        yield { drawing: true };
+        const result = await requestImage(options.imageEdit, options, images);
+        usage = result.usage;
+        yield { drawing: false, ...result };
+        return;
+      }
       const stream = options.protocol === "chat"
         ? (await import("./chat-completions")).streamChatCompletions(options, post("/v1/chat/completions"), search, images, finish)
         : (await import("./responses")).streamResponses(options, post("/v1/responses"), search, images, finish);
@@ -74,7 +82,7 @@ export const apiClient: ApiClient = {
     } catch (error) {
       if (error instanceof ApiError && error.kind === "auth") throw error;
       if (signal.aborted || isAbortError(error)) return;
-      if (options.protocol !== "chat" && error instanceof ApiError && error.kind === "server" &&
+      if (!options.imageEdit && options.protocol !== "chat" && error instanceof ApiError && error.kind === "server" &&
           (error.status === 404 || error.status === 405)) {
         throw new ApiError("server", "无法访问 /v1/responses。请检查接口地址，或在「设置 → 模型」中将此模型的对话接口改为 /v1/chat/completions。", error.status, error.serverMessage);
       }

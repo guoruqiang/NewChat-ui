@@ -166,8 +166,8 @@ export function useTools() {
   }
   function reset() {
     const custom = aui.composer.getState().runConfig.custom
-    if (custom && (custom.code || requiredTools(custom).length)) {
-      const { code: _code, tool: _tool, requiredTools: _required, ...other } = custom
+    if (custom && (custom.code || custom.preset || requiredTools(custom).length)) {
+      const { code: _code, preset: _preset, tool: _tool, requiredTools: _required, ...other } = custom
       aui.composer.setRunConfig({ custom: other })
     }
   }
@@ -183,7 +183,7 @@ export function useSendWhileRunning() {
     (next: string) => savePreference(key, next === "queue" ? next : "")] as const
 }
 
-const defaults = { autoOpen: true, summary: false, memory: false, suggestions: false, notify: true, code: true, work: true, agents: true, office: true, unified: true }
+const defaults = { widgets: true, autoOpen: true, summary: false, memory: false, suggestions: false, notify: true, code: true, work: true, agents: true, office: true, unified: true }
 type Feature = keyof typeof defaults
 export const siteFeature = (name: Feature) => site.features[name]
 export function featureEnabled(name: Feature) {
@@ -226,6 +226,8 @@ export function useTaskMode() {
   const model = useCurrentModel()
   const level = modelEffort(model, effort)
   const [work] = useFeature("work")
+  const [agents] = useFeature("agents")
+  const { disabled } = useToolPreferences()
   const [code] = useFeature("code")
   const value = useAuiState(s => s.threads.threadItems.find(i => i.id === s.threads.mainThreadId)?.custom?.mode)
   const running = useAuiState(s => s.thread.isRunning)
@@ -239,8 +241,22 @@ export function useTaskMode() {
   }
   const once = useAuiState(s => s.composer.runConfig.custom?.code === true)
   const selected = runMode(once && code ? "code" : value, model?.tools === false ? "" : level?.id ?? "")
+  const preset = useAuiState(s => s.composer.runConfig.custom?.preset)
+  const canResearch = work && !!model && model.tools !== false && toolOptions(model, disabled).web_search && selected !== "code"
+  const research = canResearch && preset === "research"
+  function toggleResearch() {
+    const { preset: _preset, ...other } = aui.composer.getState().runConfig.custom ?? {}
+    aui.composer.setRunConfig({ custom: research ? other : { ...other, preset: "research" } })
+    document.querySelector<HTMLTextAreaElement>("[data-chat-input]")?.focus()
+  }
+  useEffect(() => {
+    if (model && !canResearch && preset === "research") {
+      const { preset: _preset, ...other } = aui.composer.getState().runConfig.custom!
+      aui.composer.setRunConfig({ custom: other })
+    }
+  }, [aui, model, canResearch, preset])
   function toggleCode() {
-    const { code: _code, ...other } = aui.composer.getState().runConfig.custom ?? {}
+    const { code: _code, preset: _preset, ...other } = aui.composer.getState().runConfig.custom ?? {}
     aui.composer.setRunConfig({ custom: once ? other : { ...other, code: true } })
   }
   function clear() {
@@ -249,5 +265,6 @@ export function useTaskMode() {
     if (unified && selected === "work") setEffort("low")
     if (value) choose()
   }
-  return { work, code, unified, selected, level, running, choose, clear, toggleCode, canToggleCode: code && model?.tools !== false && value !== "code" }
+  return { canResearch, research, toggleResearch, searchLabel: agents ? "分工检索" as const : "分章检索" as const,
+    work, code, unified, selected, level, running, choose, clear, toggleCode, canToggleCode: code && model?.tools !== false && value !== "code" }
 }

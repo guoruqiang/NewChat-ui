@@ -30,6 +30,7 @@ function allowedSources(...urls) {
   return [...sources].join(" ")
 }
 
+const ancestors = `frame-ancestors ${allowedSources(extraOrigin("CONSOLE_ORIGIN"))}`
 const policy = [
   "default-src 'none'",
   "script-src 'self'",
@@ -38,9 +39,9 @@ const policy = [
   "img-src 'self' data: blob: https:",
   "media-src 'self' data: blob:",
   `connect-src ${allowedSources(site.apiBase, site.oauth?.base, extraOrigin("API_ORIGIN"))}`,
-  site.oauthOnPreset ? `frame-src ${allowedSources(site.oauth.base)}` : "frame-src 'none'",
+  site.oauthOnPreset ? `frame-src ${allowedSources(site.oauth.base)}` : "frame-src 'self'",
   "worker-src 'self'",
-  `frame-ancestors ${allowedSources(extraOrigin("CONSOLE_ORIGIN"))}`,
+  ancestors,
   "base-uri 'none'",
   "form-action 'self'",
   "object-src 'none'",
@@ -57,6 +58,10 @@ const config = {
       { key: "X-Content-Type-Options", value: "nosniff" },
       { key: "Referrer-Policy", value: "no-referrer" },
       { key: "Content-Security-Policy", value: policy },
+    ] },
+    { source: "widget.html", headers: [
+      { key: "X-DNS-Prefetch-Control", value: "off" },
+      { key: "Content-Security-Policy", value: "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; sandbox allow-scripts; " + ancestors },
     ] },
     { source: "assets/**", headers: [
       { key: "Cache-Control", value: "public, max-age=31536000, immutable" },

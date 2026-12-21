@@ -1,4 +1,5 @@
 import { expect, test, vi } from "vitest"
+import { readTask } from "@/features/export/task-record"
 import { apiClient } from "@/lib/api/client"
 import { maxRounds } from "@/lib/api/tools"
 import { sse } from "@/test/chat"
@@ -138,4 +139,91 @@ test("无数据 120 秒中断，等待中的请求响应取消信号", async () 
     expect(error).toMatchObject({ kind: "network" })
     expect(fetch).toHaveBeenCalledTimes(1)
   } finally { vi.useRealTimers() }
+})
+
+test.each(["low", "ultra"])("%s 研究预设保留分工规则，自带搜索完成后再开放任务工具", async effort => {
+  const input = await taskInput("responses", { builtinSearch: true, requiredTools: ["web_search"], effort })
+  input.preset = "research"
+  input.temporary = true
+  const hosted = Response.json({ output: [
+    { type: "web_search_call", id: "s", status: "completed" },
+    { type: "message", role: "assistant", content: [{ type: "output_text", text: "主题信息", annotations: [
+      { type: "url_citation", url: "https://example.test/facts", title: "资料" },
+    ] }] },
+  ] })
+  const write = call("write_file", "file", { name: effort + ".md", content: "# 订正报告\n事实[1]\n[1] https://example.test/facts" })
+  const requests = mockTurns("responses", hosted, [start, add], [end, write], "报告完成")
+  const { state, error } = await collectTask(input)
+  expect(error).toBeUndefined()
+  expect(state).toMatchObject({ preset: "research", phase: "completed", required: ["web_search"], requests: 4,
+    artifacts: [{ name: effort + ".md" }] })
+  expect(JSON.parse(requests[0])).toMatchObject({ tool_choice: { type: "web_search" }, tools: [{ type: "web_search" }] })
+  expect(requests[0]).toContain(effort === "ultra" ? "可以在有利时主动分派" : "只有用户明确要求时")
+  expect(requests[0]).toContain("用户明确要求分工检索")
+  expect(readTask(state)[0]).toMatchObject({ data: { preset: "research", readOnly: true, required: [], enabled: [] } })
+  expect(readTask({ ...state, mode: "code" })[0]).toMatchObject({ data: { preset: undefined, readOnly: true } })
+  expect(requests[0]).toContain("web=true")
+  expect(requests[0]).toContain("chart 代码块")
+  expect(JSON.parse(requests[1]).tools.map((item: { name: string }) => item.name)).toContain("update_plan")
+})
+
+test("不启用分工时由主任务分章检索，未写报告不显示成功。关闭图表后不附提示", async () => {
+  const input = await taskInput("chat")
+  const base = "new-api-chat:" + (input.session.keyId ?? input.session.accountId) + ":feature:"
+  localStorage.setItem(base + "agents", "off")
+  localStorage.setItem(base + "widgets", "off")
+  const requests = mockTurns("chat", "未交付报告", "普通工作")
+  const result = await collectTask({ ...input, preset: "research" })
+  expect(result.state.phase).toBe("failed")
+  expect(result.error).toMatchObject({ message: "深度研究未生成 Markdown 报告。" })
+  expect(requests[0]).toContain("由你逐章联网检索")
+  expect(requests[0]).not.toMatch(/spawn_agent|chart 代码块/)
+  expect((await collectTask(input)).state.phase).toBe("completed")
+  expect(requests[1]).not.toMatch(/深度研究|分章检索|chart 代码块/)
+})
+
+const source = "https://example.test/fact"
+const report = "核实结果 [1]\n[1] " + source
+
+test.each([true, false])("研究只验最后保存的 Markdown，最终报告有正文列表引用 %s", async cited => {
+  const input = await taskInput("chat", { requiredTools: ["web_search"] })
+  const search = call("web_run", "web", { search_query: [{ q: "主题" }] })
+  const result = Response.json({ output: "核实", results: [{ url: source }] })
+  const notes = call("write_file", "notes", { name: "笔记.md", content: cited ? "笔记" : report })
+  const write = call("write_file", "save", { name: "报告.md", content: cited ? "1. 气温升高 [1](" + source + ")" : "没有引用" })
+  const requests = mockTurns("chat", [search], result, [start, add, end, notes, write], "已完成")
+  const { state, error } = await collectTask({ ...input, threadId: "final-" + cited, temporary: true, preset: "research" })
+  expect(requests).toHaveLength(4)
+  expect(state.artifacts?.map(file => file.name)).toEqual(["笔记.md", "报告.md"])
+  expect(state.phase).toBe(cited ? "completed" : "failed")
+  if (cited) expect(error).toBeUndefined()
+  else expect(error).toMatchObject({ message: "研究报告缺少与检索来源对应的编号引用。" })
+})
+
+test.each([
+  ["缺少章节", report, "深度研究缺少章节计划。"],
+  ["检索失败", report, "深度研究未取得可核实的检索来源。"],
+  ["只有正文", "研究结果", "研究报告缺少与检索来源对应的编号引用。"],
+  ["只有来源", "[1] " + source, "研究报告缺少与检索来源对应的编号引用。"],
+  ["只有行内代码", "数组 `a[1]`\n[1] " + source, "研究报告缺少与检索来源对应的编号引用。"],
+  ["只有列表链接", "1. [1](" + source + ")", "研究报告缺少与检索来源对应的编号引用。"],
+  ["错误编号", report.replace("[1]", "[2]"), "研究报告缺少与检索来源对应的编号引用。"],
+  ["假网址", report + "/other", "研究报告缺少与检索来源对应的编号引用。"],
+])("研究交付缺陷 %s 即使成功写入 Markdown 也不能完成", async (reason, content, message) => {
+  const input = await taskInput("chat", { requiredTools: ["web_search"] })
+  const search = call("web_run", "web", { search_query: [{ q: "主题" }] })
+  const result = reason === "检索失败"
+    ? Response.json({ error: { message: "检索服务离线 sk-hidden" } }, { status: 503 })
+    : Response.json({ output: "核实", results: [{ url: source }] })
+  const write = call("write_file", "save", { name: reason + ".md", content })
+  const requests = mockTurns("chat", [search], result, reason === "缺少章节" ? [write] : [start, add, end, write], "已完成")
+  const { state, error } = await collectTask({ ...input, temporary: true, preset: "research" })
+  expect(requests).toHaveLength(4)
+  expect(state.artifacts).toHaveLength(1)
+  expect(state.phase).toBe("failed")
+  expect(error).toMatchObject({ message })
+  if (reason === "检索失败") {
+    expect(state.calls[0].output).toMatch(/HTTP 503.*检索服务离线 \[已隐藏\]/)
+    expect(JSON.stringify(state)).not.toContain("sk-hidden")
+  }
 })

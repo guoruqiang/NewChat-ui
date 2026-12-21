@@ -26,10 +26,10 @@ export function useContextUsage() {
   const messages = useAuiState(s => s.thread.messages)
   const draft = useAuiState(s => s.composer)
   const { current } = useProjects()
-  const { selected } = useTaskMode()
+  const { selected, research } = useTaskMode()
   const list = useContextMemories()
   const limit = useCurrentModel()?.contextLimit ?? defaultContextLimit
-  const history = contextHistory([...messages, ...queuedQuestions(draft.queue), draftMessage(draft)], contextSettings(false), current, selected, list)
+  const history = contextHistory([...messages, ...queuedQuestions(draft.queue), draftMessage(draft)], contextSettings(false), current, research ? "work" : selected, list)
   return { used: contextCharacters(history), limit }
 }
 
@@ -51,19 +51,24 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
     const composer = action === "edit" ? aui.composer : aui.thread.composer()
     const draft = composer.getState()
     const last = messages.at(-1)
+    const draftResearch = (action === "send" || queue) && draft.runConfig.custom?.preset === "research"
     const restored = last?.role === "assistant" && last.id === draft.runConfig.custom?.restoredMessage &&
       !!draft.text && !draft.attachments.length && !draft.quote && draft.text === userText(messages)
     const target = queue ? undefined : action !== "send" ? aui.message.getState() : restored && capabilities.reload ? last : undefined
     if (target && isPartialRevision(messages, target.index)) return
     const reload = target?.role === "assistant" ? target : undefined
     if (!(reload ? capabilities.reload : draft.canSend)) return
-    const previous = reload ?? (target && messages[target.index + 1])
+    // 输入框原样发送只借用原问题和附件，按当前可见的选择运行。
+    const previous = action === "send" ? undefined : reload ?? (target && messages[target.index + 1])
     const original = previous?.role === "assistant" ? previous.metadata.custom : undefined
     const level = modelEffort(info, typeof original?.effort === "string" ? original.effort : effort)
-    const code = (action === "send" || queue) && draft.runConfig.custom?.code && taskMode("code")
-    const selected = original?.mode
+    const code = (action === "send" || queue) && draft.runConfig.custom?.code === true && taskMode("code")
+    const requested = code || (original?.mode
       ? taskMode(original.mode)
-      : runMode(code || mode, info?.tools === false ? "" : level?.id ?? "")
+      : runMode(mode, info?.tools === false ? "" : level?.id ?? ""))
+    // 备份导入只保留只读展示数据。仅本站该轮助手元数据可恢复研究，不从任务正文推断授权。
+    const research = requested !== "code" && (draftResearch || original?.preset === "research")
+    const selected = research ? taskMode("work") : requested
 
     // 读取项目和等待确认期间，用户可能已经切换会话、修改输入或重新选择模型。
     function current() {
@@ -114,13 +119,13 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
       const source = action === "send" ? draft.runConfig.custom : reload?.metadata.custom
       const custom = reload || action === "edit"
         ? { recentOnly, requiredTools: requiredTools(source) } : draft.runConfig.custom
-      const runConfig = { custom: { ...custom, mode: selected, effort: level?.id } }
+      const runConfig = { custom: { ...custom, preset: research ? "research" : undefined, mode: selected, effort: level?.id } }
       rememberContext(runConfig, { settings, project, model, queued: queue ? { question, limit } : undefined })
       if (reload) {
         if (restored && reload.id === last?.id && action !== "reload") composer.setText("")
         // 原样发送走 reload，无法触发普通发送时清空必用工具的 composer.send 事件。
         if (action === "send") {
-          const { requiredTools: _tools, tool: _tool, restoredMessage: _restored, ...custom } = draft.runConfig.custom ?? {}
+          const { requiredTools: _tools, tool: _tool, restoredMessage: _restored, preset: _preset, code: _code, ...custom } = draft.runConfig.custom ?? {}
           composer.setRunConfig({ custom })
         }
         aui.thread.message({ id: reload.id }).reload({ runConfig })

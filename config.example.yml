@@ -52,6 +52,7 @@ features:
   voiceMode: false
   readAloud: false
   # Work mode, coding mode, sub-agents and office file export. Defaults: true.
+  widgets: true
   autoOpen: true
   # Allow on-demand summaries. Users opt in before generating one.
   summary: true

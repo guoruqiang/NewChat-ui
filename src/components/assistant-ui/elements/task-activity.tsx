@@ -1,8 +1,9 @@
+import { ResearchReport } from "@/features/research/report"
 import { ArtifactCards } from "@/features/artifacts/cards"
 import { useContext, useState } from "react"
 import { SidePanelContext } from "@/components/layout/artifact-context"
 import { useAui, useAuiState } from "@assistant-ui/react"
-import { number, translate, useT, type Phrase } from "@/i18n"
+import { countLabel, number, translate, useT, type Phrase } from "@/i18n"
 import { activity } from "@/i18n/notices"
 import type { TaskState } from "@/runtime/tasks/state"
 import { RunActivity, type RunActivityEntry } from "./run-activity"
@@ -21,10 +22,16 @@ const labels = {
   generate_image: "创建图像", edit_image: "创建图像",
 } as const satisfies Record<string, Phrase>
 
-export function taskLabel({ steps, phase }: TaskState, done = steps.filter(s => s.phase === "completed").length) {
+function chapters(done: number, total: number) {
+  return total === 1 ? translate("已完成 {done}/1 章", { done }) : translate("已完成 {done}/{total} 章", { done, total })
+}
+
+export function taskLabel({ steps, phase, preset }: TaskState, done = steps.filter(s => s.phase === "completed").length) {
   const current = phase === "running" && steps.find(s => s.phase === "running")?.title
   const title = current || translate(phase === "failed" && steps.length > done ? "未完成" : phases[phase])
-  return steps.length ? title + " · " + stepProgress(done, steps.length) : title
+  if (!steps.length) return title
+  if (preset !== "research") return title + " · " + stepProgress(done, steps.length)
+  return (phase === "completed" ? "" : title + " · ") + chapters(done, steps.length)
 }
 
 export function TaskControls({ task, compact }: { task: TaskState; compact?: boolean }) {
@@ -56,7 +63,9 @@ export default function TaskActivity({ data }: { data: unknown }) {
   const running = phase === "running"
   const completed = steps.filter(s => s.phase === "completed").length
   const entries: RunActivityEntry[] = []
-  if (steps.length) entries.push({ id: "plan", kind: "commentary", label: "", content: <AgentPlan steps={steps} running={running} /> })
+  if (steps.length) entries.push({ id: "plan", kind: "commentary", label: "", content: task.preset === "research"
+    ? <ResearchReport steps={steps} running={running} progress={chapters(completed, steps.length)} />
+    : <AgentPlan steps={steps} running={running} /> })
   if (task.agents.length) entries.push({ id: "agents", kind: "tool", label: "", content: <>
     <AgentStatus task={task} />
     <button type="button" className="text-muted-foreground mt-2 text-xs hover:underline"
@@ -95,7 +104,9 @@ export default function TaskActivity({ data }: { data: unknown }) {
   return <RunActivity className="mb-2" status={status} statusLabel={label} open={open} onOpenChange={setOpen}
     durationLabel={duration} entries={entries}
     attention={<>
-      {task.ended && steps.length > completed && <p className="text-muted-foreground text-sm">{t("还有 {n} 步未完成", { n: steps.length - completed })}</p>}
+      {task.ended && steps.length > completed && <p className="text-muted-foreground text-sm">{task.preset === "research"
+        ? countLabel(steps.length - completed, "还有 1 章未完成", "还有 {n} 章未完成")
+        : t("还有 {n} 步未完成", { n: steps.length - completed })}</p>}
       <TaskRecovery task={task} />
       {live && !task.ended && !!task.limits?.length && <div role="status" data-slot="task-limits"
         className="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">

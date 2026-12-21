@@ -17,15 +17,15 @@ function PlainText() {
 }
 
 // 回复与思考过程共享渲染器。首次加载或离线时也能读到原文。
-const Renderer = lazy<FC>(() => import("./markdown-text").then(
+const Renderer = lazy<FC<{ interactive?: boolean }>>(() => import("./markdown-text").then(
   ({ MarkdownText }) => ({ default: MarkdownText }),
   () => ({ default: PlainText }),
 ))
 
-export function MarkdownText() {
+export function MarkdownText({ interactive }: { interactive?: boolean }) {
   return (
     <Suspense fallback={<MessagePartPrimitive.Text smooth={false} component={Paragraphs} />}>
-      <Renderer />
+      <Renderer interactive={interactive} />
     </Suspense>
   )
 }

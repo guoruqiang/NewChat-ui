@@ -1,4 +1,6 @@
 import type { ChatModelRunResult, ThreadAssistantMessagePart } from "@assistant-ui/react"
+import { loadArtifact } from "@/features/artifacts/store"
+import { versionOf } from "@/features/artifacts/types"
 import { ApiError, type ChatDelta } from "@/lib/types"
 import { apiClient } from "@/lib/api/client"
 import { getSession } from "@/lib/api/session"
@@ -15,7 +17,7 @@ import { holdTask, recoveryPrompt, restoreState, scopeError, scopeOf } from "./r
 import { register } from "./active"
 import { askCodeUser, askUser, Interaction } from "./interaction"
 import { Driver } from "./driver"
-import { applyPlan, delegationRule, invalid, updatePlan, workPrompt } from "./plan"
+import { applyPlan, chartPrompt, citedReport, delegationRule, invalid, researchPrompt, updatePlan, workPrompt } from "./plan"
 import {
   budgetError, clean, finishState, initialState, limits, publicError, publicSource,
   type Phase, type TaskEvent, type TaskInput, type TaskState,
@@ -91,7 +93,7 @@ export class Task {
       ...this.state.calls.map(call => taskCallPart(call, this.state.agents)), ...this.extra,
     ]
     if (this.answer) content.push({ type: "text", text: clean(this.answer, this.input.session) })
-    const metadata = { custom: { mode: this.state.mode, effort: this.state.effort } }
+    const metadata = { custom: { mode: this.state.mode, preset: this.state.preset, effort: this.state.effort } }
     return this.state.phase === "cancelled"
       ? { content, metadata, status: { type: "incomplete", reason: "cancelled" } } : { content, metadata }
   }
@@ -110,7 +112,10 @@ export class Task {
     const files = new TaskFiles(this.input, state)
     const instructions = () => {
       const prompt = this.agents ? [workPrompt, state.effort === "ultra" ? delegationRule.ultra : delegationRule.manual, delegation, "可分配资料编号 " + JSON.stringify(this.scheduler.catalog())].join("\n") : workPrompt
-      return { role: "system" as const, content: prompt + "\n" + files.prompt() }
+      const parts = [prompt, files.prompt()]
+      if (state.preset === "research") parts.push(researchPrompt(this.agents))
+      if (state.mode === "work" && featureEnabled("widgets")) parts.push(chartPrompt)
+      return { role: "system" as const, content: parts.join("\n") }
     }
     let restricted = false
     const driver = new Driver(state, session, options, {
@@ -182,6 +187,18 @@ export class Task {
       }
       driver.signal.throwIfAborted()
       await this.check()
+      if (state.preset === "research") {
+        const report = state.artifacts?.findLast(file => file.kind === "markdown")
+        if (!report) throw new ApiError("server", "深度研究未生成 Markdown 报告。")
+        if (!state.steps.length) throw new ApiError("server", "深度研究缺少章节计划。")
+        const sources = new Set(this.extra.flatMap(p => p.type === "source" && p.sourceType === "url" ? [p.url] : []))
+        for (const agent of state.agents) if (agent.phase === "completed")
+          for (const source of agent.sources) sources.add(source.url)
+        if (!sources.size) throw new ApiError("server", "深度研究未取得可核实的检索来源。")
+        const version = versionOf(await loadArtifact(state, report.id), report.version)
+        await this.check()
+        if (!citedReport(version.text, sources)) throw new ApiError("server", "研究报告缺少与检索来源对应的编号引用。")
+      }
       if (state.partial && !state.artifacts?.length) throw new ApiError("server", "本次修改未生成新版本。")
       if (!this.answer.trim() && !this.extra.some(part => part.type === "image")) {
         throw new ApiError("server", "模型未返回可显示的内容，请重试。")

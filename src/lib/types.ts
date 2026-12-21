@@ -91,6 +91,7 @@ export interface ChatRequest {
   searchId?: string
   searchInput?: readonly { role: "user" | "assistant"; text: string }[]
   imageModel?: string
+  imageEdit?: { image: string; mask: Blob; prompt: string }
   editableImages?: readonly { image: string; role: "user" | "assistant" }[]
   /** 渠道没有独立搜索接口时，直接用对话接口自带的搜索。 */
   builtinSearch?: boolean

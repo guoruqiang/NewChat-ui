@@ -134,6 +134,10 @@ for (const protocol of ["responses", "chat"] as const) {
     await shot(page, "BB/memories-" + protocol)
     await selectCategory(page, "用量")
     await expect(settings(page)).toContainText("请求数 3 · 合计 42 token")
+    const chart = settings(page).getByRole("img", { name: "每日 token 用量" })
+    await expect(chart).toBeVisible()
+    await expect(chart.locator("rect title")).toHaveText([/^输入.*27$/, /^输出.*15$/])
+    await shot(page, "BC/usage-" + protocol)
     for (const name of ["按日", "按模型", "按会话"]) {
       await expect(settings(page).getByRole("table", { name }).getByRole("cell")).toHaveText(["3", "27", "15", protocol === "chat" ? "0" : "6", "42"])
     }

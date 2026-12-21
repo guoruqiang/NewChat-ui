@@ -68,7 +68,8 @@ export default function MessageQueue({ task, disabled, primary }: {
 }) {
   const t = useT()
   const queue = useAuiState(s => s.composer.queue)
-  const { text, attachments, quote, canSend } = useAuiState(s => s.composer)
+  const { text, attachments, quote, canSend, runConfig } = useAuiState(s => s.composer)
+  const research = runConfig.custom?.preset === "research"
   const canQueue = useAuiState(s => s.thread.capabilities.queue)
   const memories = useContextMemories()
   const queueOnly = !!attachments.length || quotedText(text, quote).length > 4000
@@ -86,10 +87,10 @@ export default function MessageQueue({ task, disabled, primary }: {
       </ul>
     </>}
     {task && !task.ended && (!!text.trim() || !!attachments.length) && <div className="flex flex-wrap gap-1 text-xs">
-      {!task.finalRound && <button type="submit" name="supplement"
+      {!task.finalRound && !research && <button type="submit" name="supplement"
         className={cn(action, primary === "supplement" ? active : "hover:bg-muted")}
         disabled={!text.trim() || queueOnly}>{t("补充当前任务")}</button>}
-      <button type="submit" name="queue" className={cn(action, primary === "queue" || task.finalRound ? active : "hover:bg-muted")}
+      <button type="submit" name="queue" className={cn(action, primary === "queue" || task.finalRound || research ? active : "hover:bg-muted")}
         disabled={disabled || !canSend || !canQueue}>{t("排队作为下一问")}</button>
       {task.finalRound ? <p>{t("任务汇总中，请排队发送下一问。")}</p>
         : queueOnly && <p>{t("补充内容限 4000 个字符，附件请排队发送。")}</p>}

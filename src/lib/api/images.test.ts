@@ -1,6 +1,9 @@
 import { expect, test, vi } from "vitest"
+import { grantImageEdit, takeRevision } from "@/features/artifacts/grant"
+import type { ThreadMessage } from "@assistant-ui/react"
+import { branchImage, requestImage } from "./images"
 import { parseSite } from "@/config/site"
-import { sse } from "@/test/chat"
+import { login, sse } from "@/test/chat"
 import type { ChatDelta, ChatRequest } from "@/lib/types"
 import { previewUrls, rememberPreview } from "./image-preview"
 import { streamChatCompletions } from "./chat-completions"
@@ -531,4 +534,41 @@ test("本问生图上限以首次有效声明为准，后续同批与跨轮的�
     const blocked = count === 2 ? "本次已生成 2 张" : "本次已生成一张"
     expect(post.mock.calls[2][0].input.at(-1).output).toBe(blocked)
   }
+})
+
+test("只有当前分支本地助手图片可用，按消息和位置区分同名图，遮罩不能写入历史或再次授权", () => {
+  const other = "data:image/png;base64," + png + "AA"
+  const parts = [image, other, "https://example.test/remote"].map(image => ({ type: "image" as const, filename: "同名", image }))
+  const base = { createdAt: new Date(), content: parts,
+    metadata: { custom: {}, unstable_annotations: [], unstable_data: [], unstable_state: null, steps: [] } }
+  const messages: ThreadMessage[] = [
+    { ...base, role: "assistant", id: "reply", status: { type: "complete", reason: "stop" } },
+    { ...base, role: "user", id: "question", attachments: [], metadata: { custom: {} } },
+  ]
+  expect(branchImage(messages, "reply:0")).toBe(image)
+  expect(branchImage(messages, "reply:1")).toBe(other)
+  for (const id of ["question:0", "reply:2", "reply:3", "else:0"]) expect(branchImage(messages, id)).toBeUndefined()
+  const mask = new Blob(["遮罩"], { type: "image/png" })
+  const run = grantImageEdit("reply:1", mask)
+  expect(run.custom).toHaveProperty("imageEdit", { imageId: "reply:1", mask })
+  expect(JSON.stringify(run)).toBe('{"custom":{}}')
+  expect(takeRevision({ custom: { imageEdit: { imageId: "reply:1", mask } } })).toBeUndefined()
+  expect(takeRevision(run)).toEqual({ imageEdit: { imageId: "reply:1", mask } })
+  expect(takeRevision(run)).toBeUndefined()
+})
+
+test("返回地址带本轮密钥原文或编码时不下载、不预览，正常签名仍可用", async () => {
+  const { apiKey } = await login("sk-test/only:images")
+  const download = vi.fn(async () => new Response(null, { status: 403 }))
+  vi.stubGlobal("fetch", download)
+  let url = ""
+  const endpoints = { generate: vi.fn(async () => Response.json({ data: [{ url }] })), edit: vi.fn() }
+  for (const key of [apiKey, encodeURIComponent(apiKey), encodeURIComponent(apiKey).replace("sk-", "%73%6B-")]) {
+    url = "https://cdn.example.test/file?signature=" + key
+    await expect(requestImage({ prompt: "图片" }, options(), endpoints)).rejects.toThrow("图片地址无效。")
+  }
+  expect(download).not.toHaveBeenCalled()
+  url = "https://cdn.example.test/file?signature=a%2Fb%3D"
+  await expect(requestImage({ prompt: "图片" }, options(), endpoints)).resolves.toEqual({ previewUrl: url })
+  expect(download).toHaveBeenCalledTimes(1)
 })

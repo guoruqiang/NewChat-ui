@@ -69,6 +69,7 @@ function SearchAndReasoning() {
 }
 
 export function AssistantParts() {
+  const complete = useAuiState(s => s.message.status?.type === "complete")
   const t = useT()
   return (
     <>
@@ -80,10 +81,11 @@ export function AssistantParts() {
               return <span className="animate-pulse motion-reduce:animate-none" aria-label={t("正在回复")}>●</span>
             }
             const text = visibleText(part.text)
+            const interactive = complete && /html-widget/i.test(text)
             return <div data-answer>
-              {text === part.text ? <MarkdownText /> :
+              {text === part.text ? <MarkdownText interactive={interactive} /> :
                 <TextMessagePartProvider text={text} isRunning={part.status.type === "running"}>
-                  <MarkdownText />
+                  <MarkdownText interactive={interactive} />
                 </TextMessagePartProvider>}
             </div>
           }

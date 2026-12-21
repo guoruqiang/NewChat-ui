@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs"
+import { execFileSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { join, resolve } from "node:path"
 import { expect, test as base, type Page } from "@playwright/test"
 import { parseSite } from "../../src/config/site"
 import { testConfig } from "../../src/test/site"
@@ -15,7 +17,10 @@ const policy = nginx.match(/add_header\s+Content-Security-Policy\s+"([^"]+)"\s+a
   ?.replace("connect-src 'self';", `connect-src 'self' ${new URL(site.apiBase).origin} ${new URL(oauthBase).origin};`)
   .replace("frame-src 'self';", `frame-src 'self' ${new URL(oauthBase).origin};`)
   .replace("frame-ancestors 'self';", `frame-ancestors 'self' ${new URL(site.loginUrl).origin};`)
-if (!policy) throw new Error("部署配置缺少内容安全策略。")
+const widget = nginx.split("location = /widget.html {")[1]
+const widgetPolicy = widget?.match(/add_header\s+Content-Security-Policy\s+"([^"]+)"\s+always;/)?.[1]
+  ?.replace("frame-ancestors 'self'", `frame-ancestors 'self' ${new URL(site.loginUrl).origin}`)
+if (!policy || !widgetPolicy || !widget.includes("add_header X-DNS-Prefetch-Control off always;")) throw new Error("部署配置缺少内容安全策略。")
 const models = [site.defaultModel, "deepseek-chat"].map((id) => ({
   id,
   owned_by: "测试",
@@ -43,7 +48,44 @@ export async function mockOAuth(page: Page, baseURL: string, idToken?: string, f
   })
 }
 
+// 使用容器自己的启动脚本生成公开配置和响应头，所有目录及变量均为当前测试独有。
+export async function useContainerPolicy(page: Page, baseURL: string) {
+  const root = resolve("test-results")
+  mkdirSync(root, { recursive: true })
+  const cwd = mkdtempSync(join(root, "release-site-"))
+  try {
+    mkdirSync(join(cwd, "dist"))
+    mkdirSync(join(cwd, "web"))
+    writeFileSync(join(cwd, "dist/config.json"), JSON.stringify({ ...testConfig, features: { unified: false } }))
+    execFileSync(process.execPath, ["--experimental-strip-types", resolve("deploy/serve-config.mjs")], {
+      cwd, stdio: "pipe", env: { SystemRoot: process.env.SystemRoot, TEMP: cwd, TMP: cwd, TMPDIR: cwd },
+    })
+    const config = JSON.parse(readFileSync(join(cwd, "web/config.json"), "utf8"))
+    const serve = JSON.parse(readFileSync(join(cwd, "serve.json"), "utf8"))
+    const headers: { key: string; value: string }[] = serve.headers[0].headers
+    const policy = headers.find(h => h.key === "Content-Security-Policy")!.value
+    expect(config).toMatchObject(testConfig)
+    expect(policy).toContain("frame-src 'self';")
+    expect(policy).toContain("script-src 'self';")
+    expect(policy).toContain("connect-src 'self' " + new URL(site.apiBase).origin)
+    await page.route(baseURL + "/config.json", route => route.fulfill({ json: config }))
+    const widget = serve.headers.find((entry: { source: string }) => entry.source === "widget.html")
+    const widgetHeaders = Object.fromEntries(widget.headers.map(({ key, value }: { key: string; value: string }) => [key.toLowerCase(), value]))
+    await page.route(baseURL + "/widget.html", async route => {
+      const response = await route.fetch({ maxRedirects: 0 })
+      await route.fulfill({ response, headers: { ...response.headers(), ...widgetHeaders } })
+    })
+    await page.route(baseURL + "/", async route => {
+      const response = await route.fetch({ maxRedirects: 0 })
+      await route.fulfill({ response, headers: { ...response.headers(), "content-security-policy": policy } })
+    })
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
+}
+
 export interface MockApi {
+  widgetBlocks?: string[]
   reply: string
   requests: string[]
   chats: string[]
@@ -59,6 +101,11 @@ export const test = base.extend<{ api: MockApi; features: Record<string, boolean
     context.on("weberror", (error) => errors.push(error.error().message))
     context.on("console", (message) => {
       if (message.type() === "error" && /Content Security Policy/i.test(message.text())) {
+        // 只有沙箱探测用例显式接收这些指定地址的预期拦截，并逐项核对。其他 CSP 错误仍使测试失败。
+        if (api.widgetBlocks && /https:\/\/widget-probe\.example\.test\//.test(message.text())) {
+          api.widgetBlocks.push(message.text())
+          return
+        }
         errors.push(message.text().replace(/data:[^'"]+/g, "data:…").replace(/sk-\S+/g, "［已隐藏］").slice(0, 320))
       }
     })
@@ -73,7 +120,9 @@ export const test = base.extend<{ api: MockApi; features: Record<string, boolean
         const response = await route.fetch({ url: baseURL + url.pathname + url.search, maxRedirects: 0 })
         return route.fulfill({
           response,
-          headers: { ...response.headers(), "content-security-policy": policy },
+          headers: { ...response.headers(), ...url.pathname === "/widget.html"
+            ? { "content-security-policy": widgetPolicy, "x-dns-prefetch-control": "off" }
+            : { "content-security-policy": policy } },
         })
       }
       if (url.href.startsWith(site.apiBase + "/") && !url.search) {

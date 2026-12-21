@@ -4,7 +4,7 @@ import type { ArtifactIndex } from "@/features/artifacts/types"
 import { refOf } from "@/features/artifacts/types"
 import { useT, countLabel, getLanguage, translate, localLabel } from "@/i18n"
 import { useEffect, useState } from "react"
-import { useAui } from "@assistant-ui/react"
+import { useAui, useAuiState } from "@assistant-ui/react"
 import { ChevronRightIcon, DownloadIcon, FileTextIcon, PlusIcon, Trash2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
@@ -71,6 +71,7 @@ export default function Library({ panel, onClose, onNavigate }: {
 }) {
   const t = useT()
   const aui = useAui()
+  const threadId = useAuiState(s => s.threadListItem.remoteId)
   const begin = useBeginThreadSwitch()
   const openFile = useOpenFile()
   function locate(file: ArtifactIndex, open: boolean) {
@@ -184,7 +185,8 @@ export default function Library({ panel, onClose, onNavigate }: {
             </div>
           ) : (
             <div key={file.original?.id ?? i} className="relative flex min-w-0 items-start gap-3">
-              {file.image ? <Image.Zoom src={file.image} alt={file.name}>
+              {file.image ? <Image.Zoom src={file.image} alt={file.name} imageId={threadId === file.imageThread ? file.imageId : undefined}
+                onEdit={() => { onClose(); onNavigate?.() }}>
                 <img src={file.image} alt={file.name} className="size-14 rounded-lg object-cover" />
               </Image.Zoom> : <FileTextIcon className="mt-2 size-5 shrink-0" />}
               <div className="min-w-0 flex-1 space-y-1">

@@ -166,7 +166,7 @@ function Composer({ signedIn }: { signedIn: boolean }) {
       if (task.ended) return
       const submitter = (event.nativeEvent as SubmitEvent).submitter
       const queue = submitter ? submitter.getAttribute("name") === "queue" : (primary === "queue") !== alternate.current
-      if (queue || task.finalRound) {
+      if (queue || task.finalRound || aui.composer.getState().runConfig.custom?.preset === "research") {
         if (modelReady) enqueue(event)
         return
       }

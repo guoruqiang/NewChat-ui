@@ -1,5 +1,6 @@
 "use client"
 
+import { useFeature } from "@/lib/chat-options"
 import { useT } from "@/i18n"
 import "@assistant-ui/react-markdown/styles/dot.css"
 
@@ -22,6 +23,7 @@ import { cn } from "@/lib/utils"
 import { canPreload, hostOf } from "../utils/href"
 
 type MarkdownTextProps = Partial<TextMessagePartProps> & {
+  interactive?: boolean
   components?: Parameters<typeof memoizeMarkdownComponents>[0]
   componentsByLanguage?: MarkdownTextPrimitiveProps["componentsByLanguage"]
   /**
@@ -33,6 +35,7 @@ type MarkdownTextProps = Partial<TextMessagePartProps> & {
   imageOrigins?: readonly string[] | undefined
 }
 
+const Interactive = createContext(false)
 const ImageOriginsContext = createContext<readonly string[] | undefined>(undefined)
 
 const isShallowEqual = (a: Record<string, unknown> | undefined, b: Record<string, unknown> | undefined) =>
@@ -71,9 +74,20 @@ const Mermaid = lazy<FC<SyntaxHighlighterProps>>(() =>
   ),
 )
 
+const originalCode = () => ({ default: ({ children }: { children: React.ReactNode }) => <>{children}</> })
+const ChartBlock = lazy(() => import("./chart-block").catch(originalCode))
+const WidgetBlock = lazy(() => import("./widget-block").catch(originalCode))
+
 function CodeBlock(props: SyntaxHighlighterProps) {
+  const interactive = useContext(Interactive)
+  const [enabled] = useFeature("widgets")
   const fallback = <PlainCode {...props} />
   const name = props.language.toLowerCase()
+  if (name === "chart" || name === "html-widget") {
+    if (!enabled || name === "html-widget" && !interactive) return fallback
+    const Block = name === "chart" ? ChartBlock : WidgetBlock
+    return <Suspense fallback={fallback}><Block code={props.code}>{fallback}</Block></Suspense>
+  }
   if (!name || name === "text" || name === "plaintext") return fallback
   return (
     <Suspense fallback={fallback}>
@@ -107,7 +121,7 @@ function useMathPlugins() {
   return hasMath ? plugins : undefined
 }
 
-const MarkdownTextImpl: FC<MarkdownTextProps> = ({ components, componentsByLanguage, imageOrigins }) => {
+const MarkdownTextImpl: FC<MarkdownTextProps> = ({ components, componentsByLanguage, imageOrigins, interactive = false }) => {
   const math = useMathPlugins()
   // 错误提示出现时同步展示已收到的正文。defer 在同一渲染器挂载期间不能改变。
   const incomplete = useAuiState(s => s.optional.part?.status.type === "incomplete")
@@ -122,7 +136,7 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({ components, componentsByLangu
   }, [stableComponents])
 
   return (
-    <ImageOriginsContext.Provider value={imageOrigins}>
+    <Interactive value={interactive}><ImageOriginsContext.Provider value={imageOrigins}>
       <MarkdownTextPrimitive
         remarkPlugins={math ? [remarkGfm, ...math.remarkPlugins] : [remarkGfm]}
         rehypePlugins={math?.rehypePlugins}
@@ -131,11 +145,11 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({ components, componentsByLangu
         className="aui-md min-w-0"
         components={markdownComponents}
         componentsByLanguage={stableComponentsByLanguage}
-        key={incomplete ? "incomplete" : "normal"}
-        smooth={!incomplete}
-        defer={!incomplete}
+        key={incomplete || interactive ? "plain" : "normal"}
+        smooth={!incomplete && !interactive}
+        defer={!incomplete && !interactive}
       />
-    </ImageOriginsContext.Provider>
+    </ImageOriginsContext.Provider></Interactive>
   )
 }
 

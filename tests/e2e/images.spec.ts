@@ -238,6 +238,9 @@ for (const saved of [true, false]) {
     await expect(image).toBeVisible()
     await expect(image).toHaveAttribute("src", saved ? "data:image/png;base64," + png : url)
     await expect(notice).toHaveCount(saved ? 0 : 1)
+    await image.click()
+    await expect(page.getByRole("button", { name: "编辑区域" })).toHaveCount(saved ? 1 : 0)
+    await page.getByRole("button", { name: "关闭图片预览" }).click()
     expect(downloads[0].resourceType()).toBe("fetch")
     for (const download of downloads) {
       expect(download.headers()).not.toHaveProperty("authorization")

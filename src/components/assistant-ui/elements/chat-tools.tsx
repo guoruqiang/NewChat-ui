@@ -1,7 +1,7 @@
 import { localLabel, useT } from "@/i18n"
 import { lazy, Suspense, useState } from "react"
 import { useAuiEvent } from "@assistant-ui/react"
-import { CodeXmlIcon, BriefcaseBusinessIcon, MessageSquareIcon, CalculatorIcon, CheckIcon, GlobeIcon, ImageIcon, PencilIcon, XIcon } from "lucide-react"
+import { BookOpenIcon, CodeXmlIcon, BriefcaseBusinessIcon, MessageSquareIcon, CalculatorIcon, CheckIcon, GlobeIcon, ImageIcon, PencilIcon, XIcon } from "lucide-react"
 import {
   DropdownMenuCheckboxItem, DropdownMenuGroup, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuLabel, DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu"
@@ -44,10 +44,15 @@ export function ModeItems() {
 export function ToolItems() {
   const t = useT()
   const { required, enabled, choose } = useTools()
+  const { research, canResearch, toggleResearch, searchLabel } = useTaskMode()
   const keys = (Object.keys(modes) as (keyof typeof modes)[]).filter(key => enabled[key])
   if (!keys.length) return null
   return (
     <DropdownMenuGroup>
+      {canResearch && <DropdownMenuCheckboxItem className="min-h-9 gap-2.5 rounded-lg pl-3"
+        checked={research} closeOnClick onCheckedChange={toggleResearch}>
+        <BookOpenIcon />{t("深度研究")}<span className="text-muted-foreground text-xs">{t(searchLabel)}</span>
+      </DropdownMenuCheckboxItem>}
       <DropdownMenuSeparator />
       <DropdownMenuLabel className="px-3">{t("本次必用")}{keys.length > 1 && t(" · 可多选")}</DropdownMenuLabel>
       {keys.map(key => {
@@ -72,7 +77,7 @@ export function ComposerMode() {
   const [editing, edit] = useState(false)
   const mode = useTaskMode()
   const [agents] = useFeature("agents")
-  if (!required.length && !current && !mode.selected) return null
+  if (!required.length && !current && !mode.selected && !mode.research) return null
   return (
     <div className="flex flex-wrap items-center gap-2 px-2 py-1 text-sm">
       {current && <button type="button" className="bg-muted flex max-w-full items-center gap-1 rounded-full px-3 py-1"
@@ -80,7 +85,11 @@ export function ComposerMode() {
         <span className="truncate">{current.name}{current.review ? t(" · 核对后启用资料") : ""}</span>
         <PencilIcon className="size-3.5 shrink-0" />
       </button>}
-      {mode.selected && <button type="button" aria-label={mode.running ? t("请先停止当前回复再切换模式。") : t("返回聊天")}
+      {mode.research && <button type="button" aria-label={t("取消深度研究")} aria-pressed="true" aria-description={t(mode.searchLabel)} onClick={mode.toggleResearch}
+        className="flex items-center gap-1 rounded-full bg-blue-500/10 px-3 py-1 text-blue-600 dark:text-blue-300">
+        <BookOpenIcon className="size-4" />{t("深度研究")} · {t(mode.searchLabel)}<XIcon className="size-3.5" />
+      </button>}
+      {!mode.research && mode.selected && <button type="button" aria-label={mode.running ? t("请先停止当前回复再切换模式。") : t("返回聊天")}
         title={mode.running ? t("请先停止当前回复再切换模式。") : t("返回聊天")} aria-disabled={mode.running}
         onClick={mode.clear}
         className="flex items-center gap-1 rounded-full bg-blue-500/10 px-3 py-1 text-blue-600 dark:text-blue-300">
@@ -95,7 +104,7 @@ export function ComposerMode() {
           <Icon className="size-4" />{t(title)}<XIcon className="size-3.5" />
         </button>
       })}
-      {mode.selected && !mode.running && <span className="text-muted-foreground text-xs">
+      {(mode.research || mode.selected) && !mode.running && <span className="text-muted-foreground text-xs">
         {agents ? t("分工会额外消耗额度") : t("多轮执行会额外消耗额度")}
       </span>}
       {editing && current && <Suspense><ProjectDialog project={current} onClose={() => edit(false)} /></Suspense>}

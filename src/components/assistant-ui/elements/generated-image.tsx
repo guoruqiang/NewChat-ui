@@ -1,15 +1,18 @@
 import { useT } from "@/i18n"
-import { useAuiState } from "@assistant-ui/react"
+import { useAui, useAuiState } from "@assistant-ui/react"
 import { previewNotice, previewUrls } from "@/lib/api/image-preview"
 import { getSession } from "@/lib/api/session"
 import { Image } from "./image"
 
 function Picture({ image, remote }: { image: string; remote?: boolean }) {
   const t = useT()
+  const query = useAui().part.query
+  const message = useAuiState(s => s.message.id)
+  const imageId = !remote && query?.type === "index" ? message + ":" + query.index : undefined
   return (
     <div className="my-3 max-w-md">
       <Image.Root>
-        <Image.Zoom src={image} alt={t("生成的图像")}>
+        <Image.Zoom imageId={imageId} src={image} alt={t("生成的图像")}>
           <Image.Preview src={image} alt={t("生成的图像")} referrerPolicy="no-referrer" />
         </Image.Zoom>
         {remote

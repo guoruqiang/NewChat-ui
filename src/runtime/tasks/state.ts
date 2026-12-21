@@ -29,6 +29,7 @@ export type TaskEvent = {
   callId?: string; stepId?: string; text?: string; scope?: string
 }
 export type TaskInput = {
+  preset?: "research"
   target?: ArtifactRef
   revision?: Revision
   persistent?: boolean
@@ -37,6 +38,7 @@ export type TaskInput = {
   messages: readonly ThreadMessage[]; project?: Project; temporary: boolean
 }
 export type TaskState = {
+  preset?: "research"
   id: string; mode: TaskMode; account: string; keyId: string; threadId: string; messageId: string
   parentId: string; projectId?: string; files: string[]; model: string; effort?: string; protocol: "chat" | "responses"
   enabled: NonNullable<ChatRequest["enabledTools"]>; required: NonNullable<ChatRequest["requiredTools"]>
@@ -54,7 +56,7 @@ export function initialState(input: TaskInput): TaskState {
   const started = Date.now()
   return {
     id: crypto.randomUUID(), mode, target: input.target, temporary: input.temporary, messageId, threadId, started,
-    partial: !!input.revision,
+    preset: input.preset, partial: !!input.revision,
     account: session.accountId, keyId: session.keyId ?? session.accountId, projectId: project?.id,
     parentId: messages.at(-1)?.id ?? "",
     files: [
