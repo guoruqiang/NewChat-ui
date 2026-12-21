@@ -10,7 +10,7 @@ import { mono } from "./surfaces"
 import { TaskCard } from "./task-card"
 import { phases } from "./agent-plan"
 
-function NestedMessage() {
+export function NestedMessage() {
   const t = useT()
   const role = useAuiState(s => s.message.role)
   return <MessagePrimitive.Root data-slot="aui_task-transcript-message" data-role={role}

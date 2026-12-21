@@ -2,6 +2,8 @@
 
 ## assistant-ui
 
+第三版右侧栏（src/components/layout/side-panel/）的子智能体行和来源列表样式改自 @assistant-ui/react@0.15.42 标签中 elements 下的 subagent-list.tsx 和 sources.tsx。不加载网站图标。
+
 编程审查取自只读版本 8c72a53f1 下的 `packages/ui/src/components/react/assistant-ui/elements/file-tree.tsx`、`reviewable-diff.tsx` 和 `code-diff.tsx` 的行类型，位于 `src/features/artifacts/code/`。复用文件树和差异展示，接入文件级决定、撤销、双语与本机保存。
 
 成果卡与工作区改自本机只读版本 8c72a53f1 的 `packages/ui/src/components/react/assistant-ui/elements/artifact-card.tsx` 和 `canvas-split.tsx`。沿用卡片、文档标题栏、正文和分栏外壳，接入本机版本存储、下载、编辑和双语界面。

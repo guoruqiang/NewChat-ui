@@ -1,5 +1,6 @@
 import { ArtifactCards } from "@/features/artifacts/cards"
-import { useState } from "react"
+import { useContext, useState } from "react"
+import { SidePanelContext } from "@/components/layout/artifact-context"
 import { useAui, useAuiState } from "@assistant-ui/react"
 import { number, useT, type Phrase } from "@/i18n"
 import { activity } from "@/i18n/notices"
@@ -23,6 +24,7 @@ const labels = {
 export default function TaskActivity({ data }: { data: unknown }) {
   const t = useT()
   const aui = useAui()
+  const showPanel = useContext(SidePanelContext)
   const [open, setOpen] = useState(false)
   const active = useAuiState(s => s.message.status?.type === "running")
   const task = data as TaskState
@@ -34,7 +36,11 @@ export default function TaskActivity({ data }: { data: unknown }) {
   const current = running && steps.find(s => s.phase === "running")?.title
   const entries: RunActivityEntry[] = []
   if (steps.length) entries.push({ id: "plan", kind: "commentary", label: "", content: <AgentPlan steps={steps} running={running} /> })
-  if (task.agents.length) entries.push({ id: "agents", kind: "tool", label: "", content: <AgentStatus task={task} /> })
+  if (task.agents.length) entries.push({ id: "agents", kind: "tool", label: "", content: <>
+    <AgentStatus task={task} />
+    <button type="button" className="text-muted-foreground mt-2 text-xs hover:underline"
+      onClick={() => showPanel(task.id)}>{t("在右侧栏查看")}</button>
+  </> })
   for (const [index, event] of events.entries()) {
     const id = String(index)
     if (event.kind === "note" && event.text) {

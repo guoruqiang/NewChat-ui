@@ -1,11 +1,11 @@
 import { useT } from "@/i18n"
-import { ArtifactContext, type OpenFile } from "./artifact-context"
+import { ArtifactContext, SidePanelContext, type OpenFile } from "./artifact-context"
 import { getAccountId } from "@/lib/api/session"
 import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react"
 import { useAui, useAuiState } from "@assistant-ui/react"
 import type { DialogRootActions } from "@base-ui/react/dialog"
 import { useMediaQuery } from "@base-ui/react/unstable-use-media-query"
-import { MenuIcon, MessageSquareDashedIcon, PanelLeftIcon, SearchIcon } from "lucide-react"
+import { MenuIcon, MessageSquareDashedIcon, PanelLeftIcon, PanelRightIcon, SearchIcon } from "lucide-react"
 import {
   ThreadList,
   ThreadListActions,
@@ -31,6 +31,9 @@ type CloneThreadShellProps = {
 }
 
 const Workspace = lazy(() => import("@/features/artifacts/workspace"))
+const SidePanel = lazy(() => import("./side-panel"))
+const panelKey = "new-api-chat:side-panel"
+const expanded = new Set<string>()
 const sidebarKey = "new-api-chat:sidebar"
 
 export function CloneThreadShell({ children, signedIn, temporary, onTemporary }: CloneThreadShellProps) {
@@ -52,6 +55,32 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
   const threadId = useAuiState(s => s.threads.threadItems.find(i => i.id === s.threads.mainThreadId)?.remoteId ?? s.threads.mainThreadId)
   const [target, setTarget] = useState<OpenFile>()
   const selectedFile = target?.threadId === threadId ? target.file : undefined
+  const hasMessages = useAuiState(s => !s.thread.isEmpty)
+  const [panel, setPanel] = useState<{ taskId?: string } | undefined>(() =>
+    !mobile && localStorage.getItem(panelKey) === "open" ? {} : undefined)
+  const showPanel = signedIn && hasMessages && !!panel && !selectedFile
+  const covered = mobile && (!!selectedFile || showPanel)
+  useEffect(() => {
+    if (mobile || !signedIn) return
+    return aui.subscribe(() => {
+      const item = aui.threads.item("main").getState()
+      const id = item.remoteId ?? item.id
+      if (!expanded.has(id) && aui.thread.getState().tasks.length) {
+        expanded.add(id)
+        setPanel({})
+      }
+    })
+  }, [aui, mobile, signedIn])
+  function openPanel(taskId?: string) {
+    if (!mobile) localStorage.setItem(panelKey, "open")
+    setTarget(undefined)
+    setPanel({ taskId })
+  }
+  function closePanel() {
+    if (!mobile) localStorage.setItem(panelKey, "closed")
+    setPanel(undefined)
+    requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-panel-toggle]")?.focus())
+  }
   const origin = useRef<HTMLElement | null>(null)
   const [drafts] = useState(() => new Map<string, { version: number; text: string }>())
   useEffect(() => {
@@ -96,6 +125,7 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
   }
 
   return (
+    <SidePanelContext.Provider value={openPanel}>
     <ArtifactContext.Provider value={openFile}>
     <div className="chat-shell relative flex h-dvh w-full overflow-hidden">
       {!temporary && <>
@@ -162,7 +192,7 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
         </aside>
 
         {mobile && <Sheet actionsRef={drawer}>
-          <div inert={!!selectedFile} className="absolute top-2 left-2 z-20 md:hidden">
+          <div inert={covered} className="absolute top-2 left-2 z-20 md:hidden">
             <SheetTrigger
               render={
                 <Button variant="ghost" size="icon" className="bg-background/70 size-8">
@@ -182,14 +212,21 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
         </Sheet>}
       </>}
 
-      <main inert={!!selectedFile && mobile} className="relative min-w-0 flex-1 overflow-hidden">
+      <main inert={covered} className="relative min-w-0 flex-1 overflow-hidden">
+        <div className="absolute top-2 right-3 z-10 flex items-center gap-1">
+        {signedIn && hasMessages && <Button variant="ghost" size="icon" data-panel-toggle
+          aria-label={t("右侧栏")} title={t("右侧栏")} aria-expanded={showPanel} className="size-9 rounded-full"
+          onClick={() => showPanel ? closePanel() : openPanel()}>
+          <PanelRightIcon className="size-[18px]" />
+        </Button>}
         {onTemporary && (
           <Button variant="ghost" aria-label={temporary ? t("退出临时聊天") : t("临时聊天")}
             title={busy ? t("请先结束当前操作") : temporary ? t("退出后清除临时消息") : t("临时聊天不写入本机历史")}
-            disabled={busy} onClick={onTemporary} className="absolute top-2 right-3 z-10 h-9 rounded-full px-2">
+            disabled={busy} onClick={onTemporary} className="h-9 rounded-full px-2">
             <MessageSquareDashedIcon className="size-[18px]" />{temporary && t("退出临时聊天")}
           </Button>
         )}
+        </div>
         {!signedIn && (
           <Button className="absolute top-2 right-3 z-10 rounded-full px-4" onClick={login} aria-haspopup="dialog">
             {t("登录")}
@@ -197,6 +234,9 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
         )}
         <LoginContext.Provider value={login}>{children}</LoginContext.Provider>
       </main>
+      {showPanel && account && <Suspense fallback={null}>
+        <SidePanel key={threadId} scope={{ account, threadId, temporary }} target={panel} close={closePanel} />
+      </Suspense>}
       {selectedFile && account && <Suspense fallback={null}>
         <Workspace key={selectedFile.id} scope={{ account, threadId, temporary }} file={selectedFile}
           drafts={drafts} close={closeFile} />
@@ -204,5 +244,6 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
       {loginOpen && <LoginDialog draft={aui.composer.getState().text} onClose={() => setLoginOpen(false)} />}
     </div>
     </ArtifactContext.Provider>
+    </SidePanelContext.Provider>
   )
 }
