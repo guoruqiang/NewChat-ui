@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest"
-import { call, deferred, mockTurns, spawn, taskInput, turn, wait } from "@/test/tasks"
+import { add, call, deferred, mockTurns, spawn, taskInput, turn, wait } from "@/test/tasks"
 import { Task } from "./engine"
 import { contextHistory } from "../context"
 
@@ -149,3 +149,82 @@ for (const protocol of ["responses", "chat"] as const) {
     expect(JSON.stringify(JSON.parse(requests[1]).tools)).not.toContain("web_run")
   })
 }
+
+// 按顺序返回模型回复。Promise 项在测试释放前保持在途，便于在请求之间补充或撤销。
+function scripted(...replies: (Response | Promise<Response>)[]) {
+  const bodies: string[] = []
+  vi.stubGlobal("fetch", vi.fn((_url, init: RequestInit) => {
+    bodies.push(String(init.body))
+    const next = replies.shift()
+    if (!next) throw new Error("意外模型调用")
+    return Promise.resolve(next)
+  }))
+  return bodies
+}
+const declared = (raw: string) => JSON.stringify(JSON.parse(raw).tools ?? [])
+
+test.each([
+  "不仅附件，还要联网查最新数据", "你判断一下要不要联网搜索", "如果附件不够，可以联网补充", "附件里没有的，再搜索一下",
+  "可以只用附件吗？", "不要联网吗？", "there is no web source in the attachment, please search",
+  "Don't limit to attachments, search the web too.",
+])("问句、条件句和相反说法「%s」只转交模型，不改变权限", async text => {
+  const input = await taskInput()
+  const hold = deferred<Response>()
+  const bodies = scripted(hold.promise, turn("responses", "按要求处理"))
+  const task = new Task(input, () => {})
+  const run = task.run()
+  await vi.waitFor(() => expect(bodies).toHaveLength(1))
+  expect(task.interaction.supplement(text)).toBe(true)
+  expect(task.state.denied).toEqual([])
+  expect(task.state.limits ?? []).toEqual([])
+  hold.resolve(turn("responses", [add]))
+  await run
+  expect(bodies[1]).toContain(JSON.stringify(text).slice(1, -1))
+  expect(declared(bodies[1])).toContain("web_run")
+})
+
+test.each([
+  ["只采用附件，不再联网", ["project", "web_search"]], ["后续只用附件。", ["project", "web_search"]],
+  ["不要再联网了", ["web_search"]], ["Do not use the web.", ["web_search"]], ["Only use the attachments", ["project", "web_search"]],
+])("明确的限定「%s」生效并可撤销", async (text, scopes) => {
+  const input = await taskInput()
+  const first = deferred<Response>()
+  const second = deferred<Response>()
+  const bodies = scripted(first.promise, second.promise, turn("responses", "已恢复联网"))
+  const task = new Task(input, () => {})
+  const run = task.run()
+  await vi.waitFor(() => expect(bodies).toHaveLength(1))
+  expect(task.interaction.supplement(text)).toBe(true)
+  expect(task.state.denied).toEqual(scopes)
+  expect(task.state.limits).toEqual(scopes)
+  first.resolve(turn("responses", [call("calculate", "c1", { a: 1, b: 2, operation: "add" })]))
+  await vi.waitFor(() => expect(bodies).toHaveLength(2))
+  expect(declared(bodies[1])).not.toContain("web_run")
+  expect(task.interaction.lift()).toBe(true)
+  expect(task.interaction.lift()).toBe(false)
+  expect(task.state.denied).toEqual([])
+  expect(task.state.events.at(-1)?.kind).toBe("lift")
+  second.resolve(turn("responses", [call("calculate", "c2", { a: 2, b: 3, operation: "add" })]))
+  await run
+  expect(bodies).toHaveLength(3)
+  expect(bodies[2]).toContain("用户撤销了按补充内容识别的限定")
+  expect(declared(bodies[2])).toContain("web_run")
+})
+
+test("确认卡上的明确拒绝不随撤销解除", async () => {
+  const input = await taskInput()
+  const hold = deferred<Response>()
+  const bodies = scripted(turn("responses", [ask]), hold.promise, turn("responses", "收到"))
+  const task = new Task(input, () => {})
+  const run = task.run()
+  await vi.waitFor(() => expect(task.state.phase).toBe("input"))
+  expect(task.interaction.answer("ask", false)).toBe(true)
+  await vi.waitFor(() => expect(bodies).toHaveLength(2))
+  expect(task.interaction.supplement("不要再联网了")).toBe(true)
+  expect(task.state.limits ?? []).toEqual([])
+  expect(task.interaction.lift()).toBe(false)
+  expect(task.state.denied).toEqual(["web_search"])
+  hold.resolve(turn("responses", [call("calculate", "c", { a: 1, b: 1, operation: "add" })]))
+  await run
+  expect(declared(bodies[2])).not.toContain("web_run")
+})

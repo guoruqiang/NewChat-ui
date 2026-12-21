@@ -99,7 +99,7 @@ export class Scheduler {
     }
     let resolve!: () => void
     const done = new Promise<void>(complete => { resolve = complete })
-    agent.inputs = this.state.events.flatMap(e => e.kind === "supplement" && e.text ? [e.text] : [])
+    agent.inputs = this.state.events.flatMap(e => (e.kind === "supplement" || e.kind === "lift") && e.text ? [e.text] : [])
     const job: Job = { agent, controller: new AbortController(), web: args.web === true,
       pending: [...agent.inputs], delivered: false, done, resolve }
     this.jobs.set(id, job)

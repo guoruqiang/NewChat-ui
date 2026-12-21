@@ -128,6 +128,8 @@ export class Task {
         // store:false 会逐轮重发历史。当范围缩到附件时，舍弃可能含项目原文的回放和旧工具结果。
         // 对两种协议都保留其已编码的本轮问题、用户助手设置、最近限制和确实完成的调用编号。
         const project = this.input.project
+        // 撤销后可按原范围重新读取资料。再次限定时重新清理此后读入的内容。
+        if (!state.denied.includes("project")) restricted = false
         const priorSources = project && !project.review || this.extra.some(p => p.type === "source") ||
           state.calls.some(c => c.name === "web_run" && c.phase === "completed")
         if (!restricted && priorSources && state.denied.includes("project")) {
@@ -135,7 +137,7 @@ export class Task {
           if (!current || request.messages.at(-1)?.role !== "user") throw new ApiError("server", scopeError)
           const settings = request.messages.flatMap((m, i) =>
             m.role === "system" && !(i === 0 && m.content === project?.instructions) ? [wire[i + 1]] : [])
-          const constraints = state.events.filter(e => e.kind === "supplement" || e.kind === "answer").map(e => e.text)
+          const constraints = state.events.filter(e => e.kind === "supplement" || e.kind === "lift" || e.kind === "answer").map(e => e.text)
           const completed = state.calls.filter(c => c.phase === "completed").map(c => c.id)
           const content = "后续只采用本次附件。忽略此前项目资料和分析，按新范围核对。已完成的操作不要重复执行。\n" +
             JSON.stringify({ constraints, completed })

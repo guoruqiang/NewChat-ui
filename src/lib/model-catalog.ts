@@ -25,7 +25,7 @@ function load(key: string): CatalogModel[] {
       return (models as CatalogModel[]).map(model => ({
         ...model,
         ...modelParameters(model),
-        vendor: model.edited || model.manual ? model.vendor : vendorOf(model.id, model.vendor),
+        vendor: model.edited || model.manual ? model.vendor : getModelInfo(model.id).vendor,
         vision: model.edited || model.manual ? model.vision : getModelInfo(model.id).vision,
       }))
     }
@@ -134,11 +134,23 @@ export function modelCatalog(session: Session) {
   return catalog
 }
 
+// 只列出本站支持的系列和用户手动添加的模型。其余模型留在缓存中但不显示，也不受过滤开关影响。
+export function shownModel(model: CatalogModel) {
+  return !!model.manual || !!vendorOf(model.id)
+}
+
 export function useModelCatalog(session: Session) {
   const catalog = modelCatalog(session)
   const state = useSyncExternalStore(catalog.subscribe, catalog.snapshot)
   useEffect(() => catalog.start(), [catalog])
   // 从完整目录派生列表，调整过滤时不改动逐项设置，也不需要重新请求接口。
-  const visibleModels = state.models.filter(model => matchesModelFilters(model.id, state.filters))
-  return { ...state, visibleModels, setFilters: catalog.setFilters, save: catalog.save, refresh: catalog.refresh }
+  const models = state.models.filter(shownModel)
+  const visibleModels = models.filter(model => matchesModelFilters(model.id, state.filters))
+  // 设置页只编辑可见部分，保存时把隐藏的模型原样放回。手动添加了同名 ID 时以手动项为准，避免缓存出现重复项。
+  const save = (next: CatalogModel[]) => {
+    const ids = new Set(next.map(model => model.id))
+    catalog.save([...next, ...state.models.filter(model => !shownModel(model) && !ids.has(model.id))])
+  }
+  const unsupported = state.models.length - models.length
+  return { ...state, models, visibleModels, unsupported, setFilters: catalog.setFilters, save, refresh: catalog.refresh }
 }

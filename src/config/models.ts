@@ -9,6 +9,15 @@ const models: Omit<ModelInfo, "vision">[] = [
   { id: "deepseek-reasoner", label: "DeepSeek Reasoner", vendor: "DeepSeek" },
 ];
 
+// 厂商按模型 ID 的系列判断，不采用接口返回的 owned_by（常为渠道名）。
+// Claude 需要 Anthropic 接口，适配前与未识别的系列一起隐藏。
+const families = [
+  { vendor: "OpenAI", pattern: /(?:^|\/)gpt-/i },
+  { vendor: "Gemini", pattern: /(?:^|\/)gemini-/i },
+  { vendor: "DeepSeek", pattern: /(?:^|\/)deepseek(?:$|-)/i },
+];
+export const supportedVendors = families.map(family => family.vendor);
+
 // P2 中两个 Astra 代表模型均接受四档强度和自定义温度。其他型号的未测组合沿用原行为。
 const levels = ["low", "medium", "high", "xhigh"];
 // 仅用于本机发送前提醒。P5 未给出任何模型的精确上限。
@@ -28,9 +37,9 @@ export function modelVendor(value: string) {
   return vendor.toLowerCase() === "openai" ? "OpenAI" : vendor || "其他";
 }
 
-// New API 常把渠道名（如 newapi）填进 owned_by。GPT 系列一律归到 OpenAI，避免同一厂商分成两组。
-export function vendorOf(id: string, ownedBy: string) {
-  return gptVersion(id) ? "OpenAI" : modelVendor(ownedBy);
+// 不属于以上系列时返回空，调用方据此隐藏。用户手动添加或编辑过的模型保留自己的厂商名。
+export function vendorOf(id: string) {
+  return families.find(family => family.pattern.test(id))?.vendor ?? "";
 }
 
 export function gptVersion(id: string) {
@@ -54,14 +63,14 @@ export function matchesModelFilters(id: string, filters: ModelFilters) {
   return !version || !filters.minimumGpt || compareVersions(version, filters.minimumGpt) >= 0;
 }
 
-export function getModelInfo(id: string, ownedBy = "其他"): ModelInfo {
+export function getModelInfo(id: string): ModelInfo {
   const model = models.find((item) => item.id === id);
   const version = gptVersion(id);
   const gptVision = !!version && (compareVersions(version, "4.1") >= 0 || /(?:^|\/)gpt-4o/i.test(id));
   return {
     id,
     label: model?.label ?? id,
-    vendor: model?.vendor ?? vendorOf(id, ownedBy),
+    vendor: model?.vendor ?? vendorOf(id),
     vision: gptVision || !site.visionModels.size || site.visionModels.has(id),
     ...modelParameters(model),
   };

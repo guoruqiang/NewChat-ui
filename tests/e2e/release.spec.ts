@@ -243,3 +243,35 @@ test("普通对话的 Markdown 与备份均遮盖历史标题、凭据和认证�
     expect(content).not.toMatch(/sk-old|mock\.secret|mock-secure|sk-browser-test/)
   }
 })
+
+test("站点关闭工作和编程后，加号菜单和通用设置都不再提供入口，普通问答不受影响", async ({ page, api }) => {
+  await page.route("**/config.json", route => route.fulfill({ json: {
+    ...testConfig, features: { work: false, code: false, agents: false, office: false },
+  } }))
+  await setup(page, 1280, "light", "")
+  const menu = await openComposerMenu(page)
+  for (const mode of ["工作", "编程"]) await expect(menu.getByRole("menuitemradio", { name: mode, exact: true })).toHaveCount(0)
+  await menu.getByRole("menuitem", { name: "对话设置" }).click()
+  const settings = await selectCategory(page, "通用")
+  for (const flag of ["工作模式", "编程模式", "子智能体", "办公文件导出"]) await expect(settings.getByRole("button", { name: new RegExp("^" + flag + "，") })).toHaveCount(0)
+  await button(settings, "关闭").click()
+  await ask(page, "普通问题")
+  await waitForSavedReply(page, "这是模拟回答。")
+  expect(api.chats).toHaveLength(1)
+  expect(api.chats[0]).not.toMatch(/update_plan|spawn_agent|request_user_input/)
+})
+
+test("模型按 ID 分为 OpenAI、Gemini、DeepSeek 三组，不按渠道名，其他系列不显示", async ({ page }) => {
+  await page.route(site.apiBase + "/v1/models", route => route.fulfill({ json: { data: [
+    site.defaultModel, "gemini-4-hydrogen", "gemini-4-neon", "deepseek-v4-flash", "deepseek-chat",
+    "claude-sonnet-5", "qwen-max", "glm-5",
+  ].map(id => ({ id, owned_by: id.startsWith("gemini") ? "sub2api" : "newapi" })) } }))
+  await setup(page, 1280, "light", "")
+  await page.getByRole("combobox").click()
+  await expect(page.getByRole("listbox").getByRole("group")).toHaveCount(3)
+  await expect(page.getByRole("group", { name: "OpenAI", exact: true }).getByRole("option")).toHaveText(["GPT-6.3 Astra"])
+  await expect(page.getByRole("group", { name: "Gemini", exact: true }).getByRole("option")).toHaveText(["gemini-4-hydrogen", "gemini-4-neon"])
+  await expect(page.getByRole("group", { name: "DeepSeek", exact: true }).getByRole("option")).toHaveText(["deepseek-v4-flash", "DeepSeek Chat"])
+  for (const hidden of ["claude-sonnet-5", "qwen-max", "glm-5", "newapi", "sub2api"]) await expect(page.getByText(hidden)).toHaveCount(0)
+  await shot(page, "review/model-groups-1280-light")
+})

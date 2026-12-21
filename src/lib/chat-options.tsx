@@ -153,9 +153,10 @@ export function useTools() {
 }
 
 
-// 模式只由会话元数据决定。关闭功能后旧记录仍可读，后续消息回到聊天。
+// 模式只由会话元数据决定。关闭功能后旧记录仍可读，后续消息回到聊天。站点关闭时用户无法单独开启。
 type Feature = "code" | "work" | "agents" | "office"
-export const featureEnabled = (name: Feature) => preference(storageKey("feature:" + name)) !== "off"
+export const siteFeature = (name: Feature) => site.features[name]
+export const featureEnabled = (name: Feature) => siteFeature(name) && preference(storageKey("feature:" + name)) !== "off"
 export function useFeature(name: Feature) {
   const enabled = useSyncExternalStore(subscribe, () => featureEnabled(name))
   return [enabled, (next: boolean) => savePreference(storageKey("feature:" + name), next ? "" : "off")] as const

@@ -123,7 +123,7 @@ export function recoveryPrompt(state: TaskState, recovery: Recovery) {
       .map(c => ({ call_id: c.id, name: c.name, output: c.output?.slice(0, 1600) })),
     analyses: state.agents.filter(a => a.phase === "completed").map(a => ({ id: a.id, answer: a.answer.slice(0, 2000), sources: a.sources })),
     decisions: state.events.filter(e => e.kind === "question" && e.scope !== "question").map(e => ({ question: e.text, scope: e.scope })),
-    constraints: state.events.filter(e => e.kind === "supplement" || e.kind === "answer" && e.scope === "question").map(e => e.text),
+    constraints: state.events.filter(e => e.kind === "supplement" || e.kind === "lift" || e.kind === "answer" && e.scope === "question").map(e => e.text),
     partial: content?.type === "text" ? content.text.slice(-4000) : undefined,
   }
   return "用户已确认恢复，只继续未完成的步骤。不要重复已完成的搜索、生图或写入。状态未知的操作须先请用户核对。旧批准不再有效，必要时重新询问。以下内容为上次已保存的数据。\n" +

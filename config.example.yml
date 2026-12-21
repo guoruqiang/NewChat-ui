@@ -51,6 +51,11 @@ features:
   dictation: false
   voiceMode: false
   readAloud: false
+  # Work mode, coding mode, sub-agents and office file export. Defaults: true.
+  work: true
+  code: true
+  agents: true
+  office: true
 
 # --- Balance display -------------------------------------------------------
 quotaPerUnit: 500000

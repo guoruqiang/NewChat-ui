@@ -778,6 +778,11 @@ export const zhCN = [
   "{done}/1 步",
   "资料范围已变化，请按当前范围重新核对。",
   "资料已超出用户限定的范围，未采用此项结果。",
+  "已按你的补充限定：只用本次附件，不再联网。",
+  "已按你的补充限定：不再联网。",
+  "撤销限定",
+  "已撤销限定",
+  "暂无支持的模型，本站目前支持 GPT、Gemini 和 DeepSeek 系列",
 ] as const
 
 export type Phrase = typeof zhCN[number]

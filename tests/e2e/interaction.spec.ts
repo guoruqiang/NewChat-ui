@@ -232,3 +232,39 @@ test("任务等待时更改语言保留答复和草稿，界面用英文，工�
     .toEqual(before.tools.find((t: { name: string }) => t.name === "update_plan"))
   expect(requests[1]).toContain("用户已拒绝，禁止执行该操作。材料已足够")
 })
+
+test("补充明确限定后显示当前限定，撤销后恢复联网声明；相反说法不加限定", async ({ page }) => {
+  const hold = latch()
+  const bodies: string[] = []
+  const step = call("calculate", "step", { operation: "add", a: 1, b: 2 })
+  await page.route(responses, async route => {
+    bodies.push(route.request().postData()!)
+    if (bodies.length === 1) {
+      await hold.ready
+      return route.fulfill(turn("responses", [step]))
+    }
+    if (bodies.length === 2) return route.fulfill(turn("responses", [call("calculate", "next", { operation: "add", a: 2, b: 2 })]))
+    return route.fulfill(turn("responses", "已按最新要求完成"))
+  })
+  await setup(page)
+  await ask(page, work)
+  await expect.poll(() => bodies.length).toBe(1)
+  const input = page.locator("[data-chat-input]")
+  await input.fill("不仅附件，还要联网查最新数据")
+  await page.getByRole("button", { name: "补充当前任务" }).click()
+  const limits = page.locator("[data-slot=task-limits]")
+  await expect(limits).toHaveCount(0)
+  await input.fill(addition)
+  await page.getByRole("button", { name: "补充当前任务" }).click()
+  await expect(limits).toContainText("已按你的补充限定：只用本次附件，不再联网。")
+  await shot(page, "review/limits-1280-light")
+  await limits.getByRole("button", { name: "撤销限定" }).click()
+  await expect(limits).toHaveCount(0)
+  await page.locator("[data-slot=run-activity]").getByRole("button").first().click()
+  await expect(page.getByText("已撤销限定", { exact: true })).toBeVisible()
+  hold.release()
+  await expect(page.getByText("已按最新要求完成")).toBeVisible()
+  const tools = (raw: string) => JSON.stringify(JSON.parse(raw).tools ?? [])
+  expect(tools(bodies[1])).toContain("web_run")
+  expect(bodies[1]).toContain("用户撤销了按补充内容识别的限定")
+})

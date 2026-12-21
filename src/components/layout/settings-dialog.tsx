@@ -16,7 +16,7 @@ import type { useBalance } from "@/features/account/use-balance"
 import { AssistantPicker } from "@/features/assistants/assistant-picker"
 import { ApiKeyForm } from "@/features/auth/api-key-dialog"
 import { OAuthKeyPicker } from "@/features/auth/oauth-key-picker"
-import { useFeature } from "@/lib/chat-options"
+import { siteFeature, useFeature } from "@/lib/chat-options"
 import type { Session } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { useChatHistory } from "@/runtime/use-chat-history"
@@ -79,16 +79,16 @@ function GeneralSettings() {
         choices={{ "zh-CN": "简体中文", en: "English" }}
         onChange={value => void setLanguage(value as Language).then(ok => setFailed(!ok))} />
       {failed && <p role="alert">{t("无法加载英文，请稍后重试。")}</p>}
-      <Choice label={t("工作模式")} value={work ? "on" : "off"} choices={{ on: t("开启"), off: t("停用") }}
-        onChange={value => setWork(value === "on")} />
-      <Choice label={t("编程模式")} value={code ? "on" : "off"} choices={{ on: t("开启"), off: t("停用") }}
-        onChange={value => setCode(value === "on")} />
-      <Choice label={t("子智能体")} value={agents ? "on" : "off"} choices={{ on: t("开启"), off: t("停用") }}
-        onChange={value => setAgents(value === "on")} />
-      <Choice label={t("办公文件导出")} value={office ? "on" : "off"} choices={{ on: t("开启"), off: t("停用") }}
-        onChange={value => setOffice(value === "on")} />
-      <p className="text-muted-foreground py-3 text-sm">{t("允许分工时，每个子智能体都会单独调用模型，最多同时运行 3 个。")}</p>
-      <p className="text-muted-foreground py-3 text-sm">{t("工作模式可多次调用模型，会额外消耗额度。关闭后，后续消息使用普通聊天。")}</p>
+      {siteFeature("work") && <Choice label={t("工作模式")} value={work ? "on" : "off"} choices={{ on: t("开启"), off: t("停用") }}
+        onChange={value => setWork(value === "on")} />}
+      {siteFeature("code") && <Choice label={t("编程模式")} value={code ? "on" : "off"} choices={{ on: t("开启"), off: t("停用") }}
+        onChange={value => setCode(value === "on")} />}
+      {siteFeature("agents") && <Choice label={t("子智能体")} value={agents ? "on" : "off"} choices={{ on: t("开启"), off: t("停用") }}
+        onChange={value => setAgents(value === "on")} />}
+      {siteFeature("office") && <Choice label={t("办公文件导出")} value={office ? "on" : "off"} choices={{ on: t("开启"), off: t("停用") }}
+        onChange={value => setOffice(value === "on")} />}
+      {siteFeature("agents") && <p className="text-muted-foreground py-3 text-sm">{t("允许分工时，每个子智能体都会单独调用模型，最多同时运行 3 个。")}</p>}
+      {siteFeature("work") && <p className="text-muted-foreground py-3 text-sm">{t("工作模式可多次调用模型，会额外消耗额度。关闭后，后续消息使用普通聊天。")}</p>}
     </div>
   )
 }

@@ -24,7 +24,7 @@ export type Agent = {
   sources: { url: string; title: string }[]; calls: Invocation[]; error?: string
 }
 export type TaskEvent = {
-  at: number; kind: "start" | "request" | "plan" | "call" | "result" | "note" | "end" | "supplement" | "answer" | "question"
+  at: number; kind: "start" | "request" | "plan" | "call" | "result" | "note" | "end" | "supplement" | "answer" | "question" | "lift"
   callId?: string; stepId?: string; text?: string; scope?: string
 }
 export type TaskInput = {
@@ -41,7 +41,8 @@ export type TaskState = {
   started: number; ended?: number; phase: Phase; requests: number; outputBytes: number
   target?: ArtifactRef; artifacts?: ArtifactRef[]
   temporary?: boolean; storageFailed?: boolean; readOnly?: boolean; resumedFrom?: string; scope?: string; uncertain?: string[]
-  question?: import("./interaction").Decision; denied: string[]; inFlight: number; finalRound?: boolean
+  // limits 是 denied 中由补充内容识别出的部分，界面显示并可撤销。
+  question?: import("./interaction").Decision; denied: string[]; limits?: string[]; inFlight: number; finalRound?: boolean
   steps: Step[]; calls: Invocation[]; events: TaskEvent[]; agents: Agent[]
 }
 

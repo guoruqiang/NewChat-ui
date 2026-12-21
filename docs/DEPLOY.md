@@ -87,6 +87,10 @@ docker compose ps
 | `features.dictation` | `false` | 开启中文语音输入，Docker 变量为 `CHAT_DICTATION` |
 | `features.voiceMode` | `false` | 显示禁用的语音模式按钮，Docker 变量为 `CHAT_VOICE_MODE` |
 | `features.readAloud` | `false` | 开启助手回答朗读，Docker 变量为 `CHAT_READ_ALOUD` |
+| `features.work` | `true` | 提供工作模式，Docker 变量为 `CHAT_WORK_MODE`。关闭后全站不再显示入口和设置项 |
+| `features.code` | `true` | 提供编程模式，Docker 变量为 `CHAT_CODE_MODE` |
+| `features.agents` | `true` | 允许工作和编程模式分派子智能体，Docker 变量为 `CHAT_AGENTS` |
+| `features.office` | `true` | 允许导出 DOCX、XLSX、PPTX，Docker 变量为 `CHAT_OFFICE_EXPORT` |
 | `quotaPerUnit` | `500000` | 与实例中的单位额度一致，必须为正数 |
 | `quotaDisplayType` | `USD` | 可选 `USD` 或 `CNY` |
 | `usdExchangeRate` | `1` | 以人民币显示时采用的换算率 |
@@ -128,7 +132,7 @@ docker compose ps
 }
 ```
 
-三个字段都使用 JSON 布尔值，省略的字段按 `false` 处理。静态站点保存后刷新页面。开发时在 `config.yml` 中修改 `features` 下的同名字段并重启开发服务器。Docker 中可逐项设置 `CHAT_DICTATION=true`、`CHAT_VOICE_MODE=true` 或 `CHAT_READ_ALOUD=true`。留空的变量沿用站点配置，显式填写 `false` 可关闭某一项。
+三个字段都使用 JSON 布尔值，省略的字段按 `false` 处理。工作、编程、子智能体和办公导出四项默认开启，用法相同，省略时按 `true` 处理。静态站点保存后刷新页面。开发时在 `config.yml` 中修改 `features` 下的同名字段并重启开发服务器。Docker 中可逐项设置 `CHAT_DICTATION=true`、`CHAT_VOICE_MODE=true` 或 `CHAT_READ_ALOUD=true`。留空的变量沿用站点配置，显式填写 `false` 可关闭某一项。
 
 - 空输入框中的麦克风使用浏览器的语音识别，下一次听写跟随界面语言使用普通话或美式英语。按需授权麦克风，停止后可修改草稿并手动发送。
 - 助手消息下的喇叭调用浏览器的语音合成，点击停止可结束朗读。浏览器不支持对应能力时隐藏该按钮。关闭功能时不注册对应的适配器。
@@ -255,7 +259,7 @@ sudo nginx -t && sudo nginx -s reload
 ## 6. 停用、备份与回退
 
 1. **先保存工作。** 通知在线用户等待任务结束或主动停止。下载重要的文件与原稿，在「设置 → 数据」导出全部对话。需要原件时勾选「包含原始文件」。备份含对话和文件内容，请妥善保管。临时聊天先手动下载文件。
-2. **优先在当前版本停用。** 在「设置 → 通用」可分别关闭工作模式、编程模式、子智能体和办公文件导出。开关保存在浏览器中，对后续使用生效。确认加号菜单中已无停用模式，发送普通问题只有原对话请求，历史成果可打开、复制和下载。这是用户端操作，不会替全部站点用户批量关停。
+2. **优先在当前版本停用。** 在「设置 → 通用」可分别关闭工作模式、编程模式、子智能体和办公文件导出。开关保存在浏览器中，对后续使用生效。确认加号菜单中已无停用模式，发送普通问题只有原对话请求，历史成果可打开、复制和下载。这是用户端操作，只影响当前浏览器。需要全站关停时，把站点配置的 `features.work`、`features.code`、`features.agents` 或 `features.office` 设为 `false`，Docker 中对应设置 `CHAT_WORK_MODE=false` 等变量后重启容器。关闭后入口和设置项均不再显示，已保存的成果仍可打开和下载。
 3. **静态站点回退。** 发布前保留上一版完整静态目录、相应公开配置和 Nginx 配置。回退时切回上一版完整目录，恢复原 `config.json`、站点响应头与控制台预设。执行 `nginx -t` 后重载。保留仍有旧页面引用的哈希资源，避免新旧入口与文件不配套。核对首页、配置、OAuth 回调、缺失资源 404 和普通流式问答。
 4. **Docker 回退。** 更新前记录正在运行的镜像摘要、端口、回调与公开配置。保留可用旧镜像。将 `NEW_CHAT_IMAGE` 改回已验证的固定版本或镜像摘要并恢复对应公开设置。使用已有镜像时执行 `docker compose up -d --pull never --force-recreate new-chat`，用 `docker compose ps` 核对健康状态、`/config.json` 和普通聊天。只写 `latest` 不能保证取到原镜像。
 5. **保留浏览器数据。** 维持原站点和接口身份，回退期间不要清空站点数据。旧版不能保证识别新增的任务、文件版本或审查决定，避免直接用旧版覆盖新记录。需要这些数据时在支持它们的版本重开或追加导入备份。导入不会恢复执行权限，重复导入会产生多份记录。旧版缓存清理脚本不会迁移历史数据。

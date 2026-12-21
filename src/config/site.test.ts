@@ -27,15 +27,22 @@ test("登录按钮名称默认为「使用 New API 登录」，可由配置修�
   expect(() => parseSite({ loginLabel: false }, origin)).toThrow("loginLabel")
 })
 
+const modes = { work: true, code: true, agents: true, office: true }
+
 test("语音开关可以分别启用，旧配置和未指定的开关默认关闭", () => {
-  expect(parseSite({}, origin).features).toEqual({ dictation: false, voiceMode: false, readAloud: false })
+  expect(parseSite({}, origin).features).toEqual({ dictation: false, voiceMode: false, readAloud: false, ...modes })
   expect(parseSite({ features: { readAloud: true } }, origin).features)
-    .toEqual({ dictation: false, voiceMode: false, readAloud: true })
+    .toEqual({ dictation: false, voiceMode: false, readAloud: true, ...modes })
   expect(parseSite({ features: { dictation: true, voiceMode: true, readAloud: false } }, origin).features)
-    .toEqual({ dictation: true, voiceMode: true, readAloud: false })
+    .toEqual({ dictation: true, voiceMode: true, readAloud: false, ...modes })
 })
 
-test.each([null, [], "true", { dictation: "true" }, { readAloud: null }, { voiceMode: 1 }])(
+test("工作、编程、子智能体和办公导出默认开启，站点可逐项关闭", () => {
+  expect(parseSite({ features: { work: false, office: false } }, origin).features)
+    .toMatchObject({ work: false, code: true, agents: true, office: false })
+})
+
+test.each([null, [], "true", { dictation: "true" }, { readAloud: null }, { voiceMode: 1 }, { work: "false" }, { agents: 0 }])(
   "拒绝格式错误的语音功能配置 %o", features => {
     expect(() => parseSite({ features }, origin)).toThrow("features")
   },

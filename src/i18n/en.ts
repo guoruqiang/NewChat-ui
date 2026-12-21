@@ -779,4 +779,9 @@ export default {
   "{done}/1 步": "{done}/1 step",
   "资料范围已变化，请按当前范围重新核对。": "The allowed sources changed. Check again using the current selection.",
   "资料已超出用户限定的范围，未采用此项结果。": "This result was excluded because the source is no longer allowed.",
+  "已按你的补充限定：只用本次附件，不再联网。": "Limited by your note: attachments only, no web search.",
+  "已按你的补充限定：不再联网。": "Limited by your note: no web search.",
+  "撤销限定": "Undo limit",
+  "已撤销限定": "Limit undone",
+  "暂无支持的模型，本站目前支持 GPT、Gemini 和 DeepSeek 系列": "No supported models. This site supports GPT, Gemini, and DeepSeek.",
 } satisfies Record<Phrase, string>

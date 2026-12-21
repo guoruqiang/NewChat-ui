@@ -300,7 +300,7 @@ test.describe("390 像素触屏", () => {
     const name = "田间调查" + "资料整理".repeat(14)
     const fileName = "样本" + "数据".repeat(36) + ".txt"
     await page.route(site.apiBase + "/v1/models", route => route.fulfill({
-      json: { data: Array.from({ length: 20 }, (_, n) => ({ id: "chat-" + "model-".repeat(16) + n, owned_by: name })) },
+      json: { data: Array.from({ length: 20 }, (_, n) => ({ id: "gpt-" + "model-".repeat(16) + n, owned_by: name })) },
     }))
     await page.goto(home)
     const selector = page.getByRole("combobox", { name: /当前模型/ })

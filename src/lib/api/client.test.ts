@@ -45,9 +45,9 @@ test("只保留可对话的 OpenAI 兼容模型，保留接口顺序并补全显
   const defaults = { sendTemperature: true, reasoningEfforts: ["low", "medium", "high", "xhigh"], contextLimit: 120000 };
   await expect(apiClient.listModels()).resolves.toEqual([
     { id: site.defaultModel, label: "GPT-6.3 Astra", vendor: "OpenAI", vision: true, ...defaults },
-    { id: "image-understanding", label: "image-understanding", vendor: "其他厂商", vision: false, ...defaults },
-    { id: "custom-chat", label: "custom-chat", vendor: "自定义", vision: false, ...defaults },
-    { id: "responses-only", label: "responses-only", vendor: "其他", vision: false, ...defaults },
+    { id: "image-understanding", label: "image-understanding", vendor: "", vision: false, ...defaults },
+    { id: "custom-chat", label: "custom-chat", vendor: "", vision: false, ...defaults },
+    { id: "responses-only", label: "responses-only", vendor: "", vision: false, ...defaults },
   ]);
 });
 

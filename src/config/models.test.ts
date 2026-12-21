@@ -12,13 +12,14 @@ test.each([
   ["deepseek-chat", "DeepSeek Chat", "DeepSeek", false],
   ["deepseek-reasoner", "DeepSeek Reasoner", "DeepSeek", false],
 ] as const)("识别已配置的模型 %s", (id, label, vendor, vision) => {
-  expect(getModelInfo(id, "渠道")).toEqual({ id, label, vendor, vision, ...defaults });
+  expect(getModelInfo(id)).toEqual({ id, label, vendor, vision, ...defaults });
 });
 
-test("其他模型保留接口原名和厂商，默认图片能力按站点列表设置", () => {
-  expect(getModelInfo("gpt-custom", "新厂商")).toEqual({
-    id: "gpt-custom", label: "gpt-custom", vendor: "新厂商", vision: false, ...defaults,
+test("未登记的模型保留接口原名，按系列归组，默认图片能力按站点列表设置", () => {
+  expect(getModelInfo("gpt-custom")).toEqual({
+    id: "gpt-custom", label: "gpt-custom", vendor: "OpenAI", vision: false, ...defaults,
   });
+  expect(getModelInfo("qwen-max")).toMatchObject({ label: "qwen-max", vendor: "" });
 });
 
 test("P2 只验证了部分组合，重复请求拦截和未覆盖的模型均保留原有四档及可选温度", () => {
@@ -30,21 +31,31 @@ test("P2 只验证了部分组合，重复请求拦截和未覆盖的模型均�
 
 test.each(["gpt-5.6", "gpt-6.2-sol", "gpt-6.3-astra-fast", "openai/gpt-4o-mini"])(
   "合并 OpenAI 厂商名并为 %s 默认开启图片，保留原请求 ID", id => {
-    expect(getModelInfo(id, " openai ")).toMatchObject({ id, vendor: "OpenAI", vision: true });
+    expect(getModelInfo(id)).toMatchObject({ id, vendor: "OpenAI", vision: true });
   },
 );
 
 test.each(["gpt-6-astra", "gpt-6.3-astra-fast", "GPT-5.6-mini", "openai/gpt-4o-mini"])(
-  "渠道把 owned_by 填成 newapi 时，%s 仍归到 OpenAI", id => {
-    expect(getModelInfo(id, "newapi").vendor).toBe("OpenAI");
-    expect(vendorOf(id, "")).toBe("OpenAI");
+  "%s 按 ID 归到 OpenAI，不看接口的 owned_by", id => {
+    expect(getModelInfo(id).vendor).toBe("OpenAI");
+    expect(vendorOf(id)).toBe("OpenAI");
   },
 );
 
-test("非 GPT 模型沿用接口返回的厂商名", () => {
-  expect(getModelInfo("claude-sonnet", "newapi").vendor).toBe("newapi");
-  expect(getModelInfo("qwen-max", "").vendor).toBe("其他");
+test.each([
+  ["gemini-4-hydrogen", "Gemini"], ["gemini-4-neon", "Gemini"], ["google/Gemini-2.5-pro", "Gemini"],
+  ["deepseek-chat", "DeepSeek"], ["deepseek-v4-flash", "DeepSeek"], ["deepseek-v4.1-flash", "DeepSeek"],
+  ["DeepSeek-Reasoner", "DeepSeek"], ["deepseek", "DeepSeek"],
+])("%s 按系列归到 %s", (id, vendor) => {
+  expect(vendorOf(id)).toBe(vendor);
 });
+
+test.each(["claude-sonnet-5", "anthropic/claude-opus", "qwen-max", "glm-5", "kimi-k3", "my-gpt", "deepseeker", "custom"])(
+  "不支持的系列 %s 不归组，由界面隐藏", id => {
+    expect(vendorOf(id)).toBe("");
+    expect(getModelInfo(id).vendor).toBe("");
+  },
+);
 
 test.each([
   "gpt-3.5-turbo", "gpt-4o", "gpt-5", "gpt-5-mini", "gpt-5.3-codex-spark",

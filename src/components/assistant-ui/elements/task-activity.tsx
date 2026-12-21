@@ -46,6 +46,9 @@ export default function TaskActivity({ data }: { data: unknown }) {
         <p className="whitespace-pre-wrap"><span className="text-muted-foreground">{label} · </span>
           {event.kind === "answer" ? activity(event.text) : event.text}</p> })
     }
+    if (event.kind === "lift") {
+      entries.push({ id, kind: "commentary", label: "", content: <p className="text-muted-foreground">{t("已撤销限定")}</p> })
+    }
     if (event.kind !== "call") continue
     const call = calls.find(c => c.id === event.callId)
     if (!call || ["spawn_agent", "wait_agent", "request_user_input"].includes(call.name) && call.phase !== "failed") continue
@@ -68,6 +71,12 @@ export default function TaskActivity({ data }: { data: unknown }) {
     attention={<>
       {task.ended && steps.length > completed && <p className="text-muted-foreground text-sm">{t("还有 {n} 步未完成", { n: steps.length - completed })}</p>}
       <TaskRecovery task={task} />
+      {live && !task.ended && !!task.limits?.length && <div role="status" data-slot="task-limits"
+        className="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">
+        <span>{task.limits.includes("project") ? t("已按你的补充限定：只用本次附件，不再联网。") : t("已按你的补充限定：不再联网。")}</span>
+        {!task.finalRound && <button type="button" className="hover:bg-muted rounded-full border px-3 py-1.5"
+          onClick={() => live.interaction.lift()}>{t("撤销限定")}</button>}
+      </div>}
       {live && task.question && <ApprovalCard key={task.question.id} taskId={task.id} question={task.question} />}
       {live && !task.ended && <div className="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">
         {!task.question && <button type="button" className="hover:bg-muted rounded-full border px-3 py-2"

@@ -18,7 +18,11 @@
   "features": {
     "dictation": false,
     "voiceMode": false,
-    "readAloud": false
+    "readAloud": false,
+    "work": true,
+    "code": true,
+    "agents": true,
+    "office": true
   },
   "quotaPerUnit": 500000,
   "quotaDisplayType": "USD",

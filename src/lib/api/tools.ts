@@ -138,6 +138,8 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
   let requiredHosted = false
   let searchId = options.searchId
   let unavailable = false
+  // 任务按用户限定逐轮关闭或恢复搜索。与渠道不可用分开记录，撤销限定后才能重新声明。
+  let blocked = false
   // 仅在本问从独立搜索切到自带搜索后保留失败原因，直到有联网证据或明确失败。
   let builtin = !chat && !!options.builtinSearch
   let fallback: string | undefined
@@ -158,7 +160,7 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
   function available(round = 1) {
     const required = pending.has("web_search") ? "web_search" : pending.has("local") ? "local" :
       pending.has("image_generation") ? "image_generation" : undefined
-    const search = (!required || required === "web_search") && enabled.has("web_search") && !unavailable
+    const search = (!required || required === "web_search") && enabled.has("web_search") && !unavailable && !blocked
     const web = search && !builtin
     const hosted = search && builtin
     const local = !required || required === "local" ? localTools.filter(t => enabled.has(t.name)) : []
@@ -357,7 +359,7 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
       yield { activity: task.label + " · " + task.output }
       return task.output
     }
-    if (unavailable) return noSearch
+    if (unavailable || blocked) return noSearch
     // 同批前一个调用已触发切换，必用要求留给下一轮自带搜索。
     if (builtin) return useBuiltin
     yield { searching: task.search.keyword }
@@ -395,9 +397,10 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
 
   // 图像调用后的续答保留用户文字和函数结果，已看过的附件无需反复传输。
   function replay(messages: object[]) {
-    if (!drew && !unavailable) return messages
+    const off = unavailable || blocked
+    if (!drew && !off) return messages
     return messages.map(message => {
-      if (unavailable && "type" in message && message.type === "function_call_output" &&
+      if (off && "type" in message && message.type === "function_call_output" &&
           "output" in message && message.output === useBuiltin) return { ...message, output: noSearch }
       if (!drew || !("role" in message) || message.role !== "user" || !("content" in message) || !Array.isArray(message.content)) {
         return message
@@ -414,10 +417,11 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
   return {
     parameters, execute, finish, source, replay, searched, failFallback, failHosted, interruptedSearch,
     succeeded: (id: string) => successful.has(id),
-    disableSearch() {
-      enabled.delete("web_search")
+    // 只供任务模式逐轮调用。限定期间撤掉本次必用的搜索，撤销后可再次声明，不改变渠道不可用的判断。
+    blockSearch(value: boolean) {
+      blocked = value
+      if (!value) return
       pending.delete("web_search")
-      unavailable = true
       fallback = undefined
     },
     get hasImage() { return hasImage },

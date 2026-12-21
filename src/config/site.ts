@@ -35,9 +35,9 @@ function parseFeatures(value: unknown = {}) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("features 应为对象。")
   }
-  function flag(key: string) {
+  function flag(key: string, fallback = false) {
     const enabled = (value as Record<string, unknown>)[key]
-    if (enabled === undefined) return false
+    if (enabled === undefined) return fallback
     if (typeof enabled !== "boolean") throw new Error(`features.${key} 应为布尔值。`)
     return enabled
   }
@@ -45,6 +45,11 @@ function parseFeatures(value: unknown = {}) {
     dictation: flag("dictation"),
     voiceMode: flag("voiceMode"),
     readAloud: flag("readAloud"),
+    // 第二版能力由站点统一控制，默认开启。关闭后用户设置中不再出现对应开关，已保存的成果仍可阅读。
+    work: flag("work", true),
+    code: flag("code", true),
+    agents: flag("agents", true),
+    office: flag("office", true),
   }
 }
 

@@ -175,6 +175,15 @@ test("语音变量逐项覆盖，留空时保留站点配置", () => {
   expect(() => readPublicEnv({ CHAT_READ_ALOUD: "secret-value" })).toThrow(/^CHAT_READ_ALOUD 应为 true 或 false。$/)
 })
 
+test("工作与编程开关逐项覆盖站点配置，留空沿用，填错只报变量名", () => {
+  const file = { features: { work: true, code: true, agents: true, office: true } }
+  const overrides = readPublicEnv({ CHAT_WORK_MODE: "false", CHAT_CODE_MODE: " ", CHAT_AGENTS: "FALSE", CHAT_OFFICE_EXPORT: "" })
+  expect(overrides).toEqual({ features: { work: false, agents: false } })
+  expect(parseSite(mergePublicConfig(file, overrides), "http://localhost").features)
+    .toMatchObject({ work: false, code: true, agents: false, office: true })
+  expect(() => readPublicEnv({ CHAT_WORK_MODE: "off" })).toThrow(/^CHAT_WORK_MODE 应为 true 或 false。$/)
+})
+
 test("OAuth 开关允许显式关闭，不读取客户端密钥", () => {
   const overrides = readPublicEnv({
     CHAT_OAUTH_ENABLED: "TRUE", CHAT_OAUTH_CLIENT_ID: " public-app ", CHAT_OAUTH_CLIENT_SECRET: "ignored",

@@ -79,7 +79,7 @@ function AvailableModels({ models }: { models: ModelInfo[] }) {
 
 function AccountModels({ session }: { session: Session }) {
   const t = useT()
-  const { models, visibleModels, setFilters, error, refresh, loading } = useModelCatalog(session)
+  const { models, visibleModels, unsupported, setFilters, error, refresh, loading } = useModelCatalog(session)
   const enabled = visibleModels.filter(model => model.enabled)
   if (enabled.length) return <AvailableModels models={enabled} />
   if (models.some(model => model.enabled)) {
@@ -91,6 +91,7 @@ function AccountModels({ session }: { session: Session }) {
     )
   }
   if (models.length) return <span role="status" className="text-muted-foreground text-xs">{t("请在设置中添加模型")}</span>
+  if (unsupported && !loading) return <span role="status" className="text-muted-foreground text-xs">{t("暂无支持的模型，本站目前支持 GPT、Gemini 和 DeepSeek 系列")}</span>
   if (!error || loading) return <span role="status" className="text-muted-foreground text-xs">{t("正在加载模型…")}</span>
   return (
     <span role="status" className="text-destructive flex min-w-0 items-center gap-1 text-xs">

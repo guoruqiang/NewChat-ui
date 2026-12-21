@@ -325,7 +325,7 @@ export interface ChatSettings {
 
 助手、系统提示词、温度、上下文条数和默认思考强度按账号保存在 localStorage，从下一次提问生效。临时聊天有独立的思考强度选择。
 
-`ModelInfo` 的名称和厂商由 `src/config/models.ts` 按模型 ID 补充。OpenAI 厂商名忽略大小写并统一显示为 `OpenAI`。GPT 系列不论接口返回的 `owned_by`（例如渠道名 `newapi`）一律归到 `OpenAI`，用户手动编辑过厂商的模型除外。请求使用原始 ID。`visionModels` 为空时所有对话模型默认开启图片输入。有列表时，GPT-4o、GPT-4.1 及更高版本也默认开启。用户可在模型编辑页逐个修改图片能力。
+`ModelInfo` 的名称和厂商由 `src/config/models.ts` 按模型 ID 补充，不采用接口返回的 `owned_by`（常为渠道名，如 `newapi`）。`gpt-` 开头归到 `OpenAI`，`gemini-` 归到 `Gemini`，`deepseek` 归到 `DeepSeek`，允许带 `厂商/` 前缀。其他系列（含 Claude，待适配 Anthropic 接口）不显示在选择器和模型管理中，仍保留在缓存里。用户手动添加或编辑过厂商的模型保留自己的设置。请求使用原始 ID。`visionModels` 为空时所有对话模型默认开启图片输入。有列表时，GPT-4o、GPT-4.1 及更高版本也默认开启。用户可在模型编辑页逐个修改图片能力。
 
 模型目录按账号在 localStorage 中保留全部可对话模型。选择器和模型管理共用过滤设置，默认隐藏 GPT-6.0 以下的版本、`codex-auto-review` 和 `gpt-reserve` 系列。选中模型被过滤后优先选择可见的站点默认模型，其次选择第一个已启用的可见模型。已启用的模型全部被过滤时，提供一键取消过滤的入口。
 

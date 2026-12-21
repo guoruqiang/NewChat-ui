@@ -92,12 +92,14 @@ export class Driver implements TaskDriver {
       this.signal.throwIfAborted()
     }
     if (!this.child) this.state.finalRound = this.final
-    if (!this.child && !this.priorScope && state.denied.includes("project")) {
+    // 撤销只用附件后，旧编号的结果重新可用。再次限定时按当时的调用重新划界。
+    if (!this.child && !state.denied.includes("project")) this.priorScope = undefined
+    else if (!this.child && !this.priorScope) {
       this.priorScope = new Set(this.calls.filter(c => ["list_files", "read_file", "wait_agent"].includes(c.name)).map(c => c.id))
     }
     this.hooks.openRound(input)
     const additions = this.hooks.instructions()
-    if (!this.hooks.allowed("web_run")) tools.disableSearch()
+    tools.blockSearch(!this.hooks.allowed("web_run"))
     if (this.final) additions.push("已接近任务上限。停止工具调用，汇总已核实的结果，逐项说明未完成内容。")
     for (const content of additions) input.push({ role: "user", content })
     this.offered.clear()

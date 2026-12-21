@@ -26,9 +26,9 @@ export async function readData<T>(res: Response): Promise<T | undefined> {
   return payload?.data;
 }
 
+// owned_by 常为渠道名，厂商改按模型 ID 判断。
 interface Model {
   id: string;
-  owned_by?: string;
   supported_endpoint_types?: string[];
 }
 
@@ -58,7 +58,7 @@ async function loadModels(session: Session, signal?: AbortSignal): Promise<Model
             ["openai", "openai-response", "openai-responses", "responses"].includes(type)))) &&
       !nonChatModel.test(model.id)
     )
-    .map(({ id, owned_by }) => getModelInfo(id, typeof owned_by === "string" ? owned_by : undefined));
+    .map(({ id }) => getModelInfo(id));
 }
 
 // 验证新密钥的请求不属于当前会话。验证成功后，模型选择器直接使用这次的结果。

@@ -8,7 +8,7 @@ class LocalizedDictation extends WebSpeechDictationAdapter {
   }
 }
 
-export function createSpeechAdapters({ dictation, readAloud }: typeof site.features) {
+export function createSpeechAdapters({ dictation, readAloud }: Pick<typeof site.features, "dictation" | "voiceMode" | "readAloud">) {
   const canDictate = dictation && WebSpeechDictationAdapter.isSupported()
   const canSpeak = readAloud && typeof window.SpeechSynthesisUtterance === "function" &&
     typeof window.speechSynthesis?.speak === "function" && typeof window.speechSynthesis?.cancel === "function"

@@ -16,6 +16,23 @@ export const askCodeUser = ask(codeScopes)
 
 export type Decision = { id: string; question: string; options: string[]; scope: string }
 
+// 只认整句的明确限定。问句、条件句和「不仅附件」这类说法交给模型理解，不改变执行权限。
+const lead = "(?:请|麻烦|后续|接下来|之后|以后|现在|从现在起|下面)*"
+const end = "[，,。；;！!\\n]?$"
+const attachmentsOnly = [
+  new RegExp("^" + lead + "(?:只|仅)(?:采用|用|看|依据|参考|使用|根据)?(?:本次|这些|上传的)?附件(?:中|里)?(?:的)?(?:内容|资料|数据|信息)?(?:即可|就行|就好)?" + end),
+  /^(?:please )?(?:only use|use only|only rely on|rely only on)(?: the)? attachments?(?: only)?[.!,;\n]?$/i,
+  /^(?:please )?attachments? only[.!,;\n]?$/i,
+]
+const noWeb = [
+  new RegExp("^" + lead + "(?:不再|禁止|不要|不用|停止|不得|别|关闭|无需|不需要)再?(?:使用|进行|去)?(?:联网搜索|联网|上网|网络搜索|网页搜索|搜索网页|搜索)(?:了|查询|查找)?" + end),
+  /^(?:please )?(?:do not|don't|no longer|stop|never|avoid)(?: using| use| searching| search| browsing| browse| accessing| access)?(?: the)? (?:web|internet|online)(?: search(?:es|ing)?)?(?: any ?more)?[.!,;\n]?$/i,
+  /^(?:please )?no (?:more )?(?:web|internet|online)(?: search(?:es)?| access)?[.!,;\n]?$/i,
+]
+const clauses = (text: string) => text.split(/(?<=[，,。；;！!？?\n]|\.\s)/).map(s => s.trim()).filter(Boolean)
+const says = (text: string, patterns: RegExp[]) => clauses(text).some(c => patterns.some(p => p.test(c)))
+export const liftNote = "用户撤销了按补充内容识别的限定，可以按原来的资料范围和工具继续。"
+
 export class Interaction {
   private readonly state: TaskState
   private readonly input: TaskInput
@@ -72,8 +89,13 @@ export class Interaction {
     this.signal.throwIfAborted()
   }
 
-  private deny(scope: string) {
-    if (!this.state.denied.includes(scope)) this.state.denied.push(scope)
+  // 识别出的限定另记在 limits 中，可以撤销。确认卡上的明确拒绝优先，不随撤销解除。
+  private deny(scope: string, inferred = false) {
+    const limits = this.state.limits ?? []
+    if (!this.state.denied.includes(scope)) {
+      this.state.denied.push(scope)
+      if (inferred) this.state.limits = [...limits, scope]
+    } else if (!inferred && limits.includes(scope)) this.state.limits = limits.filter(s => s !== scope)
     if (scope === "delegate" || scope === "operation") this.scheduler.closeAll()
   }
 
@@ -89,17 +111,27 @@ export class Interaction {
   }
 
   private applyLimits(text: string) {
-    if (/(?:只|仅)(?:采用|用|看|依据|参考|使用)?附件|attachments? only|only (?:use )?(?:the )?attachments?/i.test(text)) {
-      this.deny("project")
+    if (says(text, attachmentsOnly)) {
+      this.deny("project", true)
       const count = this.input.messages.at(-1)?.attachments?.length ?? 0
       for (const agent of this.state.agents) {
         if (agent.sourceIds.some(id => Number(id.slice(1)) > count) || agent.sources.length ||
             agent.calls.some(c => c.name === "web_run")) this.scheduler.close(agent.id)
       }
     }
-    if (this.state.denied.includes("project") || /(?:不再|禁止|不要|不用|停止|不得|别|关闭|不)(?:使用)?(?:联网|网络|搜索|上网)|(?:no|stop|avoid|disable|do not|don't) (?:using |use |search |access )?(?:the )?(?:internet|web|browsing|online|search)/i.test(text)) {
-      this.deny("web_search")
-    }
+    if (this.state.denied.includes("project") || says(text, noWeb)) this.deny("web_search", true)
+  }
+
+  lift() {
+    const limits = this.state.limits
+    if (!limits?.length || this.signal.aborted || this.state.ended || this.state.finalRound) return false
+    this.state.denied = this.state.denied.filter(s => !limits.includes(s))
+    this.state.limits = []
+    this.inbox.push(liftNote)
+    this.scheduler.broadcast(liftNote)
+    this.state.events.push({ kind: "lift", at: Date.now(), text: liftNote })
+    this.changed()
+    return true
   }
 
   supplement(value: string) {
