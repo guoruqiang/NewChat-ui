@@ -25,11 +25,6 @@ function AttachmentNotice({ vision }: { vision: boolean }) {
   const limitBatch = useRef<Set<string>>(undefined)
   const rejected = useAuiState(s => s.composer.attachments.find(a =>
     a.status.type === "incomplete" && (a as DocumentMeta).limit))
-  // 等待 assistant-ui 发布附件列表后再按编号移除，避免多选时读到上一帧的列表。
-  useEffect(() => {
-    if (rejected?.status.type !== "incomplete") return
-    void aui.composer.attachment({ id: rejected.id }).remove().catch(() => {})
-  }, [aui, rejected])
   useAuiEvent("composer.send", () => setProblem(""))
   useEffect(() => {
     const show = () => setProblem("本机记录保存失败，请检查浏览器存储权限和剩余空间。")
@@ -51,6 +46,11 @@ function AttachmentNotice({ vision }: { vision: boolean }) {
   const hasImage = useAuiState((s) => s.composer.attachments.some((a) => a.type === "image"))
   const hasScan = useAuiState(s => s.composer.attachments.some(a =>
     a.type === "document" && ((a as DocumentMeta).info?.scanned || a.content?.some(p => p.type === "image"))))
+  // 上游先发布附件列表，之后才发错误事件。等提示已记录本批编号再移除，避免取消事件。
+  useEffect(() => {
+    if (typeof problem !== "object" || !rejected || !limitBatch.current?.has(rejected.id)) return
+    void aui.composer.attachment({ id: rejected.id }).remove().catch(() => setProblem("文件处理失败，请移除后重新选择。"))
+  }, [aui, rejected, problem])
   useAuiEvent("composer.attachmentAddError", (event) => {
     if (event.attachmentId) {
       const list = queued()

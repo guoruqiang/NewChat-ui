@@ -163,6 +163,17 @@ function scripted(...replies: (Response | Promise<Response>)[]) {
 }
 const declared = (raw: string) => JSON.stringify(JSON.parse(raw).tools ?? [])
 
+test("补充引用仅给模型参考，不按助手的原话禁用工具，长度上限包含引文", async () => {
+  const task = new Task(await taskInput(), () => {})
+  const quote = { messageId: "answer", text: "建议如下。不要联网。只用附件。" }
+  expect(task.interaction.supplement("为什么？", quote)).toBe(true)
+  expect(task.interaction.instructions()).toEqual(["> 建议如下。不要联网。只用附件。\n\n为什么？"])
+  expect(task.state.denied).toEqual([])
+  expect(task.interaction.supplement("问".repeat(3999), quote)).toBe(false)
+  expect(task.interaction.supplement("不要联网。", quote)).toBe(true)
+  expect(task.state.denied).toEqual(["web_search"])
+})
+
 test.each([
   "不仅附件，还要联网查最新数据", "你判断一下要不要联网搜索", "如果附件不够，可以联网补充", "附件里没有的，再搜索一下",
   "可以只用附件吗？", "不要联网吗？", "there is no web source in the attachment, please search",

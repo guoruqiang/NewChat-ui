@@ -10,6 +10,7 @@ import {
   useAui,
   useAuiEvent,
   useAuiState,
+  unstable_useComposerInputHistory,
 } from "@assistant-ui/react"
 import { useActionBarCopy } from "@assistant-ui/core/react"
 import { useMediaQuery } from "@base-ui/react/unstable-use-media-query"
@@ -43,6 +44,11 @@ import { ComposerMenu } from "./composer-menu"
 import { ComposerMode } from "./chat-tools"
 import { ModelPicker } from "@/features/models/model-picker"
 import { useProjects } from "@/lib/projects"
+import { useSendWhileRunning } from "@/lib/chat-options"
+import { getSession } from "@/lib/api/session"
+import { activeTask } from "@/runtime/tasks/active"
+import { ComposerQuote, DirectiveText, MessageQuote, SelectionToolbar } from "./quote"
+import { ContextUsage } from "./context-usage"
 import { useAttachmentBlocked } from "./attachment-state"
 import { visibleText } from "./citations"
 import { AssistantParts } from "./message-parts"
@@ -50,6 +56,8 @@ import { TooltipIconButton } from "./tooltip-icon-button"
 import { useSwitchInput } from "./thread-switch"
 import { useRunningTask, stopCurrentTask } from "./task-controls"
 
+const FollowUps = lazy(() => import("./follow-ups"))
+const ComposerTriggers = lazy(() => import("./composer-trigger"))
 const MessageQueue = lazy(() => import("./message-queue"))
 
 type ThreadProps = { signedIn: boolean; expired?: boolean; temporary?: boolean }
@@ -92,7 +100,9 @@ function ThreadContent({ signedIn, expired, temporary }: ThreadProps) {
             : "sticky bottom-0 mx-auto mt-auto flex w-full max-w-3xl flex-col gap-2 overflow-visible rounded-t-3xl bg-white pb-2 dark:bg-black"}
         >
           {empty ? <EmptyState signedIn={signedIn} expired={expired} temporary={temporary} /> : <ThreadScrollToBottom />}
-          <Composer signedIn={signedIn} />
+          <ComposerPrimitive.TriggerPopoverRoot>
+            <Composer signedIn={signedIn} />
+          </ComposerPrimitive.TriggerPopoverRoot>
           {!empty && (
             <p className="text-center text-xs text-[#5d5d5d] dark:text-[#afafaf]">
               {temporary ? t("临时消息不会写入本机历史。退出或刷新会清除这些消息。") : t("{site} 也可能会犯错。请核查重要信息。", { site: site.name })}
@@ -100,6 +110,7 @@ function ThreadContent({ signedIn, expired, temporary }: ThreadProps) {
           )}
         </ThreadPrimitive.ViewportFooter>
       </ThreadPrimitive.Viewport>
+      {signedIn && !empty && <SelectionToolbar />}
     </ThreadPrimitive.Root>
   )
 }
@@ -124,17 +135,46 @@ function Composer({ signedIn }: { signedIn: boolean }) {
   const t = useT()
   const aui = useAui()
   const check = useContextCheck("send")
+  const enqueue = useContextCheck("queue")
+  const [primary] = useSendWhileRunning()
+  const history = unstable_useComposerInputHistory()
+  const alternate = useRef(false)
+  const [composing, setComposing] = useState(false)
+  const [adding, setAdding] = useState(false)
+  const thread = useAuiState(s => s.threads.mainThreadId)
+  const mention = useAuiState(s => /(?:^|\s)@/.test(s.composer.text))
+  const command = useAuiState(s => /(?:^|\s)\//.test(s.composer.text))
   const task = useRunningTask()
+  const queued = useAuiState(s => s.composer.queue.length > 0)
+  const running = useAuiState(s => s.thread.isRunning)
+  const canQueue = useAuiState(s => s.thread.capabilities.queue)
   const login = useLogin()
   const input = useRef<HTMLTextAreaElement>(null)
   const { inputProps, deferSubmit } = useSwitchInput(input)
   useAuiEvent("composer.attachmentAdd", () => input.current?.focus({ preventScroll: true }))
   const attachmentBlocked = useAttachmentBlocked()
-  const modelReady = useAuiState((s) => !!s.modelContext.modelName) && !attachmentBlocked
+  const modelReady = useAuiState((s) => !!s.modelContext.modelName) && !attachmentBlocked && !adding
   // 回车走表单，发送按钮直接调用 composer。原样重发失败的提问时，复用原消息与附件。
   function beforeSend(event: React.SyntheticEvent) {
     if (deferSubmit(event)) return
-    if (task) { event.preventDefault(); return }
+    if (task) {
+      event.preventDefault()
+      if (task.ended) return
+      const submitter = (event.nativeEvent as SubmitEvent).submitter
+      const queue = submitter ? submitter.getAttribute("name") === "queue" : (primary === "queue") !== alternate.current
+      if (queue || task.finalRound) {
+        if (modelReady) enqueue(event)
+        return
+      }
+      const { text, quote, attachments } = aui.composer.getState()
+      if (!text.trim() || attachments.length || adding) return
+      if (activeTask(task.id, getSession())?.interaction.supplement(text, quote)) {
+        aui.composer.setText("")
+        aui.composer.setQuote(undefined)
+        input.current?.focus()
+      }
+      return
+    }
     if (!signedIn || !modelReady) {
       event.preventDefault()
       if (!signedIn && aui.composer.getState().text.trim()) login()
@@ -146,19 +186,37 @@ function Composer({ signedIn }: { signedIn: boolean }) {
     <ComposerPrimitive.AttachmentDropzone asChild>
       <ComposerPrimitive.Root
         onSubmit={beforeSend}
-        className="chat-composer group/composer flex w-full flex-col rounded-[28px] border border-[#e5e5e5] bg-white px-2 py-2 focus-within:border-[#d0d0d0] data-[dragging=true]:border-dashed data-[dragging=true]:border-foreground/60 dark:border-transparent dark:bg-[#212121] dark:focus-within:border-transparent"
+        className="chat-composer group/composer relative flex w-full flex-col rounded-[28px] border border-[#e5e5e5] bg-white px-2 py-2 focus-within:border-[#d0d0d0] data-[dragging=true]:border-dashed data-[dragging=true]:border-foreground/60 dark:border-transparent dark:bg-[#212121] dark:focus-within:border-transparent"
       >
-        {task && <Suspense><MessageQueue task={task} disabled={!modelReady} /></Suspense>}
+        {signedIn && !composing && (mention || command || adding) && <Suspense>
+          <ComposerTriggers key={thread} mention={mention} loading={adding} onLoading={setAdding} />
+        </Suspense>}
+        {(task || queued) && <Suspense><MessageQueue task={task} disabled={!modelReady} primary={primary} /></Suspense>}
+        <ComposerQuote />
         <ComposerAttachments />
         {signedIn && <ComposerMode />}
-        <div className="flex items-end gap-1">
+        <div className="flex items-end gap-1 max-[420px]:gap-0">
           <ComposerMenu signedIn={signedIn} />
           <ComposerPrimitive.Input
             {...inputProps}
             ref={input}
             autoFocus
             data-chat-input
-            submitMode={task ? "none" : undefined}
+            submitMode={running && !task ? "none" : "enter"}
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={event => {
+              setComposing(false)
+              inputProps.onCompositionEnd(event)
+            }}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+              if (composing) setComposing(false)
+              history.onKeyDown(event)
+              // 原语在两种回车下都提交同一表单，只记录修饰键。屏蔽上游中断当前任务的 steer 快捷键。
+              alternate.current = event.ctrlKey || event.metaKey
+              if (canQueue && event.key === "Enter" && alternate.current && event.shiftKey)
+                event.preventDefault()
+            }}
             placeholder={t("输入问题")}
             aria-label={t("输入问题")}
             rows={1}
@@ -166,7 +224,8 @@ function Composer({ signedIn }: { signedIn: boolean }) {
             enterKeyHint="send"
             className="max-h-52 min-h-9 min-w-28 flex-1 resize-none bg-transparent py-1.5 pr-2 pl-1 text-base text-[#0d0d0d] outline-none placeholder:text-[#8e8e8e] dark:text-[#ececec]"
           />
-          <div className="flex min-w-0 shrink items-center gap-1">
+          <div className="flex min-w-0 shrink items-center gap-1 max-[420px]:gap-0">
+            {signedIn && <ContextUsage />}
             <ModelPicker signedIn={signedIn} />
             <ComposerPrimaryAction signedIn={signedIn} modelReady={modelReady} beforeSend={beforeSend} />
           </div>
@@ -213,7 +272,7 @@ function ComposerPrimaryAction({ signedIn, modelReady, beforeSend }: {
   const running = useAuiState((s) => s.thread.isRunning || !!s.composer.submission)
   const empty = useAuiState((s) => !s.composer.text.trim() && s.composer.attachments.length === 0)
   const dictating = useAuiState((s) => s.composer.dictation != null)
-  if (running && task) return <button className={primaryAction} type="button" aria-label={t("停止生成")}
+  if (running && task) return <button className={primaryAction} type="button" disabled={!!task.ended} aria-label={t("停止生成")}
     onClick={() => stopCurrentTask(aui, task.id)}><div className="size-2.5 rounded-[2px] bg-current" /></button>
   if (running) {
     return (
@@ -311,7 +370,8 @@ function UserMessage({ mobile }: { mobile: boolean }) {
     >
       <UserMessageAttachments />
       <div className="max-w-[70%] rounded-[22px] bg-[#0d0d0d] px-4 py-2.5 leading-6 wrap-anywhere text-white empty:hidden dark:bg-[#ececec] dark:text-[#0d0d0d]">
-        <MessagePrimitive.Parts />
+        <MessageQuote />
+        <MessagePrimitive.Parts components={{ Text: DirectiveText }} />
       </div>
       <div className="flex items-center gap-0.5">
         <ActionBarPrimitive.Root
@@ -346,6 +406,7 @@ const EditComposer: FC = () => {
       onSubmit={beforeEdit}
       className="mx-auto flex w-full max-w-3xl flex-col justify-end gap-1 rounded-3xl bg-[#e9e9e9]/50 dark:bg-[#323232]"
     >
+      <ComposerQuote />
       <ComposerAttachments className="mx-3 mt-3" />
       <ComposerPrimitive.Input
         autoFocus
@@ -386,6 +447,10 @@ const AssistantMessage: FC = () => (
       </ActionBarPrimitive.Root>
       <BranchPicker className="ml-1" />
     </div>
+    <AuiIf condition={s => s.message.isLast && !s.thread.isRunning &&
+      s.thread.suggestions[0]?.custom?.messageId === s.message.id}>
+      <Suspense><FollowUps /></Suspense>
+    </AuiIf>
   </MessagePrimitive.Root>
 )
 

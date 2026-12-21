@@ -87,6 +87,7 @@ docker compose ps
 | `features.dictation` | `false` | 开启中文语音输入，Docker 变量为 `CHAT_DICTATION` |
 | `features.voiceMode` | `false` | 显示禁用的语音模式按钮，Docker 变量为 `CHAT_VOICE_MODE` |
 | `features.readAloud` | `false` | 开启助手回答朗读，Docker 变量为 `CHAT_READ_ALOUD` |
+| `features.suggestions` | `true` | 允许用户在「设置 → 通用」开启追问建议。用户默认关闭，开启后每轮成功回答会额外调用一次模型。Docker 变量为 `CHAT_SUGGESTIONS` |
 | `features.notify` | `true` | 允许浏览器通知，用户在通用设置中授权后才会弹出，Docker 变量为 `CHAT_NOTIFY` |
 | `features.unified` | `true` | 聊天与工作合并。关闭后用加号手动切换，Docker 变量为 `CHAT_UNIFIED` |
 | `features.work` | `true` | 提供工作模式，Docker 变量为 `CHAT_WORK_MODE`。关闭后全站不再显示入口和设置项 |

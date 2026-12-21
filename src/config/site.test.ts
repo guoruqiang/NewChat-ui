@@ -27,7 +27,7 @@ test("登录按钮名称默认为「使用 New API 登录」，可由配置修�
   expect(() => parseSite({ loginLabel: false }, origin)).toThrow("loginLabel")
 })
 
-const modes = { notify: true, unified: true, work: true, code: true, agents: true, office: true }
+const modes = { suggestions: true, notify: true, unified: true, work: true, code: true, agents: true, office: true }
 
 test("语音开关可以分别启用，旧配置和未指定的开关默认关闭", () => {
   expect(parseSite({}, origin).features).toEqual({ dictation: false, voiceMode: false, readAloud: false, ...modes })
@@ -38,8 +38,8 @@ test("语音开关可以分别启用，旧配置和未指定的开关默认关�
 })
 
 test("通知、工作、编程、子智能体和办公导出默认开启，站点可逐项关闭", () => {
-  expect(parseSite({ features: { notify: false, work: false, office: false } }, origin).features)
-    .toMatchObject({ notify: false, work: false, code: true, agents: true, office: false })
+  expect(parseSite({ features: { suggestions: false, notify: false, work: false, office: false } }, origin).features)
+    .toMatchObject({ suggestions: false, notify: false, work: false, code: true, agents: true, office: false })
 })
 
 test.each([null, [], "true", { dictation: "true" }, { readAloud: null }, { voiceMode: 1 }, { work: "false" }, { agents: 0 }])(

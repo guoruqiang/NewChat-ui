@@ -1,3 +1,5 @@
+import type { QuoteInfo } from "@assistant-ui/react"
+import { quotedText } from "../context"
 import { defineTool } from "./agent-tools"
 import { invalid, success, type Outcome, type Values } from "./plan"
 import { clean, type Invocation, type TaskInput, type TaskState } from "./state"
@@ -134,10 +136,11 @@ export class Interaction {
     return true
   }
 
-  supplement(value: string) {
-    const text = clean(value.trim(), this.input.session)
-    if (!text || text.length > 4000 || this.signal.aborted || this.state.ended || this.state.finalRound) return false
-    this.applyLimits(text)
+  supplement(value: string, quote?: QuoteInfo) {
+    const body = value.trim()
+    const text = clean(quotedText(body, quote), this.input.session)
+    if (!body || text.length > 4000 || this.signal.aborted || this.state.ended || this.state.finalRound) return false
+    this.applyLimits(body)
     this.inbox.push(text)
     this.scheduler.broadcast(text)
     this.state.events.push({ kind: "supplement", at: Date.now(), text })

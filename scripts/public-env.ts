@@ -50,6 +50,7 @@ export function readPublicEnv(env: Record<string, string | undefined>) {
   const features = {}
   readFlags({
     CHAT_DICTATION: "dictation", CHAT_VOICE_MODE: "voiceMode", CHAT_READ_ALOUD: "readAloud",
+    CHAT_SUGGESTIONS: "suggestions",
     CHAT_NOTIFY: "notify",
     CHAT_UNIFIED: "unified",
     CHAT_WORK_MODE: "work", CHAT_CODE_MODE: "code", CHAT_AGENTS: "agents", CHAT_OFFICE_EXPORT: "office",

@@ -1,17 +1,21 @@
 import { report } from "@/features/attention/store"
 import { VisionRequiredError } from "@/lib/types"
-import type { ChatModelAdapter, ThreadAssistantMessagePart, ThreadMessage } from "@assistant-ui/react"
+import { createSuggestionAdapter, type ChatModelAdapter, type SuggestionAdapterGenerateOptions,
+  type ThreadAssistantMessagePart, type ThreadMessage, type ThreadSuggestion } from "@assistant-ui/react"
 import { modelParameters } from "@/config/models"
 import { getSession } from "@/lib/api/session"
+import { expireSession } from "@/features/auth/auth-store"
+import { requestWithKey } from "@/lib/api/http"
 import { modelCatalog } from "@/lib/model-catalog"
 import { getImageModel, requiredTools, searchMode, taskMode, toolOptions } from "@/lib/chat-options"
 import { readProjects } from "@/lib/projects"
 import { supportsImages } from "@/features/attachments/models"
 import type { DocumentMeta } from "@/features/attachments/limits"
 import { apiClient } from "@/lib/api/client"
-import { isAbortError } from "@/lib/api/errors"
-import { ApiError, type ChatRequest } from "@/lib/types"
+import { apiError, emptyResultError, isAbortError, isCallFailure, readJson, serverDetail } from "@/lib/api/errors"
+import { ApiError, type ChatRequest, type Session } from "@/lib/types"
 import { previewNotice, rememberPreview } from "@/lib/api/image-preview"
+import type { TaskState } from "./tasks/state"
 import { contextHistory, contextSettings, takeContext } from "./context"
 
 // 只取最近两个用户回合的可见文字，尊重上下文限制，不带系统提示、项目资料和附件。
@@ -76,10 +80,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
         id && session ? (await readProjects(session.accountId)).find(p => p.id === id) : undefined
       if (session !== getSession() || abortSignal.aborted) return
       const selectedMode = runConfig.custom?.mode ? taskMode(runConfig.custom.mode) : undefined
-      // 任务授权只涵盖本轮选择的附件。保留旧对话文字，不再次传送其他回合的附件内容。
-      const allowed = selectedMode ? messages.map((m, i) =>
-        i === messages.length - 1 || m.role !== "user" ? m : { ...m, attachments: [] }) : messages
-      const history = contextHistory(allowed, settings, project)
+      const history = contextHistory(messages, settings, project, selectedMode)
       if (!supportsImages(model) && history.some(({ content }) => Array.isArray(content))) {
         throw new VisionRequiredError()
       }
@@ -160,3 +161,55 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
 }
 
 export const modelAdapter = createModelAdapter()
+
+// 运行时安装适配器时也会为旧回答调用 generate。只有开启后启动的成功轮次可消费一次。
+export function createFollowUps() {
+  let pending: { session: Session; model: string; chat: boolean } | undefined
+  return {
+    start(model?: string) {
+      const session = getSession()
+      if (!session || !model) return
+      const info = modelCatalog(session).snapshot().models.find(m => m.id === model)
+      pending = { session, model, chat: info?.protocol === "chat" }
+    },
+    async generate({ messages, signal }: SuggestionAdapterGenerateOptions) {
+      const run = pending
+      pending = undefined
+      const last = messages.at(-1)
+      if (!run || run.session !== getSession() || last?.role !== "assistant" || last.status.type !== "complete") return []
+      if (last.content.some(part => part.type === "data" && part.name === "task" &&
+        (part.data as TaskState).phase !== "completed")) return []
+      const { session, model, chat } = run
+      const adapter = createSuggestionAdapter({
+        count: 3, maxMessages: 2, instructions: "给出 3 个简短的后续问题，每行一个",
+        async complete({ prompt, signal }) {
+          const input = [{ role: "user", content: prompt }]
+          const response = await requestWithKey(session, chat ? "/v1/chat/completions" : "/v1/responses", {
+            method: "POST", signal, headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ model, stream: false, store: false, ...chat ? { messages: input } : { input } }),
+          })
+          const data = await readJson(response)
+          if (isCallFailure(data)) throw apiError(data, response.status)
+          const content = Array.isArray(data?.output) && data.output.find((o: { type: string } | null) => o?.type === "message")?.content
+          const text = chat ? data?.choices?.[0]?.message?.content :
+            data?.output_text ?? (Array.isArray(content) && content.find(p => p?.type === "output_text")?.text)
+          if (typeof text !== "string" || !text.trim()) {
+            throw emptyResultError(response.status, data) ?? new ApiError("server", "无法生成追问建议。", response.status)
+          }
+          return text.split("\n")
+        },
+      })
+      try {
+        // createSuggestionAdapter 的 generate 返回 Promise，接口也允许其他适配器返回生成器。
+        const results = await (adapter.generate({ messages, signal }) as Promise<readonly ThreadSuggestion[]>)
+        return results.map(({ prompt }) => ({ prompt, custom: { messageId: last.id } }))
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) expireSession(session, undefined, error)
+        if (signal?.aborted || isAbortError(error) || session !== getSession()) return []
+        // 上游会吞掉抛出的异常。随当前回答返回说明，界面仅显示错误，不能点击发送。
+        const detail = error instanceof ApiError ? serverDetail(error) || error.message : ""
+        return [{ prompt: "", custom: { messageId: last.id, error: detail } }]
+      }
+    },
+  }
+}

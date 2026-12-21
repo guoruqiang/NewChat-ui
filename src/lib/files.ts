@@ -1,10 +1,14 @@
+import type { ThreadMessage } from "@assistant-ui/react"
+import type { Project } from "./projects"
+import type { DocumentInfo, DocumentMeta } from "@/features/attachments/limits"
+import { translate } from "@/i18n"
 import type { Artifact, ArtifactIndex } from "@/features/artifacts/types"
 import { limitMessage, type FileLimit } from "@/i18n/files"
-import { get, promisifyRequest } from "idb-keyval"
+import { get, getMany, promisifyRequest } from "idb-keyval"
 import { site } from "@/config/site"
 import { getAccountId } from "./api/session"
-import { storeScans } from "@/features/attachments/scans"
-import { chatStore, onHistoryRemoval, prefixFor } from "./storage"
+import { loadScans, storeScans } from "@/features/attachments/scans"
+import { chatStore, createChatStorage, onHistoryRemoval, prefixFor } from "./storage"
 
 export type Original = {
   name: string
@@ -75,6 +79,74 @@ export function checkSpace(used: number, size: number) {
 
 export async function listOriginals(account: string) {
   return await get<FileEntry[]>(indexKey(account), chatStore) ?? []
+}
+
+export type FileItem = {
+  addedAt?: number
+  name: string; text?: string; image?: string; fileId?: string; original?: FileEntry; sources: string[]; aliases?: string[]
+  artifact?: ArtifactIndex; info?: DocumentInfo; scans?: string[]; generated?: boolean
+}
+
+export async function listFiles(account: string, projects: Project[]) {
+  const { threads } = await createChatStorage(account).list()
+  const originals = await listOriginals(account)
+  const files: FileItem[] = originals.map(original => ({
+    name: original.name, original, addedAt: original.addedAt, generated: original.origin === "generated", sources: [
+      ...original.projects.map(id => translate("项目「{name}」", { name: projects.find(p => p.id === id)?.name || translate("未命名") })),
+      ...original.threads.map(id => translate("对话「{name}」", { name: threads.find(t => t.remoteId === id)?.title || translate("未命名") })),
+    ],
+  }))
+  const byId = new Map(files.map(f => [f.original!.id, f]))
+  function preview(item: Omit<FileItem, "sources">, source: string) {
+    const saved = item.fileId && byId.get(item.fileId)
+    if (!saved) {
+      files.push({ ...item, sources: [source] })
+      return
+    }
+    if (item.name !== saved.name && !saved.aliases?.includes(item.name)) (saved.aliases ??= []).push(item.name)
+    saved.text ??= item.text
+    saved.image ??= item.image
+    saved.info ??= item.info
+    saved.scans ??= item.scans
+  }
+  for (const project of projects) {
+    for (const file of project.files) preview(file, translate("项目「{name}」", { name: project.name }))
+  }
+  const records = await getMany<string>(threads.map(t => prefixFor(account) + "messages:" + t.remoteId), chatStore)
+  for (const [index, record] of records.entries()) {
+    if (!record) continue
+    const source = translate("对话「{name}」", { name: threads[index].title || translate("未命名") })
+    const raw = await loadScans(account, threads[index].remoteId, record)
+    const { messages } = JSON.parse(raw) as { messages: { message: ThreadMessage }[] }
+    for (const { message } of messages) {
+      const addedAt = Date.parse(String(message.createdAt))
+      for (const file of message.attachments ?? []) {
+        const { fileId, info } = file as DocumentMeta
+        if (info?.scanPages) {
+          const scans = file.content.flatMap(p => p.type === "image" ? [p.image] : [])
+          preview({ addedAt, name: file.name, fileId, info, scans }, source)
+          continue
+        }
+        for (const part of file.content) {
+          if (part.type === "text") preview({ addedAt, name: file.name, fileId, info, text: part.text }, source)
+          if (part.type === "image") preview({ addedAt, name: file.name, fileId, image: part.image }, source)
+        }
+      }
+      for (const part of message.content) {
+        if (part.type === "image") preview({
+          addedAt, name: part.filename || translate("图片"), image: part.image, generated: message.role === "assistant",
+          fileId: (part as DocumentMeta).fileId,
+        }, source)
+      }
+    }
+  }
+  const artifacts = await listArtifacts(account)
+  for (const artifact of artifacts) {
+    const thread = threads.find(t => t.remoteId === artifact.threadId)
+    if (!thread) continue
+    files.unshift({ artifact, name: artifact.name, generated: true, sources: [translate("对话「{name}」", { name: thread.title || translate("未命名") })] })
+  }
+  return { files, used: usedBytes(originals), artifacts: usedBytes(artifacts) }
 }
 
 export async function readOriginal(account: string, id: string) {

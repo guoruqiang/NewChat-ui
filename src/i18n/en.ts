@@ -1,6 +1,22 @@
 import type { Phrase } from "./zh-CN"
 
 export default {
+  "运行中发送": "Send while running",
+  "追问建议": "Follow-up suggestions",
+  "开启后每轮会多调用一次模型，消耗额度。": "When enabled, each turn uses one extra model request and consumes quota.",
+  "无法生成追问建议。": "Couldn’t generate follow-up suggestions.",
+  "引用并追问": "Quote and ask",
+  "取消引用": "Dismiss quote",
+  "约 {used} / {limit} 字符": "About {used} / {limit} characters",
+  "引用资料": "Reference files",
+  "项目资料": "Project files",
+  "输入命令": "Commands",
+  "没有匹配的命令": "No matching commands",
+  "编辑“{text}”": "Edit “{text}”",
+  "编辑排队消息": "Edit queued message",
+  "继续": "Resume",
+  "任务进度": "Task progress",
+  "正在读取资料…": "Loading files…",
   "聊天与工作合并": "Combine chat and work",
   "工作 · {level}": "Work · {level}",
   "选择强度": "Choose effort",

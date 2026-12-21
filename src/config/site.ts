@@ -46,6 +46,7 @@ function parseFeatures(value: unknown = {}) {
     voiceMode: flag("voiceMode"),
     readAloud: flag("readAloud"),
     // 以下能力由站点统一控制，默认开启。关闭后用户设置中不再出现对应开关，已保存的成果仍可阅读。
+    suggestions: flag("suggestions", true),
     notify: flag("notify", true),
     unified: flag("unified", true),
     work: flag("work", true),

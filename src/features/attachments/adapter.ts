@@ -2,10 +2,12 @@ import {
   CompositeAttachmentAdapter,
   SimpleImageAttachmentAdapter,
   SimpleTextAttachmentAdapter,
+  type AssistantClient,
   type Attachment,
   type AttachmentAdapter,
   type PendingAttachment,
 } from "@assistant-ui/react"
+import type { FileEntry } from "@/lib/files"
 import { getAccountId } from "@/lib/api/session"
 import { site } from "@/config/site"
 import { onHistoryRemoval } from "@/lib/storage"
@@ -48,6 +50,28 @@ export function libraryFile(blob: Blob | undefined, name: string, preview: {
       previewOnly: !blob, info: preview.info, content: wrapped ? [{ type: "text", text: preview.text }] : undefined })
   }
   return file
+}
+
+export async function addLibraryFile(aui: AssistantClient, account: string,
+  file: Parameters<typeof libraryFile>[2] & { original?: FileEntry; name: string }, signal?: AbortSignal) {
+  const thread = aui.threads.getState().mainThreadId
+  const { checkSize, readOriginal } = await import("@/lib/files")
+  if (signal?.aborted || account !== getAccountId() || thread !== aui.threads.getState().mainThreadId) return
+  const used = attachmentBytes(aui.composer.getState().attachments)
+  if (file.original) {
+    checkSize(file.original.size, used)
+    const blob = await readOriginal(account, file.original.id)
+    if (signal?.aborted || account !== getAccountId() || thread !== aui.threads.getState().mainThreadId) return
+    await aui.composer.addAttachment(libraryFile(blob, file.name, file))
+  } else if (file.image) {
+    checkSize(atob(file.image.split(",")[1]).length, used)
+    await aui.composer.addAttachment({ name: file.name, type: "image", contentType: file.image.slice(5, file.image.indexOf(";")),
+      content: [{ type: "image", image: file.image }] })
+  } else {
+    const preview = libraryFile(undefined, file.name, file)
+    checkSize(preview.size, used)
+    await aui.composer.addAttachment(preview)
+  }
 }
 
 export function attachmentBytes(files: readonly Attachment[], before?: string) {

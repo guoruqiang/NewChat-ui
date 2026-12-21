@@ -21,9 +21,10 @@ import { RestoreDraft } from "@/features/auth/restore-draft"
 import { useVisualViewport } from "@/hooks/use-visual-viewport"
 import { ProjectContext, useProjectDirectory } from "@/lib/projects"
 import { createChatStorage } from "@/lib/storage"
-import { savedEffort, savePreference, Options } from "@/lib/chat-options"
+import { savedEffort, savePreference, Options, useFeature } from "@/lib/chat-options"
 import type { Session } from "@/lib/types"
-import { createModelAdapter } from "@/runtime/model-adapter"
+import { rememberQueued } from "@/runtime/context"
+import { createFollowUps, createModelAdapter } from "@/runtime/model-adapter"
 import { withChatErrors } from "./chat-errors"
 import { ChatState } from "./chat-state"
 import { createSpeechAdapters } from "./speech"
@@ -34,8 +35,14 @@ const SettingsDialog = lazy(() => import("@/components/layout/settings-dialog"))
 // 每个已挂载的会话只观察自己的运行时。队列还有下一问时不能销毁它。
 function useTaskQueue(model: ChatModelAdapter, adapters: LocalRuntimeOptions["adapters"]) {
   const [enabled, setEnabled] = useState(false)
-  const runtime = useLocalRuntime(model, { adapters, unstable_enableMessageQueue: enabled })
+  const [suggestions] = useFeature("suggestions")
+  const suggestion = useMemo(() => suggestions ? createFollowUps() : undefined, [suggestions])
+  const runtime = useLocalRuntime(model, { adapters: { ...adapters, suggestion }, unstable_enableMessageQueue: enabled })
   const thread = runtime.thread
+  useEffect(() => suggestion && thread.unstable_on("runStart", () => {
+    suggestion.start(thread.getModelContext().config?.modelName)
+  }), [suggestion, thread])
+  useEffect(() => thread.composer.unstable_on("send", () => rememberQueued(thread)), [thread])
   useEffect(() => thread.subscribe(() => {
     const { messages, isRunning } = thread.getState()
     const last = messages.at(-1)

@@ -6,7 +6,8 @@ import type { TaskState } from "@/runtime/tasks/state"
 export function useRunningTask() {
   return useAuiState(s => {
     const message = s.thread.messages.at(-1)
-    if (message?.role !== "assistant" || message.status.type !== "running") return
+    // 取消后的最后一次保存结束前，输入框仍处于运行中。
+    if (!s.thread.isRunning || message?.role !== "assistant") return
     const part = message.content.find(p => p.type === "data" && p.name === "task")
     if (part?.type === "data") return part.data as TaskState
   })

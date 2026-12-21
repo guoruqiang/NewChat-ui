@@ -80,12 +80,12 @@ export function AssistantParts() {
               return <span className="animate-pulse motion-reduce:animate-none" aria-label={t("正在回复")}>●</span>
             }
             const text = visibleText(part.text)
-            if (text === part.text) return <MarkdownText />
-            return (
-              <TextMessagePartProvider text={text} isRunning={part.status.type === "running"}>
-                <MarkdownText />
-              </TextMessagePartProvider>
-            )
+            return <div data-answer>
+              {text === part.text ? <MarkdownText /> :
+                <TextMessagePartProvider text={text} isRunning={part.status.type === "running"}>
+                  <MarkdownText />
+                </TextMessagePartProvider>}
+            </div>
           }
           if (part.type === "data" && part.name === "task")
             return <Suspense><TaskActivity data={part.data} /></Suspense>

@@ -130,7 +130,7 @@ export function requiredTools(custom?: Record<string, unknown>): ChatTool[] {
   return values.filter((item): item is ChatTool => item === "web_search" || item === "image_generation" || item === "local")
 }
 
-function useCurrentModel() {
+export function useCurrentModel() {
   const id = useAuiState(s => s.modelContext.modelName)
   const session = getSession()
   const catalog = session && modelCatalog(session)
@@ -163,14 +163,25 @@ export function useTools() {
     document.querySelector<HTMLTextAreaElement>("[data-chat-input]")?.focus()
   }
   function reset() {
-    if (requiredTools(aui.composer.getState().runConfig.custom).length) update([])
+    const custom = aui.composer.getState().runConfig.custom
+    if (custom && (custom.code || requiredTools(custom).length)) {
+      const { code: _code, tool: _tool, requiredTools: _required, ...other } = custom
+      aui.composer.setRunConfig({ custom: other })
+    }
   }
   return { required, choose, enabled, reset } as const
 }
 
 
 // 站点控制是否可用，用户只保存与默认值不同的选择。
-const defaults = { notify: true, code: true, work: true, agents: true, office: true, unified: true }
+export function useSendWhileRunning() {
+  const key = storageKey("send-while-running")
+  const value = useSyncExternalStore(subscribe, () => preference(key))
+  return [value === "queue" ? "queue" : "supplement",
+    (next: string) => savePreference(key, next === "queue" ? next : "")] as const
+}
+
+const defaults = { suggestions: false, notify: true, code: true, work: true, agents: true, office: true, unified: true }
 type Feature = keyof typeof defaults
 export const siteFeature = (name: Feature) => site.features[name]
 export function featureEnabled(name: Feature) {
@@ -205,16 +216,23 @@ export function useTaskMode() {
   const running = useAuiState(s => s.thread.isRunning)
   function choose(mode?: "work" | "code") {
     if (aui.thread.getState().isRunning) return
+    if (once) toggleCode()
     const item = aui.threads.item("main")
     const { mode: _previous, ...other } = item.getState().custom ?? {}
     item.updateCustom(mode ? { ...other, mode } : other)
     document.querySelector<HTMLTextAreaElement>("[data-chat-input]")?.focus()
   }
-  const selected = runMode(value, model?.tools === false ? "" : level?.id ?? "")
+  const once = useAuiState(s => s.composer.runConfig.custom?.code === true)
+  const selected = runMode(once && code ? "code" : value, model?.tools === false ? "" : level?.id ?? "")
+  function toggleCode() {
+    const { code: _code, ...other } = aui.composer.getState().runConfig.custom ?? {}
+    aui.composer.setRunConfig({ custom: once ? other : { ...other, code: true } })
+  }
   function clear() {
     if (running) return
+    if (once) return toggleCode()
     if (unified && selected === "work") setEffort("low")
     if (value) choose()
   }
-  return { work, code, unified, selected, level, running, choose, clear }
+  return { work, code, unified, selected, level, running, choose, clear, toggleCode, canToggleCode: code && model?.tools !== false && value !== "code" }
 }

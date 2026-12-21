@@ -54,6 +54,33 @@ test("上下文预警按实际文字计数，包含指令、项目资料和附�
   expect(contextHistory(messages, settings, { ...project, review: true })).toEqual(convertMessages(messages, settings));
 });
 
+test("引用和文件标签只计入一次，条数和任务模式决定旧附件是否进入请求", () => {
+  const quote = { text: "先看这一句🌾", messageId: "answer" };
+  const messages = [
+    question(document("历史.pdf")),
+    message({ role: "assistant", content: "上一段" }),
+    message({ role: "user", content: ":nwafu-file[本次.pdf] 核对", attachments: [document("本次.pdf")], metadata: { custom: { quote } } }),
+  ];
+  const text = "> 先看这一句🌾\n\n@本次.pdf 核对\n" + body("本次.pdf");
+  const current = contextHistory(messages, { contextCount: 1 });
+  expect(current).toEqual([{ role: "user", content: text }]);
+  const all = contextHistory(messages, { contextCount: 3 });
+  const work = contextHistory(messages, { contextCount: 3 }, undefined, "work");
+  expect(contextCharacters(current)).toBe([...text].length);
+  expect(contextCharacters(all)).toBe([...("比较\n" + body("历史.pdf") + "上一段" + text)].length);
+  expect(contextCharacters(work)).toBe([...("比较上一段" + text)].length);
+  expect(messages[2].content[0]).toEqual({ type: "text", text: ":nwafu-file[本次.pdf] 核对" });
+});
+
+test("普通文件语法和其他手写指令不改写，只有本站的文件标签参与转换", () => {
+  const literal = ':file[原文] :tool{label="样本" name="样本"} :file[文档]{name=离线}';
+  const content = literal + ' :nwafu-file{label="A]图.png"}';
+  const history = contextHistory([message({ role: "user", content })], {});
+  const expected = literal + " @A]图.png";
+  expect(history[0].content).toBe(expected);
+  expect(contextCharacters(history)).toBe([...expected].length);
+});
+
 test("网关 413 归入 context 后仍保留原来的 PDF 体积回退条件", () => {
   const err = new ApiError("context", "请求体太大", 413);
   expect(pdfFallback(err, true)).toMatchObject({ retry: true, disable: false });

@@ -50,6 +50,24 @@ test("备份保留分支、标题、图片和文档，追加导入时重建会�
   expect((await source.list()).threads).toHaveLength(1)
 })
 
+test("备份往返仅保留用户引用的原文和消息编号，剔除额外字段并脱敏", async () => {
+  const quote = { text: "内容 sk-quoted-secret", messageId: "a", extra: "不导出" }
+  const message = { ...user, id: "q2", metadata: { custom: { quote, extra: "不导出" } } }
+  const copy = { ...conversation, headId: "q2", messages: [...conversation.messages, { parentId: "a", message }] }
+  const source = createChatStorage("quote-source")
+  const { remoteId } = await source.initialize("start")
+  await set(prefixFor("quote-source") + "messages:" + remoteId, JSON.stringify(copy))
+  const backup = await exportConversations("quote-source")
+  expect(backup).not.toMatch(/不导出|sk-quoted-secret/)
+  await importConversations("quote-target", backup)
+  const restored = JSON.parse(await exportConversations("quote-target")).conversations[0].messages
+  expect(restored[1].message.metadata.custom).toEqual({})
+  expect(restored.at(-1).message.metadata.custom).toEqual({ quote: { text: "内容 [已隐藏]", messageId: "a" } })
+  const bad = JSON.parse(backup)
+  bad.conversations[0].messages.at(-1).message.metadata.custom.quote.messageId = 42
+  await expect(importConversations("quote-bad", JSON.stringify(bad))).rejects.toThrow()
+})
+
 test("项目和空项目随备份重建，来源、图片和工具结果保留，导入的指令需要用户审核", async () => {
   const data = JSON.stringify({ format: "new-api-chat/1", projects: [
     { name: "论文", instructions: "列出提纲", files: [{ name: "样本", text: "三个样本" }] },

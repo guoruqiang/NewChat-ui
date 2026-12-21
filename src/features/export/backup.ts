@@ -112,8 +112,20 @@ function conversation(value: unknown) {
     check(role === "user" || role === "assistant")
     check(typeof createdAt === "string" && Number.isFinite(Date.parse(createdAt)))
     check(attachments === undefined || Array.isArray(attachments))
+    const metadata: { custom: { quote?: { text: string; messageId: string } } } = { custom: {} }
+    if (role === "user" && message.metadata !== undefined) {
+      record(message.metadata)
+      const { custom } = message.metadata
+      if (custom !== undefined) record(custom)
+      if (custom?.quote !== undefined) {
+        record(custom.quote)
+        const { text, messageId } = custom.quote
+        check(typeof text === "string" && !!text.trim() && typeof messageId === "string" && !!messageId)
+        metadata.custom.quote = { text, messageId }
+      }
+    }
     return { parentId, message: {
-      id, role, createdAt, content: messageContent(message.content, role), metadata: { custom: {} },
+      id, role, createdAt, content: messageContent(message.content, role), metadata,
       attachments: role === "user" ? attachments?.map(attachment) ?? [] : undefined,
     } }
   })

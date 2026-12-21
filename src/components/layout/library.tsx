@@ -4,93 +4,24 @@ import type { ArtifactIndex } from "@/features/artifacts/types"
 import { refOf } from "@/features/artifacts/types"
 import { useT, countLabel, getLanguage, translate, localLabel } from "@/i18n"
 import { useEffect, useState } from "react"
-import { useAui, type ThreadMessage } from "@assistant-ui/react"
-import { getMany } from "idb-keyval"
+import { useAui } from "@assistant-ui/react"
 import { ChevronRightIcon, DownloadIcon, FileTextIcon, PlusIcon, Trash2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { getAccountId } from "@/lib/api/session"
-import { chatStore, createChatStorage, prefixFor } from "@/lib/storage"
 import { useTools } from "@/lib/chat-options"
-import { useProjects, type Project } from "@/lib/projects"
+import { useProjects } from "@/lib/projects"
 import { site } from "@/config/site"
-import { attachmentBytes, libraryFile } from "@/features/attachments/adapter"
-import { loadScans } from "@/features/attachments/scans"
-import { truncatedLabel, type DocumentInfo, type DocumentMeta } from "@/features/attachments/limits"
+import { addLibraryFile } from "@/features/attachments/adapter"
+import { truncatedLabel } from "@/features/attachments/limits"
 import { FileNotice, type FileAlert } from "@/features/attachments/file-notice"
 import { registerFileOptions } from "@/features/export/file-options"
 import { downloadBlob } from "@/features/export/use-export-markdown"
 import {
-  checkSize, deleteOriginal, FileProblem, formatSize, listArtifacts, listOriginals, readOriginal, storageError, usedBytes, type FileEntry,
+  listFiles, type FileItem, deleteOriginal, FileProblem, formatSize, listArtifacts, listOriginals, readOriginal, storageError, usedBytes, type FileEntry,
 } from "@/lib/files"
 import { Image } from "@/components/assistant-ui/elements/image"
-
-type FileItem = {
-  name: string; text?: string; image?: string; fileId?: string; original?: FileEntry; sources: string[]; aliases?: string[]
-  artifact?: ArtifactIndex; info?: DocumentInfo; scans?: string[]; generated?: boolean
-}
-
-async function listFiles(account: string, projects: Project[]) {
-  const { threads } = await createChatStorage(account).list()
-  const originals = await listOriginals(account)
-  const files: FileItem[] = originals.map(original => ({
-    name: original.name, original, generated: original.origin === "generated", sources: [
-      ...original.projects.map(id => translate("项目「{name}」", { name: projects.find(p => p.id === id)?.name || translate("未命名") })),
-      ...original.threads.map(id => translate("对话「{name}」", { name: threads.find(t => t.remoteId === id)?.title || translate("未命名") })),
-    ],
-  }))
-  const byId = new Map(files.map(f => [f.original!.id, f]))
-  function preview(item: Omit<FileItem, "sources">, source: string) {
-    const saved = item.fileId && byId.get(item.fileId)
-    if (!saved) {
-      files.push({ ...item, sources: [source] })
-      return
-    }
-    if (item.name !== saved.name && !saved.aliases?.includes(item.name)) (saved.aliases ??= []).push(item.name)
-    saved.text ??= item.text
-    saved.image ??= item.image
-    saved.info ??= item.info
-    saved.scans ??= item.scans
-  }
-  for (const project of projects) {
-    for (const file of project.files) preview(file, translate("项目「{name}」", { name: project.name }))
-  }
-  const records = await getMany<string>(threads.map(t => prefixFor(account) + "messages:" + t.remoteId), chatStore)
-  for (const [index, record] of records.entries()) {
-    if (!record) continue
-    const source = translate("对话「{name}」", { name: threads[index].title || translate("未命名") })
-    const raw = await loadScans(account, threads[index].remoteId, record)
-    const { messages } = JSON.parse(raw) as { messages: { message: ThreadMessage }[] }
-    for (const { message } of messages) {
-      for (const file of message.attachments ?? []) {
-        const { fileId, info } = file as DocumentMeta
-        if (info?.scanPages) {
-          const scans = file.content.flatMap(p => p.type === "image" ? [p.image] : [])
-          preview({ name: file.name, fileId, info, scans }, source)
-          continue
-        }
-        for (const part of file.content) {
-          if (part.type === "text") preview({ name: file.name, fileId, info, text: part.text }, source)
-          if (part.type === "image") preview({ name: file.name, fileId, image: part.image }, source)
-        }
-      }
-      for (const part of message.content) {
-        if (part.type === "image") preview({
-          name: part.filename || translate("图片"), image: part.image, generated: message.role === "assistant",
-          fileId: (part as DocumentMeta).fileId,
-        }, source)
-      }
-    }
-  }
-  const artifacts = await listArtifacts(account)
-  for (const artifact of artifacts) {
-    const thread = threads.find(t => t.remoteId === artifact.threadId)
-    if (!thread) continue
-    files.unshift({ artifact, name: artifact.name, generated: true, sources: [translate("对话「{name}」", { name: thread.title || translate("未命名") })] })
-  }
-  return { files, used: usedBytes(originals), artifacts: usedBytes(artifacts) }
-}
 
 function usage(bytes: number, artifacts = 0) {
   return translate(artifacts ? "原件与成果已用 {size} / {limit}" : "原件已用 {size} / {limit}", { size: formatSize(bytes + artifacts), limit: formatSize(site.maxStorageMB * 1024 * 1024) })
@@ -194,21 +125,7 @@ export default function Library({ panel, onClose, onNavigate }: {
   async function add(file: FileItem) {
     if (!account) return
     try {
-      const used = attachmentBytes(aui.composer.getState().attachments)
-      if (file.original) {
-        checkSize(file.original.size, used)
-        const blob = await readOriginal(account, file.original.id)
-        if (account !== getAccountId()) return
-        await aui.composer.addAttachment(libraryFile(blob, file.name, file))
-      } else if (file.image) {
-        checkSize(atob(file.image.split(",")[1]).length, used)
-        await aui.composer.addAttachment({ name: file.name, type: "image", contentType: file.image.slice(5, file.image.indexOf(";")),
-          content: [{ type: "image", image: file.image }] })
-      } else {
-        const preview = libraryFile(undefined, file.name, file)
-        checkSize(preview.size, used)
-        await aui.composer.addAttachment(preview)
-      }
+      await addLibraryFile(aui, account, file)
       onClose()
       onNavigate?.()
     } catch (error) { setError(error instanceof FileProblem ? error.alert : "无法添加资料，请检查当前模型的图片能力。") }

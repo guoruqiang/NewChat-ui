@@ -6,9 +6,10 @@ import { getModelInfo } from "@/config/models"
 import { modelCatalog } from "@/lib/model-catalog"
 import * as settings from "@/features/assistants/settings"
 import { ApiError } from "@/lib/types"
+import { getSession } from "@/lib/api/session"
 import { apiClient } from "@/lib/api/client"
 import { login, mockChat, sse } from "@/test/chat"
-import { modelAdapter } from "./model-adapter"
+import { createFollowUps, modelAdapter } from "./model-adapter"
 
 function renderThread(modelName: string, reasoningEffort?: string) {
   // 模拟界面线的异常边界，断言能捕获原始 ApiError。
@@ -38,6 +39,57 @@ function renderThread(modelName: string, reasoningEffort?: string) {
   })
   return result.current.thread
 }
+
+test("任务未完成不追问，异常结构仍保留 HTTP 状态和脱敏后的说明", async () => {
+  await login()
+  const thread = renderThread(site.defaultModel)
+  mockChat()
+  act(() => { thread.append("测试") })
+  await waitFor(() => expect(thread.getState().messages.at(-1)?.status?.type).toBe("complete"))
+  const messages = thread.getState().messages
+  const last = messages.at(-1)!
+  if (last.role !== "assistant") throw new Error("缺少回答")
+  const suggestion = createFollowUps()
+  const fetch = vi.fn()
+  vi.stubGlobal("fetch", fetch)
+  suggestion.start(site.defaultModel)
+  const failed = { ...last, content: [...last.content, { type: "data" as const, name: "task", data: { phase: "failed" } }] }
+  expect(await suggestion.generate({ messages: [messages[0], failed] })).toEqual([])
+  expect(fetch).not.toHaveBeenCalled()
+  for (const output of [false, [null], [{ type: "message", content: {} }], [{ type: "message", content: [null] }]]) {
+    fetch.mockResolvedValueOnce(Response.json({ output, message: "请核查 sk-test" }))
+    suggestion.start(site.defaultModel)
+    const result = await suggestion.generate({ messages })
+    expect(result[0].custom).toEqual({ messageId: last.id, error: "HTTP 200 请核查 [已隐藏]" })
+  }
+})
+
+test("追问只为本次成功回答请求一次，空结果提示错误，401 沿用登录失效处理", async () => {
+  await login()
+  const thread = renderThread(site.defaultModel)
+  mockChat()
+  act(() => { thread.append("测试") })
+  await waitFor(() => expect(thread.getState().messages.at(-1)?.status?.type).toBe("complete"))
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ output: [] }))
+    .mockResolvedValueOnce(Response.json({ error: { message: "请检查 sk-test" } }, { status: 401 }))
+  vi.stubGlobal("fetch", fetch)
+  const suggestion = createFollowUps()
+  const messages = thread.getState().messages
+  expect(await suggestion.generate({ messages })).toEqual([])
+  suggestion.start(site.defaultModel)
+  expect(await suggestion.generate({ messages: messages.slice(0, 1) })).toEqual([])
+  expect(fetch).not.toHaveBeenCalled()
+  suggestion.start(site.defaultModel)
+  const result = await suggestion.generate({ messages })
+  expect(result[0].custom).toEqual({ messageId: messages[1].id, error: "HTTP 200" })
+  expect(await suggestion.generate({ messages })).toEqual([])
+  expect(fetch).toHaveBeenCalledOnce()
+  suggestion.start(site.defaultModel)
+  expect(await suggestion.generate({ messages })).toEqual([])
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(getSession()).toBeNull()
+})
 
 const image = "data:image/png;base64,YQ=="
 const photo = {

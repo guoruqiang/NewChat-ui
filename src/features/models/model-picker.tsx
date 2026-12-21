@@ -11,7 +11,7 @@ import { useModelCatalog } from "@/lib/model-catalog"
 import { getSession } from "@/lib/api/session"
 import type { ModelInfo, Session } from "@/lib/types"
 
-const trigger = "text-muted-foreground hover:bg-black/[0.07] hover:text-foreground h-9 min-w-0 max-w-36 gap-1 sm:max-w-56 rounded-full px-2.5 text-[15px] dark:hover:bg-white/15"
+const trigger = "text-muted-foreground hover:bg-black/[0.07] hover:text-foreground h-9 min-w-0 max-w-36 gap-1 sm:max-w-56 rounded-full px-2.5 text-[15px] max-[420px]:px-0.5 max-[420px]:text-sm max-[420px]:[&>svg]:hidden dark:hover:bg-white/15"
 
 // 去掉 GPT- 前缀，和 ChatGPT 输入框里的「6.3 Astra」写法一致；支持的思考强度紧跟在后面。
 function PickerValue() {
@@ -19,10 +19,11 @@ function PickerValue() {
   const { selectedModel, efforts, effort } = useModelSelectorContext()
   if (!selectedModel) return <span>{t("选择模型")}</span>
   const level = efforts?.find(item => item.id === effort)?.name
+  const name = String(selectedModel.name).replace(/^gpt-(?=\d)/i, "")
   return (
-    <span className="flex min-w-0 items-center gap-1">
-      <span className="truncate">{String(selectedModel.name).replace(/^gpt-(?=\d)/i, "")}</span>
-      {level && <span className="shrink-0 text-blue-600 dark:text-blue-400">{level}</span>}
+    <span className="flex min-w-0 items-center gap-1 max-[420px]:flex-col max-[420px]:gap-0 max-[420px]:text-xs">
+      <span className="max-w-full truncate">{name}</span>
+      {level && <span className="max-w-full truncate text-blue-600 dark:text-blue-400">{level}</span>}
     </span>
   )
 }

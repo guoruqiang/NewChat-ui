@@ -16,7 +16,7 @@ import type { useBalance } from "@/features/account/use-balance"
 import { AssistantPicker } from "@/features/assistants/assistant-picker"
 import { ApiKeyForm } from "@/features/auth/api-key-dialog"
 import { OAuthKeyPicker } from "@/features/auth/oauth-key-picker"
-import { siteFeature, useFeature } from "@/lib/chat-options"
+import { siteFeature, useFeature, useSendWhileRunning } from "@/lib/chat-options"
 import { getSession } from "@/lib/api/session"
 import { setNotificationFailed, useNotificationFailed } from "@/features/attention/store"
 import type { Session } from "@/lib/types"
@@ -52,7 +52,7 @@ function Choice({ label, value, choices, onChange }: {
         >
           {choices[value]} <ChevronDownIcon />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-32 rounded-xl">
+        <DropdownMenuContent align="end" className="min-w-32 rounded-xl">
           <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
             {Object.entries(choices).map(([id, text]) => (
               <DropdownMenuRadioItem closeOnClick key={id} value={id} className="min-h-9 px-3">{text}</DropdownMenuRadioItem>
@@ -95,6 +95,8 @@ function NotificationSetting() {
 
 function GeneralSettings() {
   const theme = useThemePreference()
+  const [sending, setSending] = useSendWhileRunning()
+  const [suggestions, setSuggestions] = useFeature("suggestions")
   const [unified, setUnified] = useFeature("unified")
   const [work, setWork] = useFeature("work")
   const [code, setCode] = useFeature("code")
@@ -122,6 +124,13 @@ function GeneralSettings() {
         onChange={value => setAgents(value === "on")} />}
       {siteFeature("office") && <Choice label={t("办公文件导出")} value={office ? "on" : "off"} choices={{ on: t("开启"), off: t("停用") }}
         onChange={value => setOffice(value === "on")} />}
+      {(siteFeature("work") || siteFeature("code")) && <Choice label={t("运行中发送")} value={sending}
+        choices={{ supplement: t("补充当前任务"), queue: t("排队作为下一问") }} onChange={setSending} />}
+      {siteFeature("suggestions") && <div>
+        <Choice label={t("追问建议")} value={suggestions ? "on" : "off"}
+          choices={{ on: t("开启"), off: t("停用") }} onChange={value => setSuggestions(value === "on")} />
+        <p className="text-muted-foreground pb-3 text-sm">{t("开启后每轮会多调用一次模型，消耗额度。")}</p>
+      </div>}
       {siteFeature("agents") && <p className="text-muted-foreground py-3 text-sm">{t("允许分工时，每个子智能体都会单独调用模型，最多同时运行 3 个。")}</p>}
       {siteFeature("work") && <p className="text-muted-foreground py-3 text-sm">{t("工作模式可多次调用模型，会额外消耗额度。关闭后，后续消息使用普通聊天。")}</p>}
     </div>

@@ -1,15 +1,26 @@
 import { createContext, useContext, type SyntheticEvent } from "react"
-import { useAui, type ThreadMessage } from "@assistant-ui/react"
+import { useAui, useAuiState, type ThreadMessage } from "@assistant-ui/react"
 import { userText } from "@/app/chat-errors"
 import { defaultContextLimit } from "@/config/models"
 import { getSession } from "@/lib/api/session"
-import { modelEffort, requiredTools, runMode, taskMode, useEffort } from "@/lib/chat-options"
+import { modelEffort, requiredTools, runMode, taskMode, useCurrentModel, useEffort, useTaskMode } from "@/lib/chat-options"
 import { modelCatalog } from "@/lib/model-catalog"
-import { readProjects, type Project } from "@/lib/projects"
-import { contextCharacters, contextHistory, contextSettings, rememberContext, sameDraft } from "@/runtime/context"
+import { readProjects, useProjects, type Project } from "@/lib/projects"
+import { contextCharacters, contextHistory, contextSettings, draftMessage, queuedQuestions, rememberContext, sameDraft } from "@/runtime/context"
+import type { TaskState } from "@/runtime/tasks/state"
 
 export type ContextNotice = { count?: number; limit?: number; send?: () => void }
 export const ConfirmContext = createContext<(notice: ContextNotice) => void>(() => {})
+
+export function useContextUsage() {
+  const messages = useAuiState(s => s.thread.messages)
+  const draft = useAuiState(s => s.composer)
+  const { current } = useProjects()
+  const { selected } = useTaskMode()
+  const limit = useCurrentModel()?.contextLimit ?? defaultContextLimit
+  const history = contextHistory([...messages, ...queuedQuestions(draft.queue), draftMessage(draft)], contextSettings(false), current, selected)
+  return { used: contextCharacters(history), limit }
+}
 
 // 在 assistant-ui 清空输入框、追加消息或切换分支之前检查。取消时无需回滚历史或附件。
 export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "retry" | "recent") {
@@ -30,17 +41,17 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
     const draft = composer.getState()
     const last = messages.at(-1)
     const restored = last?.role === "assistant" && last.id === draft.runConfig.custom?.restoredMessage &&
-      !!draft.text && !draft.attachments.length && draft.text === userText(messages)
-    if (queue && !last?.content.some(part => part.type === "data" && part.name === "task")) return
+      !!draft.text && !draft.attachments.length && !draft.quote && draft.text === userText(messages)
     const target = queue ? undefined : action !== "send" ? aui.message.getState() : restored && capabilities.reload ? last : undefined
     const reload = target?.role === "assistant" ? target : undefined
     if (!(reload ? capabilities.reload : draft.canSend)) return
     const previous = reload ?? (target && messages[target.index + 1])
     const original = previous?.role === "assistant" ? previous.metadata.custom : undefined
     const level = modelEffort(info, typeof original?.effort === "string" ? original.effort : effort)
+    const code = (action === "send" || queue) && draft.runConfig.custom?.code && taskMode("code")
     const selected = original?.mode
       ? taskMode(original.mode)
-      : runMode(mode, info?.tools === false ? "" : level?.id ?? "")
+      : runMode(code || mode, info?.tools === false ? "" : level?.id ?? "")
 
     // 读取项目和等待确认期间，用户可能已经切换会话、修改输入或重新选择模型。
     function current() {
@@ -50,6 +61,8 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
           aui.threads.item("main").getState().custom?.projectId !== projectId) return false
       const thread = aui.thread.getState()
       if (thread.isRunning !== queue || thread.isDisabled || thread.messages.at(-1)?.id !== last?.id) return false
+      if (queue && !thread.messages.at(-1)?.content.some(part =>
+        part.type === "data" && part.name === "task" && !(part.data as TaskState).ended)) return false
       const next = composer.getState()
       return (reload || next.canSend) && sameDraft(draft, next)
     }
@@ -64,15 +77,13 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
       if (!current()) return
     }
     const history: ThreadMessage[] = messages.slice(0, target?.index)
-    if (!reload) history.push({
-      role: "user", id: "", createdAt: new Date(), metadata: { custom: {} },
-      content: [{ type: "text", text: draft.text }],
-      attachments: draft.attachments.map(file => ({ ...file, status: { type: "complete" }, content: file.content ?? [] })),
-    })
+    const question = draftMessage(draft)
+    if (queue) history.push(...queuedQuestions(draft.queue))
+    if (!reload) history.push(question)
     const recentOnly = action === "recent"
     const settings = contextSettings(recentOnly)
     const limit = info?.contextLimit ?? defaultContextLimit
-    const count = contextCharacters(contextHistory(history, settings, project))
+    const count = contextCharacters(contextHistory(history, settings, project, selected))
 
     const send = () => {
       if (!current()) return
@@ -81,7 +92,7 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
       const custom = reload || action === "edit"
         ? { recentOnly, requiredTools: requiredTools(source) } : draft.runConfig.custom
       const runConfig = { custom: { ...custom, mode: selected, effort: level?.id } }
-      rememberContext(runConfig, { settings, project, model })
+      rememberContext(runConfig, { settings, project, model, queued: queue ? { question, limit } : undefined })
       if (reload) {
         if (restored && reload.id === last?.id && action !== "reload") composer.setText("")
         // 原样发送走 reload，无法触发普通发送时清空必用工具的 composer.send 事件。

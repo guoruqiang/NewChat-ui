@@ -2,6 +2,8 @@
 
 ## assistant-ui
 
+输入框的资料与命令菜单、引用、用量环和追问建议改自 @assistant-ui/react@0.15.42 标签的 elements 下的 composer-trigger-popover.aui.tsx、directive-text.aui.tsx、directive-text.tsx、quote.aui.tsx、context-display.tsx、context-display.shared.tsx 和 follow-up-suggestions.aui.tsx。对应组件位于 src/components/assistant-ui/elements/。
+
 任务提醒列表的分组和行布局改自 @assistant-ui/react@0.15.42 标签的 elements/background-inbox.tsx，位于 src/features/attention/inbox.tsx。
 
 第三版右侧栏（src/components/layout/side-panel/）的子智能体行和来源列表样式改自 @assistant-ui/react@0.15.42 标签中 elements 下的 subagent-list.tsx 和 sources.tsx。不加载网站图标。
