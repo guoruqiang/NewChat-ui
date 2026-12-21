@@ -1,8 +1,10 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
-import { TextMessagePartProvider, useAui, useAuiState, type RunConfig } from "@assistant-ui/react"
+import { TextMessagePartProvider, useAui, useAuiState } from "@assistant-ui/react"
+import { ChevronDownIcon } from "lucide-react"
 import { CanvasSplit, CanvasSplitBody, CanvasSplitDocument, CanvasSplitHeader } from "@/components/assistant-ui/elements/canvas-split"
 import { MarkdownText } from "@/components/assistant-ui/elements/deferred-markdown"
 import { Button } from "@/components/ui/button"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard"
 import { getAccountId } from "@/lib/api/session"
@@ -12,16 +14,18 @@ import { limitMessage } from "@/i18n/files"
 import { localLabel, useT } from "@/i18n"
 import { generation, listen, loadArtifact, saveArtifact, type Change } from "./store"
 import { grantRevision } from "./grant"
+import { selectRange, type Revision } from "./selection"
 import { downloadDraft } from "./download"
 import { refOf, versionOf, type Artifact, type ArtifactRef, type FileScope } from "./types"
 
 const Review = lazy(() => import("./code/review"))
+const HtmlPreview = lazy(() => import("./code/review").then(module => ({ default: module.Preview })))
 const OfficePreview = lazy(() => import("./office/preview"))
 const SheetPreview = lazy(() => import("./office/preview").then(module => ({ default: module.SheetPreview })))
 type Drafts = Map<string, { text: string; version: number }>
-type Props = { scope: FileScope; file: ArtifactRef; drafts: Drafts; close(): void }
+type Props = { scope: FileScope; file: ArtifactRef; drafts: Drafts; preview?: boolean; close(): void }
 
-export default function Workspace({ scope, file, drafts, close }: Props) {
+export default function Workspace({ scope, file, drafts, preview, close }: Props) {
   const t = useT()
   const panel = useRef<HTMLDivElement>(null)
   const { account, threadId, temporary } = scope
@@ -36,9 +40,9 @@ export default function Workspace({ scope, file, drafts, close }: Props) {
     }, () => { if (live) setFailed(true) })
     return () => { live = false }
   }, [account, threadId, temporary, file.id, rev, attempt])
-  useLayoutEffect(() => { panel.current?.focus({ preventScroll: true }) }, [])
+  useLayoutEffect(() => { if (!preview) panel.current?.focus({ preventScroll: true }) }, [preview])
   return <section aria-label={t("成果工作区")} ref={panel} tabIndex={-1}
-    className="bg-background fixed inset-0 z-40 flex min-w-0 flex-col outline-none md:relative md:z-auto md:w-[45%] md:max-w-[54rem] md:shrink-0 md:p-2 md:ps-0">
+    className="bg-background fixed inset-x-0 z-40 flex min-w-0 flex-col outline-none max-md:top-[var(--visible-top,0px)] max-md:h-[var(--visible-height,100dvh)] max-md:pb-(--safe-bottom) md:relative md:z-auto md:w-[45%] md:max-w-[54rem] md:shrink-0 md:p-2 md:ps-0">
     <CanvasSplit className="h-full max-w-none max-md:rounded-none max-md:border-none">
       <CanvasSplitDocument>
         {failed && <div className="flex flex-wrap items-center gap-2 p-3">
@@ -48,14 +52,14 @@ export default function Workspace({ scope, file, drafts, close }: Props) {
         </div>}
         {loaded?.group ? <Suspense fallback={<p className="p-3">{t("正在读取…")}</p>}>
           <Review scope={scope} file={loaded} close={close} />
-        </Suspense> : loaded ? <Editor onSave={setLoaded} file={loaded} scope={scope} drafts={drafts} close={close} />
+        </Suspense> : loaded ? <Editor onSave={setLoaded} file={loaded} scope={scope} drafts={drafts} preview={preview} close={close} />
           : !failed && <span className="text-muted-foreground p-4 text-sm">{t("正在读取…")}</span>}
       </CanvasSplitDocument>
     </CanvasSplit>
   </section>
 }
 
-function Editor({ scope, file, drafts, close, onSave }: Omit<Props, "file"> & { file: Artifact; onSave(file: Artifact): void }) {
+function Editor({ scope, file, drafts, preview: initialPreview, close, onSave }: Omit<Props, "file"> & { file: Artifact; onSave(file: Artifact): void }) {
   const t = useT()
   const aui = useAui()
   const [office] = useFeature("office")
@@ -64,10 +68,12 @@ function Editor({ scope, file, drafts, close, onSave }: Omit<Props, "file"> & { 
   const [enabled] = useFeature("work")
   const running = useAuiState(s => s.thread.isRunning || s.thread.isDisabled || s.thread.isLoading)
   const [draft, setDraft] = useState(() => drafts.get(file.id) ?? { version: file.version, text: versionOf(file, file.version).text })
-  const [action, setAction] = useState<"copy" | "revise" | "close" | "discard">()
+  const [action, setAction] = useState<"copy" | "revise" | "selection" | "close" | "discard">()
+  const [selection, setSelection] = useState<Revision>()
   const [name, setName] = useState("")
   const [request, setRequest] = useState("")
-  const [preview, setPreview] = useState(false)
+  const [preview, setPreview] = useState(!!initialPreview)
+  const html = /\.html?$/i.test(file.name)
   const [error, setError] = useState<unknown>()
   const [note, setNote] = useState("")
   const [saving, setSaving] = useState(false)
@@ -81,10 +87,13 @@ function Editor({ scope, file, drafts, close, onSave }: Omit<Props, "file"> & { 
     drafts.delete(file.id)
     setDraft({ version, text: versionOf(file, version).text })
     setAction(undefined)
+    setSelection(undefined)
+    setRequest("")
     setNote("")
     setError(undefined)
   }
   function edit(text: string) {
+    setSelection(undefined)
     const next = { version: draft.version, text }
     if (text === current.text) drafts.delete(file.id)
     else drafts.set(file.id, next)
@@ -125,9 +134,12 @@ function Editor({ scope, file, drafts, close, onSave }: Omit<Props, "file"> & { 
     if (!request.trim() || running || dirty || !enabled || lock.current || getAccountId() !== scope.account) return
     const item = aui.threads.item("main").getState()
     if ((item.remoteId ?? item.id) !== scope.threadId || aui.thread.getState().isRunning) return
-    const runConfig: RunConfig = { custom: { mode: "work" } }
-    grantRevision(runConfig, { ...refOf(file), version: draft.version })
-    aui.thread.append({ role: "user", content: [{ type: "text", text: request.trim() }], runConfig })
+    const revision = action === "selection" ? selection : undefined
+    const runConfig = { custom: { mode: "work" } }
+    grantRevision(runConfig, { ...refOf(file), version: draft.version }, revision)
+    aui.thread.append({ role: "user", content: [{ type: "text", text: request.trim() }], runConfig,
+      metadata: revision ? { custom: { partialRevision: true } } : undefined })
+    setSelection(undefined)
     setRequest("")
     setNote(t("已提交修改要求。"))
     setAction(undefined)
@@ -151,13 +163,20 @@ function Editor({ scope, file, drafts, close, onSave }: Omit<Props, "file"> & { 
     try { await downloadDraft(file, draft.text); setError(undefined) }
     catch { setError(new Error("下载失败，请重试。")) }
   }
+  async function pdf() {
+    setError(undefined)
+    try {
+      const { printPdf } = await import("./pdf")
+      await printPdf(draft.text, file.kind === "markdown")
+    } catch { setError(new Error("无法打印，请重试。")) }
+  }
   const message = error instanceof FileProblem && error.limit ? limitMessage(error.limit) :
     error ? localLabel(error instanceof Error ? error.message : storageError) : ""
   const confirm = action === "close" || action === "discard"
   return <div className="flex h-full min-h-0 flex-col" onKeyDown={e => {
     if (e.key === "Escape" && !e.nativeEvent.isComposing) {
       e.preventDefault()
-      if (action) setAction(undefined)
+      if (action || selection) { setAction(undefined); setSelection(undefined); setRequest("") }
       else if (exporting) setExporting(false)
       else exit()
     }
@@ -176,7 +195,9 @@ function Editor({ scope, file, drafts, close, onSave }: Omit<Props, "file"> & { 
         </option>)}
       </select>
       {!latest && !dirty && <Button size="sm" variant="ghost" onClick={() => commit(false, true)} disabled={saving}>{t("恢复此版本")}</Button>}
-      <Button size="sm" variant="ghost" onClick={() => setPreview(!preview)}>{preview ? t("编辑") : t("预览")}</Button>
+      <Button size="sm" variant="ghost" disabled={action === "selection"} onClick={() => { setSelection(undefined); setPreview(!preview) }}>
+        {t(preview ? html ? "源码" : "编辑" : "预览")}
+      </Button>
       <Button size="sm" variant="ghost" disabled={saving} onClick={() => setAction("copy")}>{t("另存为")}</Button>
     </div>
     {scope.temporary && <p className="text-muted-foreground px-4 pt-2 text-xs">{t("临时文件")}</p>}
@@ -185,13 +206,27 @@ function Editor({ scope, file, drafts, close, onSave }: Omit<Props, "file"> & { 
     </p>}
     {!latest && !dirty && <button type="button" className="text-muted-foreground self-start px-4 pt-2 text-sm underline"
       onClick={() => switchTo(file.version)}>{t("加载最新版本")} · v{file.version}</button>}
-    <CanvasSplitBody className="min-h-12">
-      {preview ? <article className="text-sm leading-relaxed wrap-anywhere">
+    <CanvasSplitBody className="relative min-h-12">
+      {preview && html ? <Suspense fallback={<p>{t("正在读取…")}</p>}>
+        <HtmlPreview path={file.name} files={draft.text} />
+      </Suspense> : preview ? <article className="text-sm leading-relaxed wrap-anywhere">
         {file.kind === "markdown" ? <TextMessagePartProvider text={draft.text} isRunning={false}><MarkdownText /></TextMessagePartProvider>
           : file.kind === "csv" ? <Suspense fallback={null}><SheetPreview text={draft.text} /></Suspense>
           : <pre className="font-mono wrap-anywhere whitespace-pre-wrap">{draft.text}</pre>}
       </article> : <textarea className="min-h-0 w-full flex-1 resize-none bg-transparent font-mono text-sm leading-relaxed outline-none"
-        spellCheck={false} aria-label={t("编辑稿")} disabled={saving} value={draft.text} onChange={e => edit(e.target.value)} />}
+        spellCheck={false} aria-label={t("编辑稿")} disabled={saving} value={draft.text.replace(/\r\n?/g, "\n")} onChange={e => edit(e.target.value)}
+        readOnly={action === "selection"} ref={field => {
+          if (!field || action || dirty || !enabled) return
+          const select = () => {
+            const { selectionStart, selectionEnd } = field
+            setSelection(selectionEnd > selectionStart ? selectRange(current.text, selectionStart, selectionEnd) : undefined)
+          }
+          field.addEventListener("selectionchange", select)
+          return () => field.removeEventListener("selectionchange", select)
+        }} />}
+      {!action && selection && !dirty && enabled && !running && <Button size="sm"
+        className="absolute right-4 bottom-4 rounded-full shadow-md" onMouseDown={e => e.preventDefault()}
+        onClick={() => setAction("selection")}>{t("要求修改这里")}</Button>}
     </CanvasSplitBody>
     <div className="space-y-2 border-t p-3 text-sm">
       {message && <p role="alert" className="text-destructive wrap-anywhere">{message}</p>}
@@ -205,14 +240,18 @@ function Editor({ scope, file, drafts, close, onSave }: Omit<Props, "file"> & { 
             if (action === "close") close()
           }}>{t("放弃修改")}</Button>
         </div>
-      </> : action === "copy" || action === "revise" ? <form className="flex flex-wrap gap-2"
+      </> : action === "copy" || action === "revise" || action === "selection" ? <form className="flex flex-wrap gap-2"
         onSubmit={e => { e.preventDefault(); if (action === "copy") void commit(true); else revise() }}>
+        {action === "selection" && <blockquote id="revision-selection" className="text-muted-foreground w-full truncate border-s-2 ps-2">{selection?.text}</blockquote>}
         {action === "copy" ? <Input aria-label={t("文件名")} autoFocus placeholder={t("文件名")} value={name} onChange={e => setName(e.target.value)} />
-          : <Input aria-label={t("需要怎样修改？")} autoFocus placeholder={t("需要怎样修改？")} value={request} onChange={e => setRequest(e.target.value)} />}
+          : <Input aria-label={t("需要怎样修改？")} aria-describedby={action === "selection" ? "revision-selection" : undefined}
+            autoFocus placeholder={t("需要怎样修改？")} value={request} onChange={e => setRequest(e.target.value)} />}
         <Button type="submit" size="sm" disabled={saving || (action === "copy" ? !name.trim() : !request.trim() || running || dirty)}>
           {t(action === "copy" ? "另存副本" : "发送修改要求")}
         </Button>
-        <Button type="button" size="sm" variant="ghost" onClick={() => setAction(undefined)}>{t("取消")}</Button>
+        <Button type="button" size="sm" variant="ghost" onClick={() => {
+          setAction(undefined); setSelection(undefined); setRequest("")
+        }}>{t("取消")}</Button>
       </form> : <div className="flex flex-wrap items-center gap-1">
         {dirty ? <>
           <Button size="sm" disabled={saving} onClick={() => commit()}>{t("保存修改")}</Button>
@@ -227,7 +266,19 @@ function Editor({ scope, file, drafts, close, onSave }: Omit<Props, "file"> & { 
           setError(undefined)
           setExporting(true)
         }}>{t("导出为…")}</Button>}
-        <Button className="ms-auto" size="sm" variant="ghost" onClick={download}>{t("下载编辑稿")}</Button>
+        <div className="ms-auto flex items-center">
+          <Button size="sm" variant="ghost" onClick={download}>{t("下载编辑稿")}</Button>
+          {(file.kind === "markdown" || file.kind === "text") && <DropdownMenu>
+            <DropdownMenuTrigger render={<Button size="icon-sm" variant="ghost" aria-label={t("下载")} />}>
+              <ChevronDownIcon />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56">
+              <DropdownMenuItem onClick={download}>{t("下载编辑稿")}</DropdownMenuItem>
+              <DropdownMenuItem onClick={pdf}>PDF</DropdownMenuItem>
+              <p className="text-muted-foreground p-1.5 text-xs">{t("在系统打印对话框中选择“另存为 PDF”。")}</p>
+            </DropdownMenuContent>
+          </DropdownMenu>}
+        </div>
       </div>}
     </div>
     </>}

@@ -1,4 +1,6 @@
 import { report } from "@/features/attention/store"
+import { isPartialRevision, takeRevision } from "@/features/artifacts/grant"
+import { unavailable } from "@/features/artifacts/types"
 import { VisionRequiredError } from "@/lib/types"
 import { createSuggestionAdapter, type ChatModelAdapter, type SuggestionAdapterGenerateOptions,
   type ThreadAssistantMessagePart, type ThreadMessage, type ThreadSuggestion } from "@assistant-ui/react"
@@ -75,26 +77,31 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       if (!model) throw new ApiError("model", "请先选择可用模型。")
       if (snapshot && snapshot.model !== model) throw new ApiError("model", "模型已切换，请确认后重试。")
       if (required.some(tool => !enabled[tool])) throw new ApiError("server", "当前模型未启用该工具，请切换模型或关闭工具。")
-      const id = projectId?.()
+      const grant = takeRevision(runConfig)
+      const revision = grant?.revision
+      const selectedMode = runConfig.custom?.mode ? taskMode(runConfig.custom.mode) : undefined
+      if ((runConfig.custom?.revision || isPartialRevision(messages, messages.length - 1)) &&
+          (!revision || selectedMode !== "work")) throw new ApiError("server", unavailable)
+      const id = revision ? undefined : projectId?.()
       const project = snapshot ? snapshot.project :
         id && session ? (await readProjects(session.accountId)).find(p => p.id === id) : undefined
       if (session !== getSession() || abortSignal.aborted) return
-      const selectedMode = runConfig.custom?.mode ? taskMode(runConfig.custom.mode) : undefined
-      const history = contextHistory(messages, settings, project, selectedMode)
+      const scope = revision ? messages.slice(-1) : messages
+      const history = contextHistory(scope, revision ? {} : settings, project, selectedMode)
       if (!supportsImages(model) && history.some(({ content }) => Array.isArray(content))) {
         throw new VisionRequiredError()
       }
       const request: ChatRequest = {
         model,
         protocol: enabled.protocol,
-        enabledTools: enabled.enabledTools,
+        enabledTools: revision ? [] : enabled.enabledTools,
         imageModel: getImageModel(),
         builtinSearch,
         onSearchMode: mode.setValue,
         editableImages: enabled.image_generation ? editableImages(selectedMode ? messages.slice(-1) : messages) : undefined,
         requiredTools: required,
         searchId: unstable_threadId || messages[0]?.id,
-        searchInput: enabled.web_search ? recentText(messages, settings.contextCount) : undefined,
+        searchInput: enabled.web_search && !revision ? recentText(messages, settings.contextCount) : undefined,
         effort: enabled.reasoning && effort && reasoningEfforts.includes(effort) ? effort : undefined,
         signal: abortSignal,
         messages: history,
@@ -103,9 +110,9 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       if (runConfig.custom?.resumeTask === true && (!recovery || !selectedMode || !session)) throw new ApiError("server", "无法读取已保存的任务。")
       if (selectedMode && session) {
         if (selected?.tools === false) throw new ApiError("server", "当前模型不支持任务工具，请切换模型或返回聊天。")
-        const { runTask, takeRevision } = await import("./tasks/engine")
+        const { runTask } = await import("./tasks/engine")
         yield* runTask({
-          mode: selectedMode, target: takeRevision(runConfig), request, session, project, messages, temporary: !projectId, persistent: !!getThreadId, recovery,
+          mode: selectedMode, ...grant, request, session, project, messages: scope, temporary: !projectId, persistent: !!getThreadId, recovery,
           threadId: unstable_threadId || getThreadId?.() || messages[0]?.id || crypto.randomUUID(),
           messageId: unstable_assistantMessageId || crypto.randomUUID(),
         })
@@ -162,9 +169,28 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
 
 export const modelAdapter = createModelAdapter()
 
+type TextRequest = { session: Session; model: string; chat: boolean }
+
+export async function requestText({ session, model, chat }: TextRequest, prompt: string, failure: string, signal?: AbortSignal) {
+  const input = [{ role: "user", content: prompt }]
+  const response = await requestWithKey(session, chat ? "/v1/chat/completions" : "/v1/responses", {
+    method: "POST", signal, headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model, stream: false, store: false, ...chat ? { messages: input } : { input } }),
+  })
+  const data = await readJson(response)
+  if (isCallFailure(data)) throw apiError(data, response.status)
+  const content = Array.isArray(data?.output) && data.output.find((o: { type: string } | null) => o?.type === "message")?.content
+  const text = chat ? data?.choices?.[0]?.message?.content :
+    data?.output_text ?? (Array.isArray(content) && content.find(p => p?.type === "output_text")?.text)
+  if (typeof text !== "string" || !text.trim()) {
+    throw emptyResultError(response.status, data) ?? new ApiError("server", failure, response.status)
+  }
+  return text
+}
+
 // 运行时安装适配器时也会为旧回答调用 generate。只有开启后启动的成功轮次可消费一次。
 export function createFollowUps() {
-  let pending: { session: Session; model: string; chat: boolean } | undefined
+  let pending: TextRequest | undefined
   return {
     start(model?: string) {
       const session = getSession()
@@ -179,23 +205,11 @@ export function createFollowUps() {
       if (!run || run.session !== getSession() || last?.role !== "assistant" || last.status.type !== "complete") return []
       if (last.content.some(part => part.type === "data" && part.name === "task" &&
         (part.data as TaskState).phase !== "completed")) return []
-      const { session, model, chat } = run
+      const { session } = run
       const adapter = createSuggestionAdapter({
         count: 3, maxMessages: 2, instructions: "给出 3 个简短的后续问题，每行一个",
         async complete({ prompt, signal }) {
-          const input = [{ role: "user", content: prompt }]
-          const response = await requestWithKey(session, chat ? "/v1/chat/completions" : "/v1/responses", {
-            method: "POST", signal, headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ model, stream: false, store: false, ...chat ? { messages: input } : { input } }),
-          })
-          const data = await readJson(response)
-          if (isCallFailure(data)) throw apiError(data, response.status)
-          const content = Array.isArray(data?.output) && data.output.find((o: { type: string } | null) => o?.type === "message")?.content
-          const text = chat ? data?.choices?.[0]?.message?.content :
-            data?.output_text ?? (Array.isArray(content) && content.find(p => p?.type === "output_text")?.text)
-          if (typeof text !== "string" || !text.trim()) {
-            throw emptyResultError(response.status, data) ?? new ApiError("server", "无法生成追问建议。", response.status)
-          }
+          const text = await requestText(run, prompt, "无法生成追问建议。", signal)
           return text.split("\n")
         },
       })

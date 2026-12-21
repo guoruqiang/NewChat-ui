@@ -52,7 +52,8 @@ export function keyMatches(task: TaskState, session: Session | null) {
 }
 
 export function resumable(task: TaskState) {
-  return !task.readOnly && (task.phase === "interrupted" || task.phase === "cancelled") &&
+  // 选区只在工作区提交的那次运行中授权，检查点没有正文和再次修改的权限。
+  return !task.readOnly && !task.partial && (task.phase === "interrupted" || task.phase === "cancelled") &&
     task.requests < limits.requests && task.events.filter(e => e.kind === "request").length < limits.mainRounds
 }
 

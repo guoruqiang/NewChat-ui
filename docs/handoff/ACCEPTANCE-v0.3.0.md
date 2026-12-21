@@ -19,3 +19,14 @@
 |---|---|---|---|---|
 | npm run check | 类型检查、lint、53 个文件的 1,154 项单测及构建全部通过 | 0 | 408.82 kB | AY/check.log |
 | npm run test:browser | 306 项通过，6.1 分钟 | 0 | 408.82 kB | AY/milestone.log |
+
+## 里程碑二　输入与成果
+
+负责人在 BA 期间将全量检查统一移至 BF。以下均为模拟接口的专项结果，完整命令结果见最终联调。
+
+| 卡 | 已核对的行为 | 证据 |
+|---|---|---|
+| AZ | 资料、选段和命令，运行中补充与排队、用量估算、双协议建议、取消后再发、窄屏布局 | npm run check 1164 项、Chrome 专项 228 项、停止时序复跑 10 项均通过且无跳过。见 AZ/check.log、targeted-revision1.log、repeat-cancel.log、compare-0.png 至 compare-9.png |
+| BA | 双协议按需摘要、选区修改、自动预览、HTML 沙箱、打印文档、本机新建与备份往返 | selection.test.ts、artifacts-v3.spec.ts、BA/compare-0.png 至 compare-11.png |
+
+BA 首轮修复后 18 项浏览器用例、112 项单测及末轮局部修订、HTML 与打印 4 项复测通过，无跳过。旧手动打开场景首次 67/68，修复后原失败用例包含在 10/10 的复测中。首屏 JS gzip 417.61 kB。详见 [BA 交接](BA.md) 及 test-results/BA/review-targeted.log。

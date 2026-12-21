@@ -16,6 +16,7 @@ export const errorHints = {
 
 export function userText(messages: readonly ThreadMessage[]) {
   const question = messages.findLast((message) => message.role === "user")
+  if (question?.metadata.custom.partialRevision === true) return ""
   return question?.content.map((part) => (part.type === "text" ? part.text : "")).join("") ?? ""
 }
 

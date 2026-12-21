@@ -8,7 +8,7 @@ import { forThread, generation, listen, loadArtifact } from "./store"
 import { downloadDraft } from "./download"
 import { refOf, versionOf, type ArtifactRef } from "./types"
 
-export function ArtifactCards({ files, temporary, code }: { files: ArtifactRef[]; temporary?: boolean; code?: boolean }) {
+export function ArtifactCards({ files, temporary, code, indexed }: { files: ArtifactRef[]; temporary?: boolean; code?: boolean; indexed?: boolean }) {
   const t = useT()
   const open = useOpenFile()
   const threadId = useAuiState(s => s.threads.threadItems.find(i => i.id === s.threads.mainThreadId)?.remoteId ?? s.threads.mainThreadId)
@@ -17,13 +17,13 @@ export function ArtifactCards({ files, temporary, code }: { files: ArtifactRef[]
   const [failed, setFailed] = useState<ArtifactRef>()
   const generationId = useSyncExternalStore(listen, generation)
   useEffect(() => {
-    if (!account) return
+    if (!account || indexed) return
     let live = true
     forThread({ account, threadId, temporary }).then(values => {
       if (live) setUpdates(values.map(refOf))
     }, () => {})
     return () => { live = false }
-  }, [threadId, account, temporary, generationId])
+  }, [threadId, account, temporary, generationId, indexed])
   async function download(file: ArtifactRef) {
     if (!account) return
     try {

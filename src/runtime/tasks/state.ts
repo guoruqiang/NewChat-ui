@@ -1,4 +1,5 @@
 import type { ArtifactRef } from "@/features/artifacts/types"
+import type { Revision } from "@/features/artifacts/selection"
 import type { ThreadAssistantMessagePart } from "@assistant-ui/react"
 import type { ChatDelta, ChatRequest, Session, TaskMode } from "@/lib/types"
 import type { Project } from "@/lib/projects"
@@ -29,6 +30,7 @@ export type TaskEvent = {
 }
 export type TaskInput = {
   target?: ArtifactRef
+  revision?: Revision
   persistent?: boolean
   recovery?: import("./recovery").Recovery
   mode: TaskMode; session: Session; threadId: string; messageId: string; request: ChatRequest
@@ -39,7 +41,7 @@ export type TaskState = {
   parentId: string; projectId?: string; files: string[]; model: string; effort?: string; protocol: "chat" | "responses"
   enabled: NonNullable<ChatRequest["enabledTools"]>; required: NonNullable<ChatRequest["requiredTools"]>
   started: number; ended?: number; phase: Phase; requests: number; outputBytes: number
-  target?: ArtifactRef; artifacts?: ArtifactRef[]
+  target?: ArtifactRef; artifacts?: ArtifactRef[]; partial?: boolean
   temporary?: boolean; storageFailed?: boolean; readOnly?: boolean; resumedFrom?: string; scope?: string; uncertain?: string[]
   // limits 是 denied 中由补充内容识别出的部分，界面显示并可撤销。
   question?: import("./interaction").Decision; denied: string[]; limits?: string[]; inFlight: number; finalRound?: boolean
@@ -52,6 +54,7 @@ export function initialState(input: TaskInput): TaskState {
   const started = Date.now()
   return {
     id: crypto.randomUUID(), mode, target: input.target, temporary: input.temporary, messageId, threadId, started,
+    partial: !!input.revision,
     account: session.accountId, keyId: session.keyId ?? session.accountId, projectId: project?.id,
     parentId: messages.at(-1)?.id ?? "",
     files: [

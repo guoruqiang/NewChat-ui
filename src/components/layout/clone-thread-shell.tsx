@@ -2,8 +2,10 @@ import { Bell } from "@/features/attention/bell"
 import { useT } from "@/i18n"
 import { ArtifactContext, SidePanelContext, type OpenFile } from "./artifact-context"
 import { getAccountId } from "@/lib/api/session"
+import { useFeature } from "@/lib/chat-options"
+import type { TaskState } from "@/runtime/tasks/state"
 import { lazy, Suspense, useEffect, useImperativeHandle, useRef, useState, type MouseEvent, type ReactNode, type Ref } from "react"
-import { useAui, useAuiState } from "@assistant-ui/react"
+import { useAui, useAuiEvent, useAuiState } from "@assistant-ui/react"
 import type { DialogRootActions } from "@base-ui/react/dialog"
 import { useMediaQuery } from "@base-ui/react/unstable-use-media-query"
 import { MenuIcon, MessageSquareDashedIcon, PanelLeftIcon, PanelRightIcon, SearchIcon } from "lucide-react"
@@ -36,6 +38,7 @@ const Workspace = lazy(() => import("@/features/artifacts/workspace"))
 const SidePanel = lazy(() => import("./side-panel"))
 const panelKey = "new-api-chat:side-panel"
 const expanded = new Set<string>()
+const opened = new Set<string>()
 const sidebarKey = "new-api-chat:sidebar"
 
 export function CloneThreadShell({ children, signedIn, temporary, onTemporary, ref }: CloneThreadShellProps) {
@@ -57,6 +60,22 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary, r
   const threadId = useAuiState(s => s.threads.threadItems.find(i => i.id === s.threads.mainThreadId)?.remoteId ?? s.threads.mainThreadId)
   const [target, setTarget] = useState<OpenFile>()
   const selectedFile = target?.threadId === threadId ? target.file : undefined
+  const [autoOpen] = useFeature("autoOpen")
+  useAuiEvent("thread.runEnd", event => {
+    if (!signedIn || !autoOpen || mobile || selectedFile) return
+    const item = aui.threads.item("main").getState()
+    if (item.id !== event.threadId) return
+    const last = aui.thread.getState().messages.at(-1)
+    if (last?.role !== "assistant" || last.status.type !== "complete") return
+    const part = last.content.find(p => p.type === "data" && p.name === "task")
+    if (part?.type !== "data") return
+    const task = part.data as TaskState
+    const file = task.artifacts?.[0]
+    if (!file || task.phase !== "completed" || task.account !== account || task.messageId !== last.id ||
+        task.threadId !== (item.remoteId ?? item.id) || opened.has(task.id)) return
+    opened.add(task.id)
+    openFile({ threadId: task.threadId, file, preview: true })
+  })
   const hasMessages = useAuiState(s => !s.thread.isEmpty)
   const [panel, setPanel] = useState<{ taskId?: string } | undefined>(() =>
     !mobile && localStorage.getItem(panelKey) === "open" ? {} : undefined)
@@ -250,8 +269,8 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary, r
         <SidePanel key={threadId} scope={{ account, threadId, temporary }} target={panel} close={closePanel} />
       </Suspense>}
       {selectedFile && account && <Suspense fallback={null}>
-        <Workspace key={selectedFile.id} scope={{ account, threadId, temporary }} file={selectedFile}
-          drafts={drafts} close={closeFile} />
+        <Workspace key={selectedFile.id + (target?.preview ? ":preview" : "")} scope={{ account, threadId, temporary }} file={selectedFile}
+          drafts={drafts} preview={target?.preview} close={closeFile} />
       </Suspense>}
       {loginOpen && <LoginDialog draft={aui.composer.getState().text} onClose={() => setLoginOpen(false)} />}
     </div>

@@ -7,7 +7,7 @@ import { test, waitForSavedReply } from "./mock-api"
 import { ask, responses, setup, shot, turn } from "./task-fixtures"
 import { action, button, closeFile, download, edit, openFile, panel, writeFile } from "./artifact-fixtures"
 
-test.use({ features: { unified: false } })
+test.use({ features: { unified: false, autoOpen: false } })
 
 const files = [
   { name: "调查报告.md", text: report, format: "docx", path: "word/document.xml", expected: "玉米 &amp; 小麦" },

@@ -5,7 +5,7 @@ import { test, waitForSavedReply } from "./mock-api"
 import { ask, call, completions, join, latch, responses, setup, shot, spawn, turn, useCompletions } from "./task-fixtures"
 import { action, button, closeFile, download, edit, history, openFile, panel, pick, writeFile } from "./artifact-fixtures"
 
-test.use({ features: { unified: false } })
+test.use({ features: { unified: false, autoOpen: false } })
 
 const prompt = "比较三种灌溉方案，生成一页报告和对比表"
 const addition = "只采用附件，不再联网"

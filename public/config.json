@@ -19,6 +19,8 @@
     "dictation": false,
     "voiceMode": false,
     "readAloud": false,
+    "autoOpen": true,
+    "summary": true,
     "suggestions": true,
     "notify": true,
     "unified": true,

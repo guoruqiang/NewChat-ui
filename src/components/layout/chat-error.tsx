@@ -11,8 +11,10 @@ import { errorHints } from "@/app/chat-errors"
 import { useContextCheck } from "./use-context-check"
 import { site } from "@/config/site"
 import { AuthNotice } from "@/features/auth/auth-notice"
+import { isPartialRevision } from "@/features/artifacts/grant"
 import { getAuthNotice } from "@/features/auth/auth-store"
 import { getSession } from "@/lib/api/session"
+import type { TaskState } from "@/runtime/tasks/state"
 import { useLogin } from "./login-context"
 
 const action =
@@ -46,8 +48,11 @@ function MessageErrorDetail() {
   const t = useT()
   const login = useLogin()
   const status = useAuiState((s) => s.message.status)
-  const interruptedTask = useAuiState(s => s.message.parts.some(p => p.type === "data" && p.name === "task" &&
-    (p.data as { phase?: string })?.phase === "interrupted"))
+  const partial = useAuiState(s => isPartialRevision(s.thread.messages, s.message.index))
+  const task = useAuiState(s => {
+    const part = s.message.parts.find(p => p.type === "data" && p.name === "task")
+    return part?.type === "data" ? part.data as TaskState : undefined
+  })
   const failed = status?.type === "incomplete" && status.reason === "error"
   const error = failed && isAssistantError(status.error) ? status.error : undefined
   const code = error?.code
@@ -58,6 +63,7 @@ function MessageErrorDetail() {
       <span className="min-w-32 flex-1 wrap-anywhere">
         {code === "server" && error?.message !== errorHints.server && t("生成回复时出错。")}
         {activity(error?.message ?? errorHints.server)}
+        {partial && <> {t(task?.artifacts?.length ? "新版本已保存，请在成果工作区核对。" : "请回到成果工作区重新选择要修改的内容。")}</>}
       </span>
       {code === "quota" && site.consoleUrl && getSession()?.apiBase === site.apiBase ? (
         <a className={action} target="_blank" rel="noopener noreferrer" href={site.consoleUrl}>
@@ -83,7 +89,7 @@ function MessageErrorDetail() {
         >
           {t("重新登录")}
         </button>
-      ) : interruptedTask ? null : (
+      ) : task?.phase === "interrupted" || partial ? null : (
         <ActionBarPrimitive.Reload onClick={retry} className={action}>
           {code === "context" ? t("只保留最近几轮后重新发送") : t("重试")}
         </ActionBarPrimitive.Reload>

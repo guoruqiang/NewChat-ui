@@ -11,7 +11,6 @@ import { agentTools, delegation, taskCallPart } from "./agent-tools"
 import { Scheduler } from "./scheduler"
 import { Checkpoint } from "./checkpoint"
 import { isFileTool, TaskFiles } from "./files"
-export { takeRevision } from "@/features/artifacts/grant"
 import { holdTask, recoveryPrompt, restoreState, scopeError, scopeOf } from "./recovery"
 import { register } from "./active"
 import { askCodeUser, askUser, Interaction } from "./interaction"
@@ -29,13 +28,14 @@ export class Task {
   readonly signal: AbortSignal
   readonly scheduler: Scheduler
   readonly interaction: Interaction
-  private readonly agents = featureEnabled("agents")
+  private readonly agents: boolean
   private readonly changed: () => void
   private readonly extra: ThreadAssistantMessagePart[] = []
   private answer = ""
 
   constructor(input: TaskInput, changed: () => void) {
     this.input = input
+    this.agents = !input.revision && featureEnabled("agents")
     this.state = input.recovery ? restoreState(initialState(input), input.recovery) : initialState(input)
     if (input.recovery) this.extra.push(...input.recovery.content.filter(p => p.type === "image" || p.type === "source"))
     this.changed = changed
@@ -181,6 +181,7 @@ export class Task {
       }
       driver.signal.throwIfAborted()
       await this.check()
+      if (state.partial && !state.artifacts?.length) throw new ApiError("server", "本次修改未生成新版本。")
       if (!this.answer.trim() && !this.extra.some(part => part.type === "image")) {
         throw new ApiError("server", "模型未返回可显示的内容，请重试。")
       }

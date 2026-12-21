@@ -4,6 +4,8 @@ import { button, closeFile, panel, pick, writeFile } from "./artifact-fixtures"
 import { ask, call, join, latch, plan, responses, setup, shot, spawn, turn } from "./task-fixtures"
 import { openComposerMenu } from "./controls"
 
+test.use({ features: { autoOpen: false } })
+
 const side = (page: Page) => page.getByRole("region", { name: "右侧栏" })
 for (const stopFirst of [true, false]) {
   test("分工分组、单项停止、只读子对话与消息内进度 " + (stopFirst ? "先停止" : "先完成"), async ({ page }) => {

@@ -83,3 +83,13 @@ test("只导出附件名，清理路径和换行，避免嵌入附件全文和�
     "# 对话记录\n\n## 用户\n\n附件 `样本.png`\n\n附件 `草稿｀ # 章节.pdf`\n",
   )
 })
+
+test("当前分支仅保留可见的引文、文件标签与回答，对拼合后的正文脱敏", async () => {
+  const { result, create } = setup([
+    { role: "user", content: ":nwafu-file[报告.txt] 展开", metadata: { custom: { quote: { text: "原句 sk-hidden", messageId: "m" } } } },
+    { role: "assistant", content: "展开内容\ue200cite\ue202turn0search1\ue201" },
+  ])
+  vi.useFakeTimers()
+  result.current.exportMarkdown()
+  expect(await create.mock.calls[0][0].text()).toBe("# 对话记录\n\n## 用户\n\n> 原句 [已隐藏]\n\n@报告.txt 展开\n\n## 助手\n\n展开内容\n")
+})

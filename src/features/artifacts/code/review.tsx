@@ -4,7 +4,8 @@ import { Button } from "@/components/ui/button"
 import { downloadBlob } from "@/features/export/use-export-markdown"
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard"
 import { localLabel, useT } from "@/i18n"
-import { getAccountId } from "@/lib/api/session"
+import { getAccountId, getSession } from "@/lib/api/session"
+import { redactCredentials } from "@/runtime/tasks/redact"
 import { generation, listen } from "../store"
 import { downloadDraft } from "../download"
 import type { Artifact, FileDecision, FileScope } from "../types"
@@ -13,15 +14,16 @@ import { tree } from "./diff"
 import { FileTree } from "./file-tree"
 import { ReviewableDiff } from "./reviewable-diff"
 
-function Preview({ path, files }: { path: string; files: Artifact[] }) {
+export function Preview({ path, files }: { path: string; files: Artifact[] | string }) {
   const t = useT()
-  const [result, setResult] = useState<{ path: string; files: Artifact[]; content: string }>()
+  const [result, setResult] = useState<{ path: string; files: Artifact[] | string; content: string }>()
   useEffect(() => {
     let live = true
     import("./preview").then(({ staticDocument }) => {
       if (!live) return
-      const content = staticDocument(path, new Map(files.map(f => [f.name, chosenText(f)])))
-      setResult({ path, files, content })
+      const content = staticDocument(path, typeof files === "string"
+        ? new Map([[path, files]]) : new Map(files.map(f => [f.name, chosenText(f)])))
+      setResult({ path, files, content: redactCredentials(content, getSession()?.apiKey) })
     }).catch(() => { if (live) setResult({ path, files, content: "" }) })
     return () => { live = false }
   }, [path, files])

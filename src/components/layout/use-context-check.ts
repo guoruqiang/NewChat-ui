@@ -2,6 +2,7 @@ import { createContext, useContext, type SyntheticEvent } from "react"
 import { useAui, useAuiState, type ThreadMessage } from "@assistant-ui/react"
 import { userText } from "@/app/chat-errors"
 import { defaultContextLimit } from "@/config/models"
+import { isPartialRevision } from "@/features/artifacts/grant"
 import { getSession } from "@/lib/api/session"
 import { modelEffort, requiredTools, runMode, taskMode, useCurrentModel, useEffort, useTaskMode } from "@/lib/chat-options"
 import { modelCatalog } from "@/lib/model-catalog"
@@ -43,6 +44,7 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
     const restored = last?.role === "assistant" && last.id === draft.runConfig.custom?.restoredMessage &&
       !!draft.text && !draft.attachments.length && !draft.quote && draft.text === userText(messages)
     const target = queue ? undefined : action !== "send" ? aui.message.getState() : restored && capabilities.reload ? last : undefined
+    if (target && isPartialRevision(messages, target.index)) return
     const reload = target?.role === "assistant" ? target : undefined
     if (!(reload ? capabilities.reload : draft.canSend)) return
     const previous = reload ?? (target && messages[target.index + 1])

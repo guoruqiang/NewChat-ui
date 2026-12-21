@@ -1,4 +1,5 @@
 import { useT } from "@/i18n"
+import { isPartialRevision } from "@/features/artifacts/grant"
 import {
   ActionBarMorePrimitive,
   ActionBarPrimitive,
@@ -381,11 +382,13 @@ function UserMessage({ mobile }: { mobile: boolean }) {
           className={cn("flex items-center", !mobile && "only:absolute only:top-full only:right-0")}
         >
           <CopyButton />
-          <ActionBarPrimitive.Edit asChild>
-            <TooltipIconButton tooltip={t("编辑")} side="top" className={assistantActionClassName}>
-              <PencilIcon className="size-5" />
-            </TooltipIconButton>
-          </ActionBarPrimitive.Edit>
+          <AuiIf condition={s => !isPartialRevision(s.thread.messages, s.message.index)}>
+            <ActionBarPrimitive.Edit asChild>
+              <TooltipIconButton tooltip={t("编辑")} side="top" className={assistantActionClassName}>
+                <PencilIcon className="size-5" />
+              </TooltipIconButton>
+            </ActionBarPrimitive.Edit>
+          </AuiIf>
         </ActionBarPrimitive.Root>
         <BranchPicker className="h-8" />
       </div>
@@ -457,7 +460,7 @@ const AssistantMessage: FC = () => (
 function Regenerate() {
   const t = useT()
   const check = useContextCheck("reload")
-  const interrupted = useAuiState(s => s.message.parts.some(p => p.type === "data" && p.name === "task" &&
+  const interrupted = useAuiState(s => isPartialRevision(s.thread.messages, s.message.index) || s.message.parts.some(p => p.type === "data" && p.name === "task" &&
     ["cancelled", "interrupted"].includes((p.data as { phase: string }).phase)))
   if (interrupted) return null
   return (

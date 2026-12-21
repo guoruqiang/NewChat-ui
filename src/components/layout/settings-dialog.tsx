@@ -96,6 +96,8 @@ function NotificationSetting() {
 function GeneralSettings() {
   const theme = useThemePreference()
   const [sending, setSending] = useSendWhileRunning()
+  const [autoOpen, setAutoOpen] = useFeature("autoOpen")
+  const [summary, setSummary] = useFeature("summary")
   const [suggestions, setSuggestions] = useFeature("suggestions")
   const [unified, setUnified] = useFeature("unified")
   const [work, setWork] = useFeature("work")
@@ -126,6 +128,13 @@ function GeneralSettings() {
         onChange={value => setOffice(value === "on")} />}
       {(siteFeature("work") || siteFeature("code")) && <Choice label={t("运行中发送")} value={sending}
         choices={{ supplement: t("补充当前任务"), queue: t("排队作为下一问") }} onChange={setSending} />}
+      {siteFeature("autoOpen") && <Choice label={t("自动打开成果")} value={autoOpen ? "on" : "off"}
+        choices={{ on: t("开启"), off: t("停用") }} onChange={value => setAutoOpen(value === "on")} />}
+      {siteFeature("summary") && <div>
+        <Choice label={t("对话摘要")} value={summary ? "on" : "off"}
+          choices={{ on: t("开启"), off: t("停用") }} onChange={value => setSummary(value === "on")} />
+        <p className="text-muted-foreground pb-3 text-sm">{t("每次生成或刷新摘要会额外调用一次模型，消耗额度。")}</p>
+      </div>}
       {siteFeature("suggestions") && <div>
         <Choice label={t("追问建议")} value={suggestions ? "on" : "off"}
           choices={{ on: t("开启"), off: t("停用") }} onChange={value => setSuggestions(value === "on")} />

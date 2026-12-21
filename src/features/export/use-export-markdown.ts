@@ -1,15 +1,26 @@
 import { translate as t } from "@/i18n"
+import { visibleText } from "@/components/assistant-ui/elements/citations"
 import { getSession } from "@/lib/api/session"
+import { quotedText } from "@/runtime/context"
 import { redactCredentials } from "@/runtime/tasks/redact"
-import { useAui, useAuiState, type ThreadMessage } from "@assistant-ui/react"
+import { useAui, useAuiState, type AssistantClient, type QuoteInfo, type ThreadMessage } from "@assistant-ui/react"
 
 function hasContent(message: ThreadMessage) {
   return message.role !== "system" && (
-    !!message.attachments?.length ||
+    !!message.attachments?.length || message.role === "user" && !!message.metadata.custom.quote ||
     message.content.some(part =>
       part.type === "image" || part.type === "file" || (part.type === "text" && part.text.trim() !== ""),
     )
   )
+}
+
+export function branchText(aui: AssistantClient) {
+  const key = getSession()?.apiKey
+  return aui.thread.getState().messages.filter(hasContent).map(message => {
+    const text = aui.thread.message({ id: message.id }).getCopyText()
+    const body = message.role === "user" ? quotedText(text, message.metadata.custom.quote as QuoteInfo | undefined) : visibleText(text)
+    return { message, body: redactCredentials(body, key) }
+  })
 }
 
 function attachmentLabel(name: string) {
@@ -44,7 +55,7 @@ export function useExportMarkdown() {
   const canExport = useAuiState(s => s.thread.messages.some(hasContent))
 
   function exportMarkdown() {
-    const messages = aui.thread.getState().messages.filter(hasContent)
+    const messages = branchText(aui)
     if (!messages.length) return
 
     const key = getSession()?.apiKey
@@ -54,10 +65,9 @@ export function useExportMarkdown() {
       ? safe(title).replace(/\s+/g, " ").replace(/[\\`*_<>[\]#~]/g, "\\$&")
       : t("对话记录")
     const sections = [`# ${heading}`]
-    for (const message of messages) {
+    for (const { message, body } of messages) {
       sections.push(message.role === "user" ? "## " + t("用户") : t("## 助手"))
-      const body = aui.thread.message({ id: message.id }).getCopyText()
-      if (body.trim()) sections.push(safe(body))
+      if (body.trim()) sections.push(body)
 
       for (const part of message.content) {
         if (part.type === "source" && part.sourceType === "url") sections.push("<" + safe(part.url) + ">")

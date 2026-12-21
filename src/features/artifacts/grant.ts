@@ -1,11 +1,22 @@
-import type { RunConfig } from "@assistant-ui/react"
+import type { RunConfig, ThreadMessage } from "@assistant-ui/react"
+import type { Revision } from "./selection"
 import type { ArtifactRef } from "./types"
 
 // 只有工作区的明确操作能授权本次修订。外部备份、历史元数据和模型参数均不能授予读取权限。
-const grants = new WeakMap<RunConfig, ArtifactRef>()
-export const grantRevision = (run: RunConfig, target: ArtifactRef) => { grants.set(run, target) }
+const grants = new WeakMap<RunConfig, { target: ArtifactRef; revision?: Revision }>()
+export function grantRevision(run: Required<RunConfig>, target: ArtifactRef, revision?: Revision) {
+  // assistant-ui 将 runConfig 随消息序列化。选区正文仅在本次内存授权中可见。
+  if (revision) Object.defineProperty(run.custom, "revision", { value: revision, enumerable: false })
+  grants.set(run, { target, revision })
+}
 export function takeRevision(run: RunConfig) {
   const target = grants.get(run)
   grants.delete(run)
   return target
+}
+
+// 用户消息标记也覆盖任务启动前的失败，此时还没有 task 数据。
+export function isPartialRevision(messages: readonly ThreadMessage[], index: number) {
+  const user = messages[index]?.role === "user" ? index : index - 1
+  return messages[user]?.metadata.custom.partialRevision === true
 }

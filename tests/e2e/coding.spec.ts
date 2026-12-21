@@ -6,7 +6,7 @@ import { openComposerMenu, selectCategory } from "./controls"
 import { ask, call, completions, join, latch, responses, setup, shot, spawn, turn, useCompletions } from "./task-fixtures"
 import { action, button, closeFile, download, exportAll, openFile, panel, pick, restoreAll } from "./artifact-fixtures"
 
-test.use({ features: { unified: false } })
+test.use({ features: { unified: false, autoOpen: false } })
 
 const html = [
   '<!doctype html><html lang="zh"><head><link rel="stylesheet" href="./layout.css"></head>',

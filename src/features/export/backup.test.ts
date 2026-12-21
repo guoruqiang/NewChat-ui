@@ -68,6 +68,16 @@ test("备份往返仅保留用户引用的原文和消息编号，剔除额外�
   await expect(importConversations("quote-bad", JSON.stringify(bad))).rejects.toThrow()
 })
 
+test("导入局部修订只保留禁止重发的标记，不恢复选区和授权", async () => {
+  const custom = { partialRevision: true, revision: { text: "原文" } }
+  const messages = [{ ...conversation.messages[0], message: { ...user, metadata: { custom } }, runConfig: { custom } }]
+  const data = { format: "new-api-chat/1", conversations: [{ ...conversation, messages, headId: user.id }] }
+  await importConversations("selection", JSON.stringify(data))
+  const exported = JSON.parse(await exportConversations("selection")).conversations[0].messages[0]
+  expect(exported.message.metadata.custom).toEqual({ partialRevision: true })
+  expect(exported).not.toHaveProperty("runConfig")
+})
+
 test("项目和空项目随备份重建，来源、图片和工具结果保留，导入的指令需要用户审核", async () => {
   const data = JSON.stringify({ format: "new-api-chat/1", projects: [
     { name: "论文", instructions: "列出提纲", files: [{ name: "样本", text: "三个样本" }] },
