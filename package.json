@@ -41,10 +41,12 @@
     "rehype-katex": "7.0.1",
     "remark-gfm": "4.0.1",
     "remark-math": "6.0.0",
+    "remark-parse": "11.0.0",
     "shadcn": "4.24.1",
     "shiki": "4.6.1",
     "tw-animate-css": "1.5.0",
     "tw-shimmer": "0.4.15",
+    "unified": "11.0.5",
     "unist-util-visit": "5.2.0",
     "zustand": "5.1.0"
   },

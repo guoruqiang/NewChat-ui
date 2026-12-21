@@ -36,7 +36,7 @@ async function write(key: string, value?: string) {
   }
 }
 
-const storage: AsyncStorageLike = {
+export const storage: AsyncStorageLike = {
   async getItem(key) {
     const raw = await get<string>(key, chatStore)
     if (!raw?.includes('"scanPages":')) return raw ?? null

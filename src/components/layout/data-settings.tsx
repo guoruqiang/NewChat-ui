@@ -3,6 +3,7 @@ import { lazy, Suspense, useRef, useState } from "react"
 import { ChevronRightIcon, DownloadIcon, FileDownIcon, Trash2Icon, UploadIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { downloadFile } from "@/features/export/use-export-markdown"
+import { usePages } from "@/features/pages/store"
 import { useMemories } from "@/lib/chat-options"
 import { memoryLimit } from "@/lib/memories"
 import { getSession } from "@/lib/api/session"
@@ -27,6 +28,7 @@ export default function DataSettings({ session, history, working, setWorking, on
   const [error, setError] = useState("")
   const fileInput = useRef<HTMLInputElement>(null)
   const busy = history.busy || working
+  const { pages } = usePages(session.accountId)
   const { list } = useMemories(history.hasThreads ? undefined : session.accountId)
 
   async function transfer(file?: File) {
@@ -61,7 +63,7 @@ export default function DataSettings({ session, history, working, setWorking, on
         <h3 className="font-medium">{t("对话备份")}</h3>
         <p className="text-muted-foreground text-sm leading-5">
           {t("JSON 备份包含当前账号的对话、附件、项目指令和项目文件。导入会追加记录，原有数据保留。")}
-          {t("备份包含记忆和已锁定对话，不含 PIN 和用量记录。")}
+          {t("备份包含页面、记忆和已锁定对话，不含定时检查、PIN 和用量记录。")}
         </p>
         <div className="flex flex-wrap gap-2">
           <input className="hidden" type="file" accept=".json,application/json" aria-label={t("选择对话备份")} ref={fileInput}
@@ -70,7 +72,7 @@ export default function DataSettings({ session, history, working, setWorking, on
               event.target.value = ""
               if (file) void transfer(file)
             }} />
-          <Button variant="outline" size="lg" disabled={busy || !history.hasThreads && !list.length} onClick={() => transfer()}>
+          <Button variant="outline" size="lg" disabled={busy || !history.hasThreads && !list.length && !pages?.length} onClick={() => transfer()}>
             <DownloadIcon />{t("导出全部对话")}
           </Button>
           <Button variant="outline" size="lg" disabled={busy} onClick={() => fileInput.current?.click()}>

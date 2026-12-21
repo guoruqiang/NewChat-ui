@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { PageContext } from "@/features/pages/context"
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react"
 import {
   ComposerPrimitive, defaultDirectiveFormatter, unstable_useSlashCommandAdapter, useAui, useAuiState,
   unstable_useTriggerPopoverScopeContext, type DirectiveFormatter, type TriggerItem, type Unstable_SlashCommand,
@@ -107,11 +108,13 @@ export default function ComposerTriggers({ mention, loading, onLoading }: {
     return () => { active = false }
   }, [account, mention, projects, locked])
 
+  const pages = useContext(PageContext)
   const commands: Unstable_SlashCommand[] = []
   if (canToggleCode) commands.push({ id: "code", description: t("编程"), execute: toggleCode })
   if (enabled.web_search) commands.push({ id: "search", description: t("搜索网页"), execute: () => choose("web_search") })
   if (enabled.image_generation) commands.push({ id: "image", description: t("创建图像"), execute: () => choose("image_generation") })
   if (canResearch) commands.push({ id: "research", description: t("深度研究") + " · " + t(searchLabel), execute: toggleResearch })
+  if (pages && !locked) commands.push({ id: "page", description: t("添加到页面"), execute: () => pages.open("") })
   const { adapter, action } = unstable_useSlashCommandAdapter({ commands, removeOnExecute: true })
 
   const items: TriggerItem[] = []

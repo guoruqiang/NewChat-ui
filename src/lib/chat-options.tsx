@@ -49,7 +49,7 @@ const noop = () => () => {}
 // 只存被关闭的工具，默认全部启用。浏览器限制存储时，本页内仍可停用。
 const memory = new Map<string, string>()
 const changes = new Set<() => void>()
-function subscribe(listener: () => void) {
+export function subscribe(listener: () => void) {
   changes.add(listener)
   window.addEventListener("storage", listener)
   return () => {
@@ -70,13 +70,16 @@ export function preference(key?: string) {
   catch { return memory.get(key) ?? "" }
 }
 
-export function savePreference(key: string | undefined, value: string) {
+export function savePreference(key: string | undefined, value: string, persistent = false) {
   if (!key) return
   try {
     if (value) localStorage.setItem(key, value)
     else localStorage.removeItem(key)
     memory.delete(key)
-  } catch { memory.set(key, value) }
+  } catch (error) {
+    if (persistent) throw error
+    memory.set(key, value)
+  }
   changes.forEach(listener => listener())
 }
 
@@ -183,7 +186,7 @@ export function useSendWhileRunning() {
     (next: string) => savePreference(key, next === "queue" ? next : "")] as const
 }
 
-const defaults = { widgets: true, autoOpen: true, summary: false, memory: false, suggestions: false, notify: true, code: true, work: true, agents: true, office: true, unified: true }
+const defaults = { pages: true, schedule: true, widgets: true, autoOpen: true, summary: false, memory: false, suggestions: false, notify: true, code: true, work: true, agents: true, office: true, unified: true }
 type Feature = keyof typeof defaults
 export const siteFeature = (name: Feature) => site.features[name]
 export function featureEnabled(name: Feature) {
@@ -192,7 +195,7 @@ export function featureEnabled(name: Feature) {
 }
 export function useFeature(name: Feature) {
   const enabled = useSyncExternalStore(subscribe, () => featureEnabled(name))
-  return [enabled, (next: boolean) => savePreference(storageKey("feature:" + name), next === defaults[name] ? "" : next ? "on" : "off")] as const
+  return [enabled, (next: boolean) => savePreference(storageKey("feature:" + name), next === defaults[name] ? "" : next ? "on" : "off", name === "schedule")] as const
 }
 
 export function useMemories(account?: string) {

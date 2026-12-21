@@ -71,7 +71,7 @@ const namedEngineKeys = { javascript: {}, oniguruma: {} }
 const highlighters = new WeakMap<object, Promise<HighlighterCore>>()
 const attemptedLoads = new WeakMap<HighlighterCore, Set<unknown>>()
 
-const getHighlighter = (engine: Engine) => {
+export const getHighlighter = (engine: Engine) => {
   const key = typeof engine === "string" ? namedEngineKeys[engine] : engine
   const cached = highlighters.get(key)
   if (cached) return cached

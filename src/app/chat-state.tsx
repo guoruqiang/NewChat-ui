@@ -11,8 +11,8 @@ import { forgetThread, onNotification, setNotificationFailed, startAttention, us
 import { redactCredentials } from "@/runtime/tasks/redact"
 import { userText } from "./chat-errors"
 
-export function ChatState({ thread, onExpired, account, temporary, onNavigate }: {
-  thread: ThreadRuntime; onExpired: (draft: string) => void; account: string; temporary: boolean; onNavigate(): void
+export function ChatState({ thread, onExpired, account, temporary, viewingPage, onNavigate }: {
+  thread: ThreadRuntime; onExpired: (draft: string) => void; account: string; temporary: boolean; viewingPage?: boolean; onNavigate(): void
 }) {
   const aui = useAui()
   const loading = useAuiState((s) => s.threads.isLoading || s.thread.isLoading)
@@ -31,11 +31,11 @@ export function ChatState({ thread, onExpired, account, temporary, onNavigate }:
     return () => cleanups.forEach(remove => remove())
   }, [account, list])
   useEffect(() => {
-    const view = () => viewThread(temporary || document.visibilityState === "hidden" ? "" : current ?? threadId)
+    const view = () => viewThread(temporary || viewingPage || document.visibilityState === "hidden" ? "" : current ?? threadId)
     view()
     document.addEventListener("visibilitychange", view)
     return () => document.removeEventListener("visibilitychange", view)
-  }, [current, threadId, temporary])
+  }, [current, threadId, temporary, viewingPage])
   useEffect(() => {
     document.title = count ? "(" + count + ") " + site.name : site.name
     return () => { document.title = site.name }

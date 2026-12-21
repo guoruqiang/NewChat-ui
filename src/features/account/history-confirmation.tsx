@@ -43,7 +43,7 @@ export default function HistoryConfirmation({ action, accountId, onClose }: {
           <AlertDialogTitle>{logout ? t("退出登录？") : t("清空本机对话记录？")}</AlertDialogTitle>
           <AlertDialogDescription>
             {removeHistory
-              ? t("将删除当前账号在此浏览器中的全部对话、项目、附件、记忆和用量记录，删除后无法恢复。")
+              ? t("将删除当前账号在此浏览器中的全部对话、页面、定时检查、项目、附件、记忆和用量记录，删除后无法恢复。")
               : t("本机对话记录将保留。下次使用相同的账号和登录方式登录时，可以继续查看。")}
           </AlertDialogDescription>
         </AlertDialogHeader>

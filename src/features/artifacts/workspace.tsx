@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard"
-import { getAccountId } from "@/lib/api/session"
+import { getAccountId, getSession } from "@/lib/api/session"
 import { useFeature } from "@/lib/chat-options"
 import { FileProblem, storageError } from "@/lib/files"
 import { limitMessage } from "@/i18n/files"
@@ -268,16 +268,26 @@ function Editor({ scope, file, drafts, preview: initialPreview, close, onSave }:
         }}>{t("导出为…")}</Button>}
         <div className="ms-auto flex items-center">
           <Button size="sm" variant="ghost" onClick={download}>{t("下载编辑稿")}</Button>
-          {(file.kind === "markdown" || file.kind === "text") && <DropdownMenu>
+          <DropdownMenu>
             <DropdownMenuTrigger render={<Button size="icon-sm" variant="ghost" aria-label={t("下载")} />}>
               <ChevronDownIcon />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
               <DropdownMenuItem onClick={download}>{t("下载编辑稿")}</DropdownMenuItem>
-              <DropdownMenuItem onClick={pdf}>PDF</DropdownMenuItem>
-              <p className="text-muted-foreground p-1.5 text-xs">{t("在系统打印对话框中选择“另存为 PDF”。")}</p>
+              <DropdownMenuItem onClick={async () => {
+                setError(undefined)
+                try {
+                  const key = getSession()?.apiKey
+                  const { downloadOffline } = await import("@/features/share/offline")
+                  await downloadOffline(file.name, current.text, file.kind, key)
+                } catch { setError(new Error("下载失败，请重试。")) }
+              }}>{t("导出离线文件")}</DropdownMenuItem>
+              {(file.kind === "markdown" || file.kind === "text") && <>
+                <DropdownMenuItem onClick={pdf}>PDF</DropdownMenuItem>
+                <p className="text-muted-foreground p-1.5 text-xs">{t("在系统打印对话框中选择“另存为 PDF”。")}</p>
+              </>}
             </DropdownMenuContent>
-          </DropdownMenu>}
+          </DropdownMenu>
         </div>
       </div>}
     </div>

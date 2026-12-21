@@ -1,3 +1,4 @@
+import { PageContext } from "@/features/pages/context"
 import { createContext, useContext, useLayoutEffect, useRef, useState, type RefObject, type SyntheticEvent } from "react"
 import { useAui, useAuiEvent, useAuiState } from "@assistant-ui/react"
 import { sameDraft } from "@/runtime/context"
@@ -9,7 +10,9 @@ export const composerResets = new EventTarget()
 
 export function useBeginThreadSwitch(): BeginThreadSwitch {
   const beginRef = useContext(ThreadSwitchContext)
+  const pages = useContext(PageContext)
   return (target, project) => {
+    pages?.close()
     if (beginRef?.current) beginRef.current(target, project)
     else document.querySelector<HTMLTextAreaElement>("[data-chat-input]")?.focus()
   }

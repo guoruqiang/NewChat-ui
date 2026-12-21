@@ -1,7 +1,7 @@
 import { setLanguage, useLanguage, useT, type Language } from "@/i18n"
 import { lazy, Suspense, useRef, useState } from "react"
 import {
-  BrainIcon, ChartColumnIcon, BotIcon, BoxesIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CircleUserRoundIcon,
+  ClockIcon, BrainIcon, ChartColumnIcon, BotIcon, BoxesIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CircleUserRoundIcon,
   DatabaseIcon, InfoIcon, MessageSquareIcon, SettingsIcon, XIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -29,12 +29,13 @@ const ModelManager = lazy(() => import("@/features/models/model-manager"))
 const DataSettings = lazy(() => import("./data-settings"))
 const StorageRow = lazy(() => import("./library").then(m => ({ default: m.StorageRow })))
 const Memories = lazy(() => import("@/features/memory/settings"))
+const Schedules = lazy(() => import("@/features/schedule/settings"))
 const Usage = lazy(() => import("@/features/usage/settings"))
 const AboutSettings = lazy(() => import("./about-settings"))
 
 const icons = {
   general: SettingsIcon, account: CircleUserRoundIcon, models: BoxesIcon, chat: MessageSquareIcon, assistants: BotIcon,
-  personalization: BrainIcon, usage: ChartColumnIcon, data: DatabaseIcon, about: InfoIcon,
+  personalization: BrainIcon, usage: ChartColumnIcon, schedule: ClockIcon, data: DatabaseIcon, about: InfoIcon,
 }
 
 function Choice({ label, value, choices, onChange }: {
@@ -108,6 +109,9 @@ function MemoryChoice() {
 function GeneralSettings() {
   const theme = useThemePreference()
   const [sending, setSending] = useSendWhileRunning()
+  const [pages, setPages] = useFeature("pages")
+  const [schedule, setSchedule] = useFeature("schedule")
+  const [scheduleError, setScheduleError] = useState(false)
   const [widgets, setWidgets] = useFeature("widgets")
   const [autoOpen, setAutoOpen] = useFeature("autoOpen")
   const [summary, setSummary] = useFeature("summary")
@@ -141,6 +145,13 @@ function GeneralSettings() {
         onChange={value => setOffice(value === "on")} />}
       {(siteFeature("work") || siteFeature("code")) && <Choice label={t("运行中发送")} value={sending}
         choices={{ supplement: t("补充当前任务"), queue: t("排队作为下一问") }} onChange={setSending} />}
+      {siteFeature("pages") && <Choice label={t("页面")} value={pages ? "on" : "off"}
+        choices={{ on: t("开启"), off: t("停用") }} onChange={value => setPages(value === "on")} />}
+      {siteFeature("schedule") && <Choice label={t("定时检查")} value={schedule ? "on" : "off"}
+        choices={{ on: t("开启"), off: t("停用") }} onChange={value => {
+          try { setSchedule(value === "on"); setScheduleError(false) } catch { setScheduleError(true) }
+        }} />}
+      {scheduleError && <p role="alert">{t("设置保存失败，请检查本机存储权限和可用空间。")}</p>}
       {siteFeature("widgets") && <Choice label={t("图表和交互小工具")} value={widgets ? "on" : "off"}
         choices={{ on: t("开启"), off: t("停用") }} onChange={value => setWidgets(value === "on")} />}
       {siteFeature("autoOpen") && <Choice label={t("自动打开成果")} value={autoOpen ? "on" : "off"}
@@ -251,6 +262,7 @@ export default function SettingsDialog({ session, request, balance, onClose }: S
           <div aria-hidden className="flex h-11 shrink-0 items-center px-3 text-lg font-semibold">{t("设置")}</div>
           <nav aria-label={t("设置分类")} className="flex flex-col gap-1">
             {(Object.keys(categories) as SettingsCategory[]).map(name => {
+              if (name === "schedule" && !siteFeature("schedule")) return null
               const label = categories[name]
               const Icon = icons[name]
               return (
@@ -293,6 +305,7 @@ export default function SettingsDialog({ session, request, balance, onClose }: S
                 {siteFeature("memory") && <MemoryChoice />}
                 <Memories session={session} />
               </>}
+              {category === "schedule" && <Schedules />}
               {category === "usage" && <Usage session={session} />}
               {category === "data" && <StorageRow account={session.accountId} busy={working} onNavigate={onClose} />}
               {category === "data" && (

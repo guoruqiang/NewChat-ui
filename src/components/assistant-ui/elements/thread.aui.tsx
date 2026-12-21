@@ -1,3 +1,4 @@
+import { PageContext } from "@/features/pages/context"
 import { useT } from "@/i18n"
 import { isPartialRevision } from "@/features/artifacts/grant"
 import {
@@ -27,11 +28,12 @@ import {
   Mic,
   MoreHorizontal,
   PencilIcon,
+  PlusIcon,
   RefreshCwIcon,
   SquareIcon,
   Volume2,
 } from "lucide-react"
-import { lazy, Suspense, useRef, useState, type FC } from "react"
+import { lazy, Suspense, useContext, useRef, useState, type FC } from "react"
 import { ContextConfirm } from "@/components/layout/context-confirm"
 import { useContextCheck } from "@/components/layout/use-context-check"
 import { ChatError, LoginExpired } from "@/components/layout/chat-error"
@@ -46,6 +48,7 @@ import { ComposerMode } from "./chat-tools"
 import { ModelPicker } from "@/features/models/model-picker"
 import { useProjects } from "@/lib/projects"
 import { useFeature, useSendWhileRunning } from "@/lib/chat-options"
+import { parseSchedules, useSchedules } from "@/features/schedule/runner"
 import { getSession } from "@/lib/api/session"
 import { activeTask } from "@/runtime/tasks/active"
 import { ComposerQuote, DirectiveText, MessageQuote, SelectionToolbar } from "./quote"
@@ -68,14 +71,24 @@ export function Thread(props: ThreadProps) {
   return <ContextConfirm><ThreadContent {...props} /></ContextConfirm>
 }
 
+function MissedChecks() {
+  const t = useT()
+  const id = useAuiState(s => s.threads.threadItems.find(item => item.id === s.threads.mainThreadId)?.remoteId)
+  const raw = useSchedules(getSession()?.accountId)
+  const missed = parseSchedules(raw).reduce((n, item) => n + (item.threadId === id ? item.missed : 0), 0)
+  return missed ? <p className="text-muted-foreground mx-auto text-sm">{t("页面关闭期间错过 {n} 次", { n: missed })}</p> : null
+}
+
 function ThreadContent({ signedIn, expired, temporary }: ThreadProps) {
   const t = useT()
   const [memory] = useFeature("memory")
+  const [schedule] = useFeature("schedule")
+  const pages = useContext(PageContext)
   const locked = useAuiState(s => s.threads.threadItems.find(i => i.id === s.threads.mainThreadId)?.custom?.locked)
   const empty = useAuiState((s) => !s.thread.messages.length && (!s.thread.isLoading || s.threads.isLoading))
   const mobile = useMediaQuery("(max-width: 767px), (hover: none), (any-pointer: coarse)", {})
   return (
-    <ThreadPrimitive.Root className="flex h-full flex-col items-stretch bg-white px-4 text-[#0d0d0d] dark:bg-black dark:text-[#ececec]">
+    <ThreadPrimitive.Root hidden={pages?.viewing} className="flex h-full flex-col items-stretch bg-white px-4 text-[#0d0d0d] dark:bg-black dark:text-[#ececec]">
       {/* 欢迎页和历史页共用同一个输入框，切换时保留焦点、输入法和待提交的文字。 */}
       <ThreadPrimitive.Viewport
         className={empty
@@ -89,6 +102,7 @@ function ThreadContent({ signedIn, expired, temporary }: ThreadProps) {
                 {t("正在加载对话…")}
               </p>
             </AuiIf>
+            {signedIn && !temporary && !locked && schedule && <MissedChecks />}
             <ThreadPrimitive.Messages>
               {({ message }) => {
                 if (message.composer.isEditing) return <EditComposer />
@@ -497,6 +511,9 @@ function ReadAloud() {
 function AssistantMore() {
   const t = useT()
   const { canExport, exportMarkdown } = useExportMarkdown()
+  const pages = useContext(PageContext)
+  const messageId = useAuiState(s => s.message.id)
+  const locked = useAuiState(s => s.threads.threadItems.find(item => item.id === s.threads.mainThreadId)?.custom?.locked)
   return (
     <ActionBarMorePrimitive.Root>
       <ActionBarMorePrimitive.Trigger asChild>
@@ -517,6 +534,10 @@ function AssistantMore() {
         sideOffset={6}
         className="bg-popover text-popover-foreground data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=open]:animate-in data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=closed]:animate-out data-[side=bottom]:slide-in-from-top-2 z-50 min-w-40 overflow-hidden rounded-xl border p-1.5"
       >
+        {pages && !locked && <ActionBarMorePrimitive.Item onSelect={() => pages.open(messageId)}
+          className="text-muted-foreground focus:bg-accent focus:text-accent-foreground flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-sm outline-none">
+          <PlusIcon className="size-5" />{t("添加到页面")}
+        </ActionBarMorePrimitive.Item>}
         <ActionBarMorePrimitive.Item
           disabled={!canExport}
           onSelect={exportMarkdown}

@@ -84,7 +84,7 @@ test("中强度任务切走后继续流式写入原会话，完成后刷新保�
   await expect(page.getByText(partial)).toHaveCount(0)
   await page.evaluate(() => window.dispatchEvent(new Event("finish-stream")))
   await waitForSavedReply(page, partial + api.reply)
-  expect(await savedTask(page)).toEqual({ ...checkpoint, text: partial + api.reply, phase: "completed", status: "complete", reason: "unknown" })
+  await expect.poll(() => savedTask(page)).toEqual({ ...checkpoint, text: partial + api.reply, phase: "completed", status: "complete", reason: "unknown" })
   expect(api.chats).toHaveLength(1)
   expect(JSON.parse(api.chats[0])).toMatchObject({ stream: true, store: false, reasoning: { effort: "medium" } })
   expect(api.chats[0]).toContain("update_plan")

@@ -1,9 +1,11 @@
+import { getThreadMessageText } from "@assistant-ui/core/internal"
+import { createChatStorage, storage, prefixFor } from "@/lib/storage"
 import { translate as t } from "@/i18n"
 import { visibleText } from "@/components/assistant-ui/elements/citations"
 import { getSession } from "@/lib/api/session"
 import { quotedText } from "@/runtime/context"
 import { redactCredentials } from "@/runtime/tasks/redact"
-import { useAui, useAuiState, type AssistantClient, type QuoteInfo, type ThreadMessage } from "@assistant-ui/react"
+import { useAui, useAuiState, type AssistantClient, type ExportedMessageRepository, type QuoteInfo, type ThreadMessage } from "@assistant-ui/react"
 
 function hasContent(message: ThreadMessage) {
   return message.role !== "system" && (
@@ -14,13 +16,38 @@ function hasContent(message: ThreadMessage) {
   )
 }
 
+function visibleMessage(message: ThreadMessage, text: string, key?: string) {
+  const body = message.role === "user" ? quotedText(text, message.metadata.custom.quote as QuoteInfo | undefined) : visibleText(text)
+  return { message, body: redactCredentials(body, key) }
+}
+
 export function branchText(aui: AssistantClient) {
   const key = getSession()?.apiKey
-  return aui.thread.getState().messages.filter(hasContent).map(message => {
-    const text = aui.thread.message({ id: message.id }).getCopyText()
-    const body = message.role === "user" ? quotedText(text, message.metadata.custom.quote as QuoteInfo | undefined) : visibleText(text)
-    return { message, body: redactCredentials(body, key) }
-  })
+  return aui.thread.getState().messages.filter(hasContent).map(message =>
+    visibleMessage(message, aui.thread.message({ id: message.id }).getCopyText(), key))
+}
+
+// 未展示的会话只按保存的 headId 向上取祖先，读取时不切换正在编辑的会话。
+export async function readBranch(aui: AssistantClient, threadId: string) {
+  const session = getSession()!
+  const stored = await createChatStorage(session.accountId).fetch(threadId)
+  if (session !== getSession() || stored.custom?.locked) throw new Error("无法读取对话。")
+  if (aui.threads.item("main").getState().remoteId === threadId) return branchText(aui)
+  const raw = await storage.getItem(prefixFor(session.accountId) + "messages:" + threadId)
+  if (!raw) return []
+  const { headId, messages }: ExportedMessageRepository = JSON.parse(raw)
+  const byId = new Map(messages.map(item => [item.message.id, item]))
+  const branch: ThreadMessage[] = []
+  let id: string | null | undefined = headId ?? messages.at(-1)?.message.id
+  while (id) {
+    const item = byId.get(id)
+    if (!item) throw new Error("无法读取对话。")
+    branch.push(item.message)
+    byId.delete(id)
+    id = item.parentId
+  }
+  return branch.reverse().filter(hasContent).map(message =>
+    visibleMessage(message, getThreadMessageText(message), session.apiKey))
 }
 
 function attachmentLabel(name: string) {

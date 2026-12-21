@@ -1,3 +1,4 @@
+import { PageContext } from "@/features/pages/context"
 import { useBeginThreadSwitch } from "@/components/assistant-ui/elements/thread-switch"
 import { UnlockContext, pinKey, useUnlocked } from "@/features/lock"
 import { useSettings } from "./settings-context"
@@ -35,8 +36,11 @@ type CloneThreadShellProps = {
   temporary?: boolean
   ref?: Ref<() => void>
   onTemporary?(): void
+  page?: string
+  showPage?(id?: string): void
 }
 
+const Pages = lazy(() => import("@/features/pages"))
 const UnlockDialog = lazy(() => import("@/features/lock/pin").then(m => ({ default: m.UnlockDialog })))
 const CommandPalette = lazy(() => import("./command-palette"))
 const Library = lazy(() => import("./library"))
@@ -47,7 +51,7 @@ const expanded = new Set<string>()
 const opened = new Set<string>()
 const sidebarKey = "new-api-chat:sidebar"
 
-export function CloneThreadShell({ children, signedIn, temporary, onTemporary, ref }: CloneThreadShellProps) {
+export function CloneThreadShell({ children, signedIn, temporary, onTemporary, page, showPage = () => {}, ref }: CloneThreadShellProps) {
   const t = useT()
   useTheme()
   const aui = useAui()
@@ -61,6 +65,9 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary, r
   const [search, setSearch] = useState("")
   const hasThreads = useAuiState(s => s.threads.threadIds.length + s.threads.archivedThreadIds.length > 0)
   const [palette, showPalette] = useState<"" | ">" | null>()
+  const [pages] = useFeature("pages")
+  const [answer, selectAnswer] = useState<string>()
+  const viewing = pages && page !== undefined
   const [library, showLibrary] = useState(false)
   const [prompt, setPrompt] = useState<string>()
   const begin = useBeginThreadSwitch()
@@ -91,10 +98,10 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary, r
   const account = getAccountId()
   const threadId = useAuiState(s => s.threads.threadItems.find(i => i.id === s.threads.mainThreadId)?.remoteId ?? s.threads.mainThreadId)
   const [target, setTarget] = useState<OpenFile>()
-  const selectedFile = !hidden && target?.threadId === threadId ? target.file : undefined
+  const selectedFile = !viewing && !hidden && target?.threadId === threadId ? target.file : undefined
   const [autoOpen] = useFeature("autoOpen")
   useAuiEvent("thread.runEnd", event => {
-    if (!signedIn || !autoOpen || mobile || selectedFile) return
+    if (!signedIn || !autoOpen || mobile || viewing || selectedFile) return
     const item = aui.threads.item("main").getState()
     if (item.id !== event.threadId) return
     const last = aui.thread.getState().messages.at(-1)
@@ -111,7 +118,7 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary, r
   const hasMessages = useAuiState(s => !s.thread.isEmpty) && !hidden
   const [panel, setPanel] = useState<{ taskId?: string } | undefined>(() =>
     !mobile && localStorage.getItem(panelKey) === "open" ? {} : undefined)
-  const showPanel = signedIn && hasMessages && !!panel && !selectedFile
+  const showPanel = !viewing && signedIn && hasMessages && !!panel && !selectedFile
   const covered = mobile && (!!selectedFile || showPanel)
   useEffect(() => {
     if (mobile || !signedIn) return
@@ -125,6 +132,7 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary, r
     })
   }, [aui, mobile, signedIn])
   function openPanel(taskId?: string) {
+    showPage(undefined)
     if (!mobile) localStorage.setItem(panelKey, "open")
     setTarget(undefined)
     setPanel({ taskId })
@@ -148,6 +156,7 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary, r
     }
   }, [account, temporary, threadId])
   function openFile(next: OpenFile) {
+    showPage(undefined)
     origin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setTarget(next)
   }
@@ -190,6 +199,15 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary, r
     }}>
     <SidePanelContext.Provider value={openPanel}>
     <ArtifactContext.Provider value={openFile}>
+    <PageContext.Provider value={pages && signedIn && !temporary ? {
+      viewing,
+      open(id) {
+        drawer.current?.close()
+        if (id === undefined) showPage("")
+        else selectAnswer(id)
+      },
+      close: () => showPage(undefined),
+    } : null}>
     <div className="chat-shell relative flex h-dvh w-full overflow-hidden">
       {!temporary && <>
         <aside
@@ -283,7 +301,7 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary, r
       </>}
 
       <main inert={covered} className="relative min-w-0 flex-1 overflow-hidden">
-        <div className="absolute top-2 right-3 z-10 flex items-center gap-1">
+        <div hidden={viewing} className="absolute top-2 right-3 z-10 flex items-center gap-1">
         {signedIn && hasMessages && <Button variant="ghost" size="icon" data-panel-toggle
           aria-label={t("右侧栏")} title={t("右侧栏")} aria-expanded={showPanel} className="size-9 rounded-full"
           onClick={() => showPanel ? closePanel() : openPanel()}>
@@ -303,6 +321,10 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary, r
           </Button>
         )}
         <LoginContext.Provider value={login}>{!hidden && children}</LoginContext.Provider>
+        {pages && account && (viewing || answer !== undefined) && <Suspense fallback={null}>
+          <Pages account={account} pageId={page} answerId={answer}
+            open={id => { selectAnswer(undefined); showPage(id) }} close={() => { selectAnswer(undefined); showPage(undefined) }} />
+        </Suspense>}
       </main>
       {showPanel && account && <Suspense fallback={null}>
         <SidePanel key={threadId} scope={{ account, threadId, temporary }} target={panel} close={closePanel} />
@@ -313,6 +335,7 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary, r
       </Suspense>}
       {prompt && account && <Suspense><UnlockDialog account={account} close={() => setPrompt(undefined)} open={() => {
         setPrompt(undefined)
+        showPage(undefined)
         begin(prompt)
         aui.threads.switchToThread(prompt, { unarchive: false })
         drawer.current?.close()
@@ -325,6 +348,7 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary, r
       {library && <Suspense><Library panel="资料库" onClose={() => showLibrary(false)} /></Suspense>}
       {loginOpen && <LoginDialog draft={aui.composer.getState().text} onClose={() => setLoginOpen(false)} />}
     </div>
+    </PageContext.Provider>
     </ArtifactContext.Provider>
     </SidePanelContext.Provider>
     </UnlockContext.Provider>

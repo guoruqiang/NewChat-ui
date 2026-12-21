@@ -1,6 +1,6 @@
 import { expect, type FrameLocator, type Locator, type Page } from "@playwright/test"
 
-export async function selectCategory(page: Page, name: "通用" | "账户" | "模型" | "对话" | "助手" | "个性化" | "用量" | "数据" | "关于") {
+export async function selectCategory(page: Page, name: "通用" | "账户" | "模型" | "对话" | "助手" | "个性化" | "用量" | "定时检查" | "数据" | "关于") {
   const dialog = page.getByRole("dialog", { name: "设置", exact: true })
   await expect(dialog).toBeVisible()
   if (page.viewportSize()!.width < 768) {

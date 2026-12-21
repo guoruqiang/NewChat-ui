@@ -14,6 +14,7 @@ const categories = [
   ["助手", "assistants", "论文润色"],
   ["个性化", "personalization", "记忆"],
   ["用量", "usage", "以 New API 控制台为准"],
+  ["定时检查", "schedule", "仅在本页面打开时运行"],
   ["数据", "data", "项目数据"],
   ["关于", "about", "版本 " + version],
 ] as const
@@ -46,7 +47,7 @@ for (const width of [1280, 390]) {
   test.describe("设置与移动端 " + width, () => {
     test.use({ viewport: { width, height }, hasTouch: mobile })
     for (const dark of [false, true]) {
-      test((dark ? "深色" : "浅色") + "九个分类均能独立打开、滚动和关闭", async ({ page, api, baseURL }) => {
+      test((dark ? "深色" : "浅色") + "十个分类均能独立打开、滚动和关闭", async ({ page, api, baseURL }) => {
         await page.emulateMedia({ colorScheme: dark ? "dark" : "light" })
         const issuer = mockIssuer(new URL(oauthBase).origin, "browser-chat")
         const token = issuer.issue({ sub: "2086", preferred_username: "linqing", email: "linqing@example.test" })

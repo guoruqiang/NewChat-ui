@@ -30,3 +30,17 @@
 | BA | 双协议按需摘要、选区修改、自动预览、HTML 沙箱、打印文档、本机新建与备份往返 | selection.test.ts、artifacts-v3.spec.ts、BA/compare-0.png 至 compare-11.png |
 
 BA 首轮修复后 18 项浏览器用例、112 项单测及末轮局部修订、HTML 与打印 4 项复测通过，无跳过。旧手动打开场景首次 67/68，修复后原失败用例包含在 10/10 的复测中。首屏 JS gzip 417.61 kB。详见 [BA 交接](BA.md) 及 test-results/BA/review-targeted.log。
+
+## 里程碑三　整理、研究、页面和定时检查
+
+按负责人更新的流程，以下均为模拟接口专项，跳过 0。全量检查移至 BF，各轮有重合用例，未合计。
+
+| 卡 | 已核对的行为 | 证据 |
+|---|---|---|
+| [BB](BB.md) | 置顶归档、锁定、全文检索、本机记忆、双协议用量 | 首轮 Vitest 210 项、Chrome 33 项通过。末轮 Vitest 587 项、Chrome 7 项通过，首屏 JS gzip 421.65 kB。见 BB/{unit,targeted,build}.log |
+| [BC](BC.md) | 分章研究、引用和来源、图表、隔离小工具、桌面和手机框选重画 | 末轮 Vitest 785 项、Chrome 64 项通过，首屏 JS gzip 422.64 kB。见 BC/fix2-{unit,targeted,build}.log |
+| [BG](BG.md) | 页面编辑、选区改写、备份往返、三处离线 HTML、后台会话追加和定时提醒 | 初轮 Vitest 179 项、Chrome 12 项通过。旧版空侧栏回归 15/16，修复后扩大至 17/17。见 BG/{unit,targeted,integration}.log |
+
+BG 复核后 188 项单测、17 项 Chrome 专项通过。附加回归 17/18，修正等待最终存档的旧提醒测试后原失败项连跑 2 次通过。见 BG/fix-{unit,build,targeted,integration,attention-retry}.log 和 compare-0.png 到 compare-10.png。
+
+跨标签的项目归属和回答分支修复后，Vitest 46 项、Chrome 7 项及 2 项复测通过。最终首屏 JS gzip 425.39 kB，调度器连同会话接线单独转译压缩后 gzip 1708 字节，运行模块按需下载。见 BG/final-{unit,build,targeted,custom,size}.log。

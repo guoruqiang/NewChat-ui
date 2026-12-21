@@ -87,6 +87,8 @@ docker compose ps
 | `features.dictation` | `false` | 开启中文语音输入，Docker 变量为 `CHAT_DICTATION` |
 | `features.voiceMode` | `false` | 显示禁用的语音模式按钮，Docker 变量为 `CHAT_VOICE_MODE` |
 | `features.readAloud` | `false` | 开启助手回答朗读，Docker 变量为 `CHAT_READ_ALOUD` |
+| `features.pages` | `true` | 允许使用本机页面编辑器，用户可在通用设置关闭。页面随 JSON 备份导出。Docker 变量为 `CHAT_PAGES` |
+| `features.schedule` | `true` | 允许用户为对话设置定时检查，仅在页面打开时运行，需浏览器支持 Web Locks。退出登录暂停自动运行并保留配置。删除对话或清空本机记录时移除相应检查，定时配置不随备份导出。Docker 变量为 `CHAT_SCHEDULE` |
 | `features.widgets` | `true` | 显示结构化图表，在隔离框架中运行回答里的交互小工具。用户可在「设置 → 通用」关闭，关闭后只显示代码。Docker 变量为 `CHAT_WIDGETS` |
 | `features.autoOpen` | `true` | 桌面上当前会话的任务成功完成后，自动打开第一个成果。用户可在「设置 → 通用」关闭。Docker 变量为 `CHAT_AUTO_OPEN` |
 | `features.memory` | `true` | 允许用户在「设置 → 通用」或「设置 → 个性化」开启记忆。用户默认关闭。开启后每轮成功的非临时、非锁定对话会额外调用一次模型，记忆保存到本机并随后续提问发送。Docker 变量为 `CHAT_MEMORY` |

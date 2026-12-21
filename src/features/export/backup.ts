@@ -1,3 +1,4 @@
+import { pageChanges, parsePages, readPages } from "@/features/pages/store"
 import { memoryLimit, parseMemories, readMemories, validMemory, validText, type Memory } from "@/lib/memories"
 import { exportedArtifacts, importArtifacts } from "@/features/artifacts/backup"
 import { getSession } from "@/lib/api/session"
@@ -183,6 +184,13 @@ export async function exportConversations(accountId: string, include = fileOptio
   const memories = (await readMemories(accountId)).map(item => ({
     ...item, source: String(threads.findIndex(t => t.remoteId === item.source)),
   }))
+  const pages = await readPages(accountId)
+  for (const page of pages) for (const block of page.blocks) {
+    if (!block.source) continue
+    const index = threads.findIndex(t => t.remoteId === block.source!.threadId)
+    if (index < 0) delete block.source
+    else block.source.threadId = String(index)
+  }
   const files = await exportedArtifacts(accountId)
   const conversations = await Promise.all(threads.map(async ({ title, status, custom, remoteId }, index) => {
     const data = JSON.parse(await loadScans(accountId, remoteId, repositories[index] ?? '{"messages":[]}'))
@@ -211,7 +219,7 @@ export async function exportConversations(accountId: string, include = fileOptio
     }
   }
   // 已手动删除的原件不留下悬空引用。
-  return JSON.stringify({ format, conversations, memories: memories.length ? memories : undefined, projects: projects.map(projectFields),
+  return JSON.stringify({ format, conversations, pages: pages.length ? pages : undefined, memories: memories.length ? memories : undefined, projects: projects.map(projectFields),
     originals: include ? originals : undefined }, (key, value) => {
     if (key === "fileId" && !ids.has(value)) return undefined
     if ((key === "account" || key === "keyId") && value === "") return undefined
@@ -263,7 +271,8 @@ async function restore(accountId: string, text: string) {
   }))
   check(data.memories === undefined || Array.isArray(data.memories))
   if (data.memories && data.memories.length > 100) throw new BackupFormatError(memoryLimit)
-  check(data.conversations.length || projects.length || data.memories?.length)
+  const pages = parsePages(data.pages)
+  check(data.conversations.length || projects.length || data.memories?.length || pages.length)
   const prefix = prefixFor(accountId)
   const entries = data.conversations.map(conversation).map(({ title, status, messages, headId, projectIndex, artifacts, custom }) => {
     const date = messages.at(-1)?.message.createdAt
@@ -285,6 +294,17 @@ async function restore(accountId: string, text: string) {
     check(validText(text))
     return { id: crypto.randomUUID(), source: thread?.remoteId ?? crypto.randomUUID(), text, created: item.created, review: true }
   })
+  for (const page of pages) {
+    page.id = crypto.randomUUID()
+    for (const block of page.blocks) {
+      const { source } = block
+      if (!source) continue
+      check(/^(?:0|[1-9]\d*)$/.test(source.threadId))
+      const entry = entries[Number(source.threadId)]
+      check(entry && entry.messages.some(m => m.message.id === source.messageId && m.message.role === "assistant"))
+      source.threadId = entry.thread.remoteId
+    }
+  }
   const originals = await decodeOriginals(data.originals)
   // 编号和归属都由本机重建，不能用外部编号去关联已有文件。
   await withFiles(accountId, async directory => {
@@ -309,6 +329,11 @@ async function restore(accountId: string, text: string) {
     const raw = await promisifyRequest<string | undefined>(store.get(key))
     const existing: unknown = JSON.parse(raw ?? "[]")
     check(Array.isArray(existing))
+    if (pages.length) {
+      const key = prefix + "pages"
+      const saved = parsePages(await promisifyRequest(store.get(key)))
+      store.put([...pages, ...saved], key)
+    }
     if (memories.length) {
       const key = prefix + "memories"
       const saved = parseMemories(await promisifyRequest(store.get(key)), getSession()?.apiKey)
@@ -338,6 +363,7 @@ async function restore(accountId: string, text: string) {
     if (error instanceof FileProblem || error instanceof BackupFormatError) throw error
     throw new FileProblem(storageError)
   })
+  if (pages.length) pageChanges.dispatchEvent(new Event(accountId))
   if (memories.length) memoryChanges.dispatchEvent(new Event(accountId))
   refreshProjects(accountId)
   return entries.length

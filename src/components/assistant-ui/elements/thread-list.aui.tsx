@@ -1,5 +1,7 @@
 "use client"
 
+import { readBranch } from "@/features/export/use-export-markdown"
+import { PageContext } from "@/features/pages/context"
 import { UnlockContext, lockNow, pinKey, useUnlocked } from "@/features/lock"
 import { useSettings } from "@/components/layout/settings-context"
 import { useT, localLabel } from "@/i18n"
@@ -18,10 +20,10 @@ import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
 import { composerResets, useBeginThreadSwitch } from "./thread-switch"
-import { getAccountId } from "@/lib/api/session"
+import { getAccountId, getSession } from "@/lib/api/session"
 import { useProjects, type Project } from "@/lib/projects"
 import { useAttention } from "@/features/attention/store"
-import { useTools } from "@/lib/chat-options"
+import { useFeature, useTools } from "@/lib/chat-options"
 import {
   AuiIf,
   ThreadListItemMorePrimitive,
@@ -31,9 +33,9 @@ import {
   useAuiState,
 } from "@assistant-ui/react"
 import {
-  FolderIcon, FolderPlusIcon, FolderInputIcon, ImagesIcon, LibraryIcon, BlocksIcon,
+  FileTextIcon, FolderIcon, FolderPlusIcon, FolderInputIcon, ImagesIcon, LibraryIcon, BlocksIcon,
   ArchiveIcon, ArchiveRestoreIcon, ChevronRightIcon, LockIcon, PinIcon, PinOffIcon, UnlockIcon, Loader2Icon,
-  MoreHorizontalIcon,
+  ClockIcon, DownloadIcon, MoreHorizontalIcon,
   PencilIcon,
   PlusIcon,
   SearchIcon,
@@ -51,6 +53,7 @@ import {
   type FC,
 } from "react"
 
+const ScheduleDialog = lazy(() => import("@/features/schedule/settings").then(m => ({ default: m.ScheduleDialog })))
 const ProjectDialog = lazy(() => import("@/components/layout/project-dialog"))
 const MoveThread = lazy(() => import("@/components/layout/project-dialog").then(m => ({ default: m.MoveThread })))
 const Library = lazy(() => import("@/components/layout/library"))
@@ -63,7 +66,7 @@ export const ThreadList: FC<{ onNavigate?(): void; onSearchContent?(): void }> =
   return (
     <ThreadListRoot role="navigation" aria-label={t("对话列表")}>
       <ThreadListActions onNavigate={onNavigate} />
-      {(hasThreads || onSearchContent) && <ThreadListSearch value={search} onValueChange={setSearch} onSearchContent={onSearchContent} />}
+      {(hasThreads || onSearchContent) && <ThreadListSearch hidden={!hasThreads} value={search} onValueChange={setSearch} onSearchContent={onSearchContent} />}
       <ThreadListItems searchQuery={hasThreads ? search : ""} />
     </ThreadListRoot>
   )
@@ -79,7 +82,7 @@ export const ThreadListSearch = forwardRef<
 >(({ className, value, onValueChange, onSearchContent, ...props }, ref) => {
   const t = useT()
   return (
-    <div data-slot="aui_thread-list-search" className="relative px-0.5 py-1">
+    <div data-slot="aui_thread-list-search" className="relative h-10 px-0.5 py-1">
       <button type="button" disabled={!onSearchContent} aria-label={t("搜索对话内容")} onClick={onSearchContent}
         className="text-muted-foreground absolute start-1 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-md">
         <SearchIcon data-slot="aui_thread-list-search-icon" className="size-4" />
@@ -304,6 +307,7 @@ export function ThreadListActions({ collapsed = false, onNavigate }: { collapsed
   const beginSwitch = useBeginThreadSwitch()
   const { projects, current, error } = useProjects()
   const [editing, edit] = useState<Project | "new">()
+  const pages = useContext(PageContext)
   const [panel, setPanel] = useState<"资料库" | "工具">()
   const { choose, enabled } = useTools()
   const signedIn = !!getAccountId()
@@ -328,7 +332,7 @@ export function ThreadListActions({ collapsed = false, onNavigate }: { collapsed
         variant="ghost"
         type="button"
         disabled={!signedIn || !enabled.image_generation}
-        onClick={() => choose("image_generation")}
+        onClick={() => { pages?.close(); choose("image_generation") }}
         data-close-drawer
         aria-label={t("图像")}
         title={enabled.image_generation ? t("创建图像") : t("当前模型未启用图像生成")}
@@ -341,10 +345,12 @@ export function ThreadListActions({ collapsed = false, onNavigate }: { collapsed
         <span className={label}>{t("图像")}</span>
       </Button>
       {signedIn && <>
-        {(["资料库", "工具"] as const).map((name, i) => (
-          <Button key={name} variant="ghost" title={t(name)} aria-label={t(name)} onClick={() => setPanel(name)}
+        {(["资料库", "页面", "工具"] as const).map(name => name === "页面" && !pages ? null : (
+          <Button key={name} variant="ghost" title={t(name)} aria-label={t(name)}
+            onClick={() => name === "页面" ? pages!.open() : setPanel(name)}
             className={cn("h-8 justify-start rounded-md font-normal", row)}>
-            {i ? <BlocksIcon /> : <LibraryIcon />}<span className={label}>{t(name)}</span>
+            {name === "页面" ? <FileTextIcon /> : name === "工具" ? <BlocksIcon /> : <LibraryIcon />}
+            <span className={label}>{t(name)}</span>
           </Button>
         ))}
         {collapsed ? (
@@ -551,7 +557,10 @@ const ThreadListItemRename: FC<{
 const ThreadListItemMore: FC<{ onRename: () => void }> = ({ onRename }) => {
   const t = useT()
   const aui = useAui()
-  const { status, custom, isRunning } = useAuiState(s => s.threadListItem)
+  const { status, custom, isRunning, remoteId } = useAuiState(s => s.threadListItem)
+  const [schedule] = useFeature("schedule")
+  const [scheduling, setScheduling] = useState(false)
+  const [exportError, fail] = useState(false)
   const settings = useSettings()
   const trigger = useRef<HTMLButtonElement>(null)
   const Archive = status === "archived" ? ThreadListItemPrimitive.Unarchive : ThreadListItemPrimitive.Archive
@@ -615,6 +624,23 @@ const ThreadListItemMore: FC<{ onRename: () => void }> = ({ onRename }) => {
             onSelect={() => toggle("pinned")}>
             {custom?.pinned ? <><PinOffIcon className="size-4" />{t("取消置顶")}</> : <><PinIcon className="size-4" />{t("置顶")}</>}
           </ThreadListItemMorePrimitive.Item>
+          {remoteId && !custom?.locked && <ThreadListItemMorePrimitive.Item
+            className="hover:bg-accent focus:bg-accent flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none"
+            onSelect={async () => {
+              try {
+                const key = getSession()?.apiKey
+                const messages = await readBranch(aui, remoteId)
+                const { downloadOffline } = await import("@/features/share/offline")
+                await downloadOffline(title, messages, "markdown", key)
+              } catch { fail(true) }
+            }}>
+            <DownloadIcon className="size-4" />{t("导出离线文件")}
+          </ThreadListItemMorePrimitive.Item>}
+          {schedule && remoteId && !custom?.locked && <ThreadListItemMorePrimitive.Item
+            className="hover:bg-accent focus:bg-accent flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none"
+            onSelect={() => setScheduling(true)}>
+            <ClockIcon className="size-4" />{t("定时检查")}
+          </ThreadListItemMorePrimitive.Item>}
           <Archive render={<ThreadListItemMorePrimitive.Item
             className="hover:bg-accent focus:bg-accent flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none" />}>
             {status === "archived" ? <><ArchiveRestoreIcon className="size-4" />{t("取消归档")}</> :
@@ -633,6 +659,13 @@ const ThreadListItemMore: FC<{ onRename: () => void }> = ({ onRename }) => {
           </ThreadListItemMorePrimitive.Item>
         </ThreadListItemMorePrimitive.Content>
       </ThreadListItemMorePrimitive.Root>
+      {exportError && <AlertDialog open onOpenChange={fail}>
+        <AlertDialogContent>
+          <AlertDialogTitle>{t("下载失败，请重试。")}</AlertDialogTitle>
+          <AlertDialogCancel>{t("关闭")}</AlertDialogCancel>
+        </AlertDialogContent>
+      </AlertDialog>}
+      {scheduling && remoteId && !custom?.locked && <Suspense><ScheduleDialog threadId={remoteId} onClose={() => setScheduling(false)} /></Suspense>}
       {moving && <Suspense><MoveThread onClose={() => setMoving(false)} /></Suspense>}
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <AlertDialogContent>

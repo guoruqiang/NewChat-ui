@@ -80,9 +80,13 @@ function readCredentials(saved: string | null) {
   return null
 }
 
+// 另一标签页可能已经退出或登录了新账号。
+export function ownsSavedKey(current: Session) {
+  return localStorage.getItem(keyName()) === credentials(current.apiBase, current.apiKey)
+}
+
 function removeKey(current: Session) {
-  // 另一标签页可能已经登录了新账号。
-  if (localStorage.getItem(keyName()) === credentials(current.apiBase, current.apiKey)) {
+  if (ownsSavedKey(current)) {
     forgetOAuthKeys(current)
     localStorage.removeItem(keyName())
   }

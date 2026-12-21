@@ -60,7 +60,8 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
   const run: ChatModelAdapter["run"] = async function* ({
     messages, abortSignal, context, runConfig, unstable_threadId, unstable_assistantMessageId,
   }) {
-    const model = context.config?.modelName
+    const model = runConfig.custom?.scheduled && typeof runConfig.custom.model === "string"
+      ? runConfig.custom.model : context.config?.modelName
     const recovery = runConfig.custom?.resumeTask === true
       ? (await import("./tasks/recovery")).takeRecovery(runConfig) : undefined
     const mode = searchMode(model)

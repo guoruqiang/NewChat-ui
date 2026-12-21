@@ -5,6 +5,7 @@ import { useBeginThreadSwitch } from "@/components/assistant-ui/elements/thread-
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { createIndex, readBatch } from "@/features/search"
 import { setLanguage, useLanguage, useT } from "@/i18n"
+import { siteFeature } from "@/lib/chat-options"
 import { getSession } from "@/lib/api/session"
 import { redactCredentials } from "@/runtime/tasks/redact"
 import { messageChanges } from "@/lib/storage"
@@ -82,7 +83,7 @@ function Picker({ initial, close, temporary, openPanel, library, index, status, 
       aui.threads.switchToNewThread()
     } },
     ...(temporary ? [{ label: t("临时聊天"), run: temporary }] : []),
-    ...(Object.keys(categories) as SettingsCategory[]).map(category => ({
+    ...(Object.keys(categories) as SettingsCategory[]).filter(name => name !== "schedule" || siteFeature("schedule")).map(category => ({
       label: t("设置 · {name}", { name: t(categories[category]) }),
       run: () => settings?.open({ category, finalFocus: focus }),
     })),

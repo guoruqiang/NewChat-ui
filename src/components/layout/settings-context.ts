@@ -3,7 +3,7 @@ import type { useBalance } from "@/features/account/use-balance"
 
 export const categories = {
   general: "通用", account: "账户", models: "模型", chat: "对话", assistants: "助手",
-  personalization: "个性化", usage: "用量", data: "数据", about: "关于",
+  personalization: "个性化", usage: "用量", schedule: "定时检查", data: "数据", about: "关于",
 } as const
 export type SettingsCategory = keyof typeof categories
 export type SettingsRequest = {

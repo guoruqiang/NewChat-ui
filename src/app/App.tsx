@@ -27,6 +27,7 @@ import type { Session } from "@/lib/types"
 import { rememberQueued } from "@/runtime/context"
 import { createFollowUps, createModelAdapter } from "@/runtime/model-adapter"
 import { withChatErrors } from "./chat-errors"
+import { histories, ScheduleContext, threadLock, useScheduleRunner } from "@/features/schedule/runner"
 import { ChatState } from "./chat-state"
 import { createSpeechAdapters } from "./speech"
 import "@/styles/chat.css"
@@ -42,6 +43,22 @@ function useTaskQueue(model: ChatModelAdapter, adapters: LocalRuntimeOptions["ad
   const suggestion = useMemo(() => suggestions ? createFollowUps(temporary ? undefined : () => aui.threadListItem.getState().remoteId) : undefined, [aui, suggestions, temporary])
   const runtime = useLocalRuntime(model, { adapters: { ...adapters, suggestion }, unstable_enableMessageQueue: enabled })
   const thread = runtime.thread
+  const history = useRuntimeAdapters()?.history
+  useEffect(() => {
+    if (!history || temporary || !navigator.locks || !site.features.schedule) return
+    const id = aui.threadListItem.getState().id
+    histories.set(id, history)
+    // 手动发问期间，其他标签的定时检查也要顺延。
+    let release: (() => void) | undefined
+    const start = thread.unstable_on("runStart", () => {
+      const remote = aui.threadListItem.getState().remoteId
+      if (!remote) return
+      const busy = new Promise<void>(done => { release = done })
+      void navigator.locks.request(threadLock(remote), { ifAvailable: true }, lock => lock ? busy : undefined)
+    })
+    const end = thread.unstable_on("runEnd", () => release?.())
+    return () => { start(); end(); release?.(); histories.delete(id) }
+  }, [aui, history, temporary, thread])
   useEffect(() => {
     if (!memory || temporary) return
     const controller = new AbortController()
@@ -80,6 +97,8 @@ function useTaskQueue(model: ChatModelAdapter, adapters: LocalRuntimeOptions["ad
 
 function Chat({ session, onExpired }: { session: Session; onExpired: (draft: string) => void }) {
   const [temporary, setTemporary] = useState(false)
+  const [pages] = useFeature("pages")
+  const [page, showPage] = useState<string>()
   const exitTemporary = useRef<() => void>(null)
   const directory = useProjectDirectory(session.accountId)
   const balance = useBalance(session)
@@ -114,17 +133,21 @@ function Chat({ session, onExpired }: { session: Session; onExpired: (draft: str
     },
     adapter,
   })
+  useScheduleRunner(session.accountId, runtime.threads)
   return (
     <ProjectContext.Provider value={directory}>
       <ModelPreference.Provider value={preference}>
         <SettingsContext.Provider value={{ balance, open: openSettings }}>
+          <ScheduleContext.Provider value={runtime.threads}>
           <AssistantRuntimeProvider runtime={runtime}>
             <RestoreDraft />
             <Options.Provider value={{ effort, setEffort, temporary: false }}>
               <ThreadSwitchContext.Provider value={beginSwitch}>
                 <ChatState thread={runtime.thread} onExpired={onExpired} account={session.accountId}
-                  temporary={temporary} onNavigate={() => exitTemporary.current?.()} />
-                {!temporary && <CloneThreadShell signedIn onTemporary={() => setTemporary(true)}>
+                  temporary={temporary} viewingPage={pages && page !== undefined}
+                  onNavigate={() => { showPage(undefined); exitTemporary.current?.() }} />
+                {!temporary && <CloneThreadShell signedIn page={page} showPage={showPage}
+                  onTemporary={() => { showPage(undefined); setTemporary(true) }}>
                   <Thread signedIn />
                 </CloneThreadShell>}
               </ThreadSwitchContext.Provider>
@@ -136,6 +159,7 @@ function Chat({ session, onExpired }: { session: Session; onExpired: (draft: str
               )}
             </Options.Provider>
           </AssistantRuntimeProvider>
+          </ScheduleContext.Provider>
           {temporary && <TemporaryChat ref={exitTemporary} onClose={() => setTemporary(false)} />}
         </SettingsContext.Provider>
       </ModelPreference.Provider>

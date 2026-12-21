@@ -2,6 +2,8 @@
 
 ## assistant-ui
 
+定时检查的暂停开关和下次运行区域改自 @assistant-ui/react@0.15.42 标签的 elements/schedule-card.tsx，位于 src/features/schedule/settings.tsx。
+
 研究章节、结构化图表与小工具预览改自 @assistant-ui/react@0.15.42 标签中 elements 下的 research-report.tsx、chart.tsx 和 web-preview.tsx。对应 src/features/research/ 与 src/components/assistant-ui/elements/ 下的 chart-block.tsx、widget-block.tsx。
 
 会话菜单、全文搜索与命令面板、记忆提示改自 @assistant-ui/react@0.15.42 标签的 elements/thread-list.aui.tsx、thread-search.tsx、conversation-search.tsx、command-palette.tsx 和 memory-chips.tsx，对应 src/components/assistant-ui/elements/thread-list.aui.tsx、src/components/layout/command-palette.tsx 与 src/features/memory/。
@@ -185,12 +187,16 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## unist-util-visit
+## unist-util-visit、unified 和 remark-parse
+
+页面编辑器使用已有 Markdown 依赖 unified 11.0.5 和 remark-parse 11.0.0 解析段落、表格、代码和引用。
 
 ```text
 (The MIT License)
 
 Copyright (c) Titus Wormer <tituswormer@gmail.com>
+Copyright (c) 2015 Titus Wormer <tituswormer@gmail.com> (unified)
+Copyright (c) 2014 Titus Wormer <tituswormer@gmail.com> (remark-parse)
 
 Permission is hereby granted, free of charge, to any person obtaining
 a copy of this software and associated documentation files (the

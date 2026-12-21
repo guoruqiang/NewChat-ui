@@ -196,3 +196,51 @@ test("独立记忆可以备份，外部记忆必须复核，超限整批拒绝�
   expect(await get(key)).toEqual([memory])
   expect(await get(prefixFor("only-memories") + "threads")).toBeUndefined()
 })
+
+test("页面与原分支来源重建编号，同名页面不覆盖，不授予定时运行或目录访问", async () => {
+  const source = "page-source", target = "page-restored"
+  const { remoteId } = await createChatStorage(source).initialize("original")
+  await set(prefixFor(source) + "messages:" + remoteId, JSON.stringify(conversation))
+  const page = { id: "page", title: "试验", updated: 100, blocks: [
+    { id: "one", type: "paragraph", text: "回答 sk-fake-secret", source: { threadId: remoteId, messageId: "a" } },
+    { id: "two", type: "table", rows: [["x", "y"], ["1", "2"]] },
+  ] }
+  await set(prefixFor(target) + "pages", [page])
+  await set(prefixFor(source) + "pages", [page])
+  localStorage.setItem(prefixFor(source) + "schedules", '[{"prompt":"不应导出"}]')
+  const backup = await exportConversations(source)
+  expect(backup).not.toMatch(/sk-fake-secret|不应导出|original/)
+  const data = JSON.parse(backup)
+  expect(data.pages[0].blocks[0].source).toEqual({ threadId: "0", messageId: "a" })
+  await importConversations(target, JSON.stringify({ ...data, schedules: [{ prompt: "不应导入" }], directoryHandle: {} }))
+  const { threads } = await createChatStorage(target).list()
+  const restored = await get(prefixFor(target) + "pages")
+  expect(restored).toHaveLength(2)
+  expect(restored[1]).toEqual(page)
+  expect(restored[0].id).not.toBe(page.id)
+  expect(restored[0].blocks[0]).toEqual({ id: "one", type: "paragraph", text: "回答 [已隐藏]",
+    source: { threadId: threads[0].remoteId, messageId: "a" } })
+  expect(restored[0].blocks[1]).toEqual(page.blocks[1])
+  expect(localStorage.getItem(prefixFor(target) + "schedules")).toBeNull()
+  expect(await get(prefixFor(target) + "directoryHandle")).toBeUndefined()
+  expect(await get(prefixFor("other") + "pages")).toBeUndefined()
+})
+
+test("仅页面备份可以恢复，恶意块、无效图片和跨对话引用拒绝整批导入", async () => {
+  const page = { id: "one", title: "独立", updated: 100, blocks: [{ id: "b", type: "heading", text: "标题", level: 2 }] }
+  const data = { format: "new-api-chat/1", conversations: [], pages: [page] }
+  expect(await importConversations("pages-only", JSON.stringify(data))).toBe(0)
+  const restored = JSON.parse(await exportConversations("pages-only")).pages[0]
+  expect(restored.blocks).toEqual(page.blocks)
+  for (const invalid of [
+    { type: "script", text: "x" }, { type: "image", image: "https://bad.test/" },
+    { type: "image", image: "data:image/png;base64,AAAA" }, { type: "image", image: "data:image/webp;base64,AAAA" },
+    { type: "list", items: [1] }, { type: "table", rows: [["a"], ["b", "c"]] },
+    { type: "heading", text: "x", level: 7 }, { type: "paragraph", text: "x", source: { threadId: "0", messageId: "q" } },
+    { type: "quote", text: "x", source: { threadId: "999", messageId: "a" } },
+  ]) {
+    const corrupt = { ...data, conversations: [conversation], pages: [{ ...page, blocks: [{ id: "b", ...invalid }] }] }
+    await expect(importConversations("pages-only", JSON.stringify(corrupt))).rejects.toThrow()
+  }
+  expect(JSON.parse(await exportConversations("pages-only"))).toMatchObject({ conversations: [], pages: [restored] })
+})
