@@ -109,6 +109,8 @@ function useMathPlugins() {
 
 const MarkdownTextImpl: FC<MarkdownTextProps> = ({ components, componentsByLanguage, imageOrigins }) => {
   const math = useMathPlugins()
+  // 错误提示出现时同步展示已收到的正文。defer 在同一渲染器挂载期间不能改变。
+  const incomplete = useAuiState(s => s.optional.part?.status.type === "incomplete")
   const stableComponents = useShallowStable(components)
   const stableComponentsByLanguage = useShallowStable(componentsByLanguage)
   const markdownComponents = useMemo(() => {
@@ -129,7 +131,9 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({ components, componentsByLangu
         className="aui-md min-w-0"
         components={markdownComponents}
         componentsByLanguage={stableComponentsByLanguage}
-        defer
+        key={incomplete ? "incomplete" : "normal"}
+        smooth={!incomplete}
+        defer={!incomplete}
       />
     </ImageOriginsContext.Provider>
   )

@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils"
 import { composerResets, useBeginThreadSwitch } from "./thread-switch"
 import { getAccountId } from "@/lib/api/session"
 import { useProjects, type Project } from "@/lib/projects"
+import { useAttention } from "@/features/attention/store"
 import { useTools } from "@/lib/chat-options"
 import {
   AuiIf,
@@ -409,7 +410,8 @@ export const ThreadListItem: FC = () => {
   const t = useT()
   const beginSwitch = useBeginThreadSwitch()
   const id = useAuiState((s) => s.threadListItem.id)
-  const isRunning = useAuiState((s) => s.threadListItem.isRunning)
+  const attention = useAttention(useAuiState(s => s.threadListItem.remoteId))
+  const isRunning = useAuiState(s => s.threadListItem.isRunning) && (!attention || attention.state === "running")
   const [isRenaming, setIsRenaming] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const restoreFocusRef = useRef(false)
@@ -446,7 +448,12 @@ export const ThreadListItem: FC = () => {
               className="text-muted-foreground me-1.5 size-3.5 shrink-0 animate-spin motion-reduce:animate-none"
             />
           )}
-          <span data-slot="aui_thread-list-item-title" className="min-w-0 flex-1 truncate">
+          {(attention?.state === "input" || attention?.state === "failed") && (
+            <span role="img" aria-label={t(attention.state === "failed" ? "失败" : "待你回复")}
+              className={cn("me-1.5 size-2 shrink-0 rounded-full", attention.state === "failed" ? "bg-red-500" : "bg-blue-500")} />
+          )}
+          {attention?.unread && <span className="sr-only">{t("未读")}</span>}
+          <span data-slot="aui_thread-list-item-title" className={cn("min-w-0 flex-1 truncate", attention?.unread && "font-semibold")}>
             <ThreadListItemPrimitive.Title fallback={t("未命名对话")} />
           </span>
           {isRunning && <span className="sr-only">{t("正在回复")}</span>}

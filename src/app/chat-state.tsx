@@ -1,13 +1,68 @@
 import { useEffect } from "react"
 import { useAui, useAuiEvent, useAuiState, type ThreadRuntime } from "@assistant-ui/react"
 import { authStore, isSessionExpired } from "@/features/auth/auth-store"
+import { site } from "@/config/site"
+import { translate } from "@/i18n"
+import { useFeature } from "@/lib/chat-options"
+import { onHistoryRemoval } from "@/lib/storage"
+import { useBeginThreadSwitch } from "@/components/assistant-ui/elements/thread-switch"
+import { forgetThread, onNotification, setNotificationFailed, startAttention, useInbox, viewThread } from "@/features/attention/store"
+import { redactCredentials } from "@/runtime/tasks/redact"
 import { userText } from "./chat-errors"
 
-export function ChatState({ thread, onExpired }: { thread: ThreadRuntime; onExpired: (draft: string) => void }) {
+export function ChatState({ thread, onExpired, account, temporary, onNavigate }: {
+  thread: ThreadRuntime; onExpired: (draft: string) => void; account: string; temporary: boolean; onNavigate(): void
+}) {
   const aui = useAui()
   const loading = useAuiState((s) => s.threads.isLoading || s.thread.isLoading)
   const lastTime = useAuiState((s) => s.thread.messages.at(-1)?.createdAt.getTime())
   const threadId = useAuiState((s) => s.threads.mainThreadId)
+
+  const begin = useBeginThreadSwitch()
+  const current = useAuiState(s => s.threads.threadItems.find(i => i.id === s.threads.mainThreadId)?.remoteId)
+  const { list, count } = useInbox()
+  const [notify] = useFeature("notify")
+
+  useEffect(() => startAttention(account), [account])
+  useEffect(() => {
+    const cleanups = list.map(({ threadId }) => onHistoryRemoval(account, threadId, () => forgetThread(account, threadId)))
+    return () => cleanups.forEach(remove => remove())
+  }, [account, list])
+  useEffect(() => {
+    const view = () => viewThread(temporary || document.visibilityState === "hidden" ? "" : current ?? threadId)
+    view()
+    document.addEventListener("visibilitychange", view)
+    return () => document.removeEventListener("visibilitychange", view)
+  }, [current, threadId, temporary])
+  useEffect(() => {
+    document.title = count ? "(" + count + ") " + site.name : site.name
+    return () => { document.title = site.name }
+  }, [count])
+  useEffect(() => onNotification(({ threadId: id, state }) => {
+    const session = authStore.getSession()
+    if (!notify || session?.accountId !== account || !("Notification" in window) || Notification.permission !== "granted") return
+    const find = () => aui.threads.getState().threadItems.find(i => i.remoteId === id && i.status === "regular")
+    const item = find()
+    if (!item) return
+    const label = state === "input" ? "待你回复" : state === "failed" ? "失败" : "已完成"
+    const body = redactCredentials(item.title || translate("未命名对话"), session.apiKey)
+    let note: Notification
+    try { note = new Notification(translate(label), { body, tag: id }) }
+    catch {
+      setNotificationFailed(true)
+      return
+    }
+    setNotificationFailed(false)
+    note.onclick = () => {
+      if (account !== authStore.getSession()?.accountId) return
+      const target = find()
+      if (!target) return
+      window.focus()
+      onNavigate()
+      begin(target.id)
+      aui.threads.switchToThread(target.id)
+    }
+  }), [account, aui, begin, notify, onNavigate])
 
   // 三个接口的 401 都走同一个过期通知。运行时卸载前优先取回用户新写的文字。
   useEffect(

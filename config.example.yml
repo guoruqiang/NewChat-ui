@@ -52,6 +52,7 @@ features:
   voiceMode: false
   readAloud: false
   # Work mode, coding mode, sub-agents and office file export. Defaults: true.
+  notify: true
   unified: true
   work: true
   code: true

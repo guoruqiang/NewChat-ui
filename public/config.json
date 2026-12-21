@@ -19,6 +19,7 @@
     "dictation": false,
     "voiceMode": false,
     "readAloud": false,
+    "notify": true,
     "unified": true,
     "work": true,
     "code": true,

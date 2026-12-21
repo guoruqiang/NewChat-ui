@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { lazy, Suspense, type Ref, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import {
   AssistantRuntimeProvider,
   type ChatModelAdapter, type LocalRuntimeOptions,
@@ -47,6 +47,7 @@ function useTaskQueue(model: ChatModelAdapter, adapters: LocalRuntimeOptions["ad
 
 function Chat({ session, onExpired }: { session: Session; onExpired: (draft: string) => void }) {
   const [temporary, setTemporary] = useState(false)
+  const exitTemporary = useRef<() => void>(null)
   const directory = useProjectDirectory(session.accountId)
   const balance = useBalance(session)
   const preference = useStoredModel(session.keyId ?? session.accountId)
@@ -86,13 +87,14 @@ function Chat({ session, onExpired }: { session: Session; onExpired: (draft: str
         <SettingsContext.Provider value={{ balance, open: openSettings }}>
           <AssistantRuntimeProvider runtime={runtime}>
             <RestoreDraft />
-            <ChatState thread={runtime.thread} onExpired={onExpired} />
             <Options.Provider value={{ effort, setEffort }}>
-              {!temporary && <ThreadSwitchContext.Provider value={beginSwitch}>
-                <CloneThreadShell signedIn onTemporary={() => setTemporary(true)}>
+              <ThreadSwitchContext.Provider value={beginSwitch}>
+                <ChatState thread={runtime.thread} onExpired={onExpired} account={session.accountId}
+                  temporary={temporary} onNavigate={() => exitTemporary.current?.()} />
+                {!temporary && <CloneThreadShell signedIn onTemporary={() => setTemporary(true)}>
                   <Thread signedIn />
-                </CloneThreadShell>
-              </ThreadSwitchContext.Provider>}
+                </CloneThreadShell>}
+              </ThreadSwitchContext.Provider>
               {/* 从临时聊天打开设置时，备份和清空仍只操作本机的持久会话。 */}
               {settings && (
                 <Suspense fallback={null}>
@@ -101,14 +103,14 @@ function Chat({ session, onExpired }: { session: Session; onExpired: (draft: str
               )}
             </Options.Provider>
           </AssistantRuntimeProvider>
-          {temporary && <TemporaryChat onClose={() => setTemporary(false)} />}
+          {temporary && <TemporaryChat ref={exitTemporary} onClose={() => setTemporary(false)} />}
         </SettingsContext.Provider>
       </ModelPreference.Provider>
     </ProjectContext.Provider>
   )
 }
 
-function TemporaryChat({ onClose }: { onClose(): void }) {
+function TemporaryChat({ onClose, ref }: { onClose(): void; ref: Ref<() => void> }) {
   const adapter = useMemo(() => new InMemoryThreadListAdapter(), [])
   const [effort, setEffort] = useState("low")
   const runtime = useRemoteThreadListRuntime({
@@ -130,7 +132,7 @@ function TemporaryChat({ onClose }: { onClose(): void }) {
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <Options.Provider value={{ effort, setEffort }}>
-        <CloneThreadShell signedIn temporary onTemporary={onClose}>
+        <CloneThreadShell signedIn temporary ref={ref} onTemporary={onClose}>
           <Thread signedIn temporary />
         </CloneThreadShell>
       </Options.Provider>

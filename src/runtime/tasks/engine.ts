@@ -5,6 +5,7 @@ import { getSession } from "@/lib/api/session"
 import { authStore } from "@/features/auth/auth-store"
 import { IncompleteResponse, isAbortError } from "@/lib/api/errors"
 import { previewNotice, rememberPreview } from "@/lib/api/image-preview"
+import { report } from "@/features/attention/store"
 import { featureEnabled } from "@/lib/chat-options"
 import { agentTools, delegation, taskCallPart } from "./agent-tools"
 import { Scheduler } from "./scheduler"
@@ -219,7 +220,14 @@ export async function* runTask(input: TaskInput): AsyncGenerator<ChatModelRunRes
   let error: unknown
   let wake: (() => void) | undefined
   let checkpoint: Checkpoint | undefined
-  const task = new Task(input, () => { dirty = true; checkpoint?.update(); wake?.() })
+  const task = new Task(input, () => {
+    const { phase, threadId, account } = task.state
+    if (!input.temporary) report(account, threadId, phase === "input" ? "input" : phase === "completed" ? "done"
+      : phase === "failed" || phase === "interrupted" ? "failed" : phase === "cancelled" ? undefined : "running")
+    dirty = true
+    checkpoint?.update()
+    wake?.()
+  })
   const release = input.recovery?.release ?? (input.temporary ? () => {} : await holdTask(task.state.id))
   const unregister = register(task)
   if (input.persistent && !input.temporary) checkpoint = new Checkpoint(task)

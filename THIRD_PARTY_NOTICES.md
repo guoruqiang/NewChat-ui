@@ -2,6 +2,8 @@
 
 ## assistant-ui
 
+任务提醒列表的分组和行布局改自 @assistant-ui/react@0.15.42 标签的 elements/background-inbox.tsx，位于 src/features/attention/inbox.tsx。
+
 第三版右侧栏（src/components/layout/side-panel/）的子智能体行和来源列表样式改自 @assistant-ui/react@0.15.42 标签中 elements 下的 subagent-list.tsx 和 sources.tsx。不加载网站图标。
 
 编程审查取自只读版本 8c72a53f1 下的 `packages/ui/src/components/react/assistant-ui/elements/file-tree.tsx`、`reviewable-diff.tsx` 和 `code-diff.tsx` 的行类型，位于 `src/features/artifacts/code/`。复用文件树和差异展示，接入文件级决定、撤销、双语与本机保存。

@@ -62,7 +62,7 @@ function storageKey(name = "tools") {
   return account && "new-api-chat:" + account + ":" + name
 }
 
-function preference(key?: string) {
+export function preference(key?: string) {
   if (!key) return ""
   try { return memory.get(key) ?? localStorage.getItem(key) ?? "" }
   catch { return memory.get(key) ?? "" }
@@ -170,7 +170,7 @@ export function useTools() {
 
 
 // 站点控制是否可用，用户只保存与默认值不同的选择。
-const defaults = { code: true, work: true, agents: true, office: true, unified: true }
+const defaults = { notify: true, code: true, work: true, agents: true, office: true, unified: true }
 type Feature = keyof typeof defaults
 export const siteFeature = (name: Feature) => site.features[name]
 export function featureEnabled(name: Feature) {

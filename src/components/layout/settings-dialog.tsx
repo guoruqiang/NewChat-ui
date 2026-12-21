@@ -17,6 +17,8 @@ import { AssistantPicker } from "@/features/assistants/assistant-picker"
 import { ApiKeyForm } from "@/features/auth/api-key-dialog"
 import { OAuthKeyPicker } from "@/features/auth/oauth-key-picker"
 import { siteFeature, useFeature } from "@/lib/chat-options"
+import { getSession } from "@/lib/api/session"
+import { setNotificationFailed, useNotificationFailed } from "@/features/attention/store"
 import type { Session } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { useChatHistory } from "@/runtime/use-chat-history"
@@ -62,6 +64,35 @@ function Choice({ label, value, choices, onChange }: {
   )
 }
 
+function NotificationSetting() {
+  const t = useT()
+  const [notify, setNotify] = useFeature("notify")
+  const [permission, setPermission] = useState(Notification.permission)
+  const failed = useNotificationFailed()
+  async function change(value: string) {
+    setNotificationFailed(false)
+    if (value === "off") return setNotify(false)
+    const session = getSession()
+    let result = Notification.permission
+    if (result === "default") {
+      try { result = await Notification.requestPermission() }
+      catch {
+        if (session === getSession()) setNotificationFailed(true)
+        return
+      }
+    }
+    if (session !== getSession()) return
+    setPermission(result)
+    setNotify(result === "granted")
+  }
+  if (permission === "denied") return <p className="text-muted-foreground py-4">{t("浏览器已拒绝通知")}</p>
+  return <>
+    <Choice label={t("通知")} value={notify && permission === "granted" ? "on" : "off"}
+      choices={{ on: t("开启"), off: t("停用") }} onChange={change} />
+    {failed && <p role="alert" className="py-3 text-sm">{t("浏览器通知暂不可用，仍可在铃铛中查看提醒。")}</p>}
+  </>
+}
+
 function GeneralSettings() {
   const theme = useThemePreference()
   const [unified, setUnified] = useFeature("unified")
@@ -80,6 +111,7 @@ function GeneralSettings() {
         choices={{ "zh-CN": "简体中文", en: "English" }}
         onChange={value => void setLanguage(value as Language).then(ok => setFailed(!ok))} />
       {failed && <p role="alert">{t("无法加载英文，请稍后重试。")}</p>}
+      {siteFeature("notify") && "Notification" in window && <NotificationSetting />}
       {siteFeature("unified") && siteFeature("work") && <Choice label={t("聊天与工作合并")} value={unified ? "on" : "off"}
         choices={{ on: t("开启"), off: t("停用") }} onChange={value => setUnified(value === "on")} />}
       {siteFeature("work") && <Choice label={t("工作模式")} value={work ? "on" : "off"} choices={{ on: t("开启"), off: t("停用") }}

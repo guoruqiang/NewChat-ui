@@ -1,3 +1,4 @@
+import { report } from "@/features/attention/store"
 import { VisionRequiredError } from "@/lib/types"
 import type { ChatModelAdapter, ThreadAssistantMessagePart, ThreadMessage } from "@assistant-ui/react"
 import { modelParameters } from "@/config/models"
@@ -59,6 +60,8 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
     const snapshot = takeContext(runConfig)
     const settings = snapshot?.settings ?? contextSettings(runConfig.custom?.recentOnly === true)
     const session = getSession()
+    const threadId = projectId && session && (unstable_threadId || getThreadId?.())
+    if (threadId) report(session.accountId, threadId, "running")
     const selected = session && modelCatalog(session).snapshot().models.find(m => m.id === model)
     const enabled = toolOptions(selected ?? undefined)
     const { reasoningEfforts, sendTemperature } = modelParameters(selected ?? undefined)
@@ -142,11 +145,16 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
           ],
         }
       }
+      if (threadId && !abortSignal.aborted) report(session.accountId, threadId, "done")
     } catch (error) {
+      if (threadId && !abortSignal.aborted) report(session.accountId, threadId, isAbortError(error) ? undefined : "failed")
       if (isAbortError(error)) return
       // 界面层捕获 ApiError，负责恢复草稿并提供相应操作。
       throw error
-    } finally { recovery?.release() }
+    } finally {
+      if (threadId && (abortSignal.aborted || session !== getSession())) report(session.accountId, threadId)
+      recovery?.release()
+    }
   }
   return { run }
 }

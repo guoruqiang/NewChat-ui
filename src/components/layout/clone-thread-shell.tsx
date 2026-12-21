@@ -1,7 +1,8 @@
+import { Bell } from "@/features/attention/bell"
 import { useT } from "@/i18n"
 import { ArtifactContext, SidePanelContext, type OpenFile } from "./artifact-context"
 import { getAccountId } from "@/lib/api/session"
-import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react"
+import { lazy, Suspense, useEffect, useImperativeHandle, useRef, useState, type MouseEvent, type ReactNode, type Ref } from "react"
 import { useAui, useAuiState } from "@assistant-ui/react"
 import type { DialogRootActions } from "@base-ui/react/dialog"
 import { useMediaQuery } from "@base-ui/react/unstable-use-media-query"
@@ -27,6 +28,7 @@ type CloneThreadShellProps = {
   children: ReactNode
   signedIn: boolean
   temporary?: boolean
+  ref?: Ref<() => void>
   onTemporary?(): void
 }
 
@@ -36,7 +38,7 @@ const panelKey = "new-api-chat:side-panel"
 const expanded = new Set<string>()
 const sidebarKey = "new-api-chat:sidebar"
 
-export function CloneThreadShell({ children, signedIn, temporary, onTemporary }: CloneThreadShellProps) {
+export function CloneThreadShell({ children, signedIn, temporary, onTemporary, ref }: CloneThreadShellProps) {
   const t = useT()
   useTheme()
   const aui = useAui()
@@ -83,6 +85,12 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
   }
   const origin = useRef<HTMLElement | null>(null)
   const [drafts] = useState(() => new Map<string, { version: number; text: string }>())
+  // 通知已选中目标会话。临时聊天还有未发内容或操作时，等用户自行退出再显示。
+  useImperativeHandle(ref, () => () => {
+    const draft = aui.composer.getState()
+    if (busy || selectedFile || drafts.size || draft.text || draft.attachments.length) return
+    if (!aui.thread.getState().messages.some(message => message.composer.isEditing)) onTemporary?.()
+  }, [aui, busy, selectedFile, drafts, onTemporary])
   useEffect(() => {
     if (account && temporary) return () => {
       void import("@/features/artifacts/store").then(({ forgetTemporary }) => forgetTemporary({ account, threadId }))
@@ -138,6 +146,7 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
         >
           <div className="flex h-12 shrink-0 items-center overflow-hidden px-2">
             {!sidebarCollapsed && <span className="mr-auto ml-2 truncate text-lg font-semibold tracking-tight">{site.name}</span>}
+            {!sidebarCollapsed && signedIn && <Bell />}
             {!sidebarCollapsed && hasThreads && <TooltipIconButton tooltip={t("搜索对话")} variant="ghost"
               className="size-8" onClick={() => document.querySelector<HTMLInputElement>("aside input[type=search]")?.focus()}>
               <SearchIcon className="size-4" />
@@ -203,7 +212,10 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary }:
             />
           </div>
           <SheetContent side="left" finalFocus={drawerFinalFocus} className="flex flex-col p-0 dark:bg-sidebar">
-            <SheetTitle className="flex h-12 shrink-0 items-center px-4 text-sm font-medium">{site.name}</SheetTitle>
+            <div className="flex h-12 shrink-0 items-center gap-2 pr-12 pl-4">
+              <SheetTitle className="truncate text-sm font-medium">{site.name}</SheetTitle>
+              {signedIn && <Bell onNavigate={() => drawer.current?.close()} />}
+            </div>
             <div className="relative flex-1 overflow-y-auto p-3" onClick={closeMobileSidebarAfterNavigation}>
               <ThreadList onNavigate={() => drawer.current?.close()} />
             </div>

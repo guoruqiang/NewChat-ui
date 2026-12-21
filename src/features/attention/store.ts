@@ -1,0 +1,153 @@
+import { useSyncExternalStore } from "react"
+import { useAuiState } from "@assistant-ui/react"
+import { getAccountId } from "@/lib/api/session"
+import { preference, savePreference } from "@/lib/chat-options"
+import { prefixFor } from "@/lib/storage"
+
+type Result = "failed" | "done"
+export type Attention = "running" | "input" | Result
+type Entry = { threadId: string; state: Attention; unread: boolean }
+const events = new EventTarget()
+const subscribe = (listener: () => void) => {
+  events.addEventListener("change", listener)
+  return () => events.removeEventListener("change", listener)
+}
+
+let owner = ""
+let visible = ""
+let notificationFailed = false
+const entries = new Map<string, Entry>()
+const empty: Entry[] = []
+let list: Entry[] = empty
+
+function publish() {
+  list = [...entries.values()]
+  events.dispatchEvent(new Event("change"))
+}
+
+// 每次只修改对应编号，保留其他标签页刚写入的结果。
+function readUnread() {
+  const key = prefixFor(owner) + "unread"
+  const raw = preference(key)
+  const saved = new Map<string, Result>()
+  if (!raw) return saved
+  let data: unknown
+  try { data = JSON.parse(raw) } catch { savePreference(key, "") }
+  if (Array.isArray(data)) {
+    for (const id of data) if (typeof id === "string" && id) saved.set(id, "done")
+  } else if (data && typeof data === "object") {
+    for (const [id, state] of Object.entries(data)) {
+      if (id && (state === "done" || state === "failed")) saved.set(id, state)
+    }
+  }
+  return saved
+}
+
+function saveUnread(saved: Map<string, Result>) {
+  savePreference(prefixFor(owner) + "unread", saved.size ? JSON.stringify(Object.fromEntries(saved)) : "")
+}
+
+export function startAttention(account: string) {
+  owner = account
+  visible = ""
+  notificationFailed = false
+  entries.clear()
+  for (const [threadId, state] of readUnread()) entries.set(threadId, { threadId, state, unread: true })
+  publish()
+  return () => {
+    owner = visible = ""
+    entries.clear()
+    publish()
+  }
+}
+
+export function markRead(account: string, threadId?: string) {
+  if (account !== owner) return
+  const saved = readUnread()
+  if (threadId && !entries.get(threadId)?.unread) {
+    if (saved.delete(threadId)) saveUnread(saved)
+    return
+  }
+  for (const entry of entries.values()) {
+    if (threadId && entry.threadId !== threadId || !entry.unread) continue
+    saved.delete(entry.threadId)
+    if (entry.state === "done") entries.delete(entry.threadId)
+    else entries.set(entry.threadId, { ...entry, unread: false })
+  }
+  saveUnread(saved)
+  publish()
+}
+
+export function forgetThread(account: string, threadId: string) {
+  if (account !== owner) return
+  const saved = readUnread()
+  if (saved.delete(threadId)) saveUnread(saved)
+  entries.delete(threadId)
+  publish()
+}
+
+export function viewThread(threadId: string) {
+  visible = threadId
+  if (threadId) markRead(owner, threadId)
+}
+
+export function report(account: string, threadId: string, state?: Attention) {
+  if (account !== owner) return
+  const previous = entries.get(threadId)
+  if (state === previous?.state) return
+  if (state === "done" || state === "failed") {
+    const unread = threadId !== visible
+    if (unread) {
+      const saved = readUnread()
+      saved.set(threadId, state)
+      saveUnread(saved)
+    }
+    if (state === "done" && !unread) entries.delete(threadId)
+    else entries.set(threadId, { threadId, state, unread })
+  } else if (state) {
+    entries.set(threadId, { threadId, state, unread: !!previous?.unread })
+  } else {
+    // 排队的下一问取消后，上一问的未读结果仍可打开。
+    const result = previous?.unread && readUnread().get(threadId)
+    if (result) entries.set(threadId, { threadId, state: result, unread: true })
+    else entries.delete(threadId)
+  }
+  publish()
+  if (state && state !== "running" && document.visibilityState === "hidden") {
+    events.dispatchEvent(new CustomEvent("notify", { detail: { threadId, state } }))
+  }
+}
+
+export function onNotification(show: (item: Pick<Entry, "threadId" | "state">) => void) {
+  const notify = (event: Event) => show((event as CustomEvent).detail)
+  events.addEventListener("notify", notify)
+  return () => events.removeEventListener("notify", notify)
+}
+
+export function setNotificationFailed(value: boolean) {
+  notificationFailed = value
+  events.dispatchEvent(new Event("change"))
+}
+
+export function useNotificationFailed() {
+  return useSyncExternalStore(subscribe, () => notificationFailed)
+}
+
+export function useAttention(threadId?: string) {
+  return useSyncExternalStore(subscribe, () => threadId && owner === getAccountId() ? entries.get(threadId) : undefined)
+}
+
+export function useAttentionList() {
+  return useSyncExternalStore(subscribe, () => owner === getAccountId() ? list : empty)
+}
+
+// 只计入可以从列表打开的会话。未读和待答按同一会话计一次。
+export function useInbox() {
+  const list = useAttentionList()
+  const items = useAuiState(s => s.threads.threadItems)
+  const rows = list.flatMap(entry => {
+    const item = items.find(i => i.remoteId === entry.threadId && i.status === "regular")
+    return item ? [{ ...entry, title: item.title, id: item.id }] : []
+  })
+  return { list, rows, count: rows.filter(e => e.unread || e.state === "input").length }
+}

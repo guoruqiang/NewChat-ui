@@ -177,7 +177,7 @@ function Composer({ signedIn }: { signedIn: boolean }) {
 }
 
 const primaryAction =
-  "flex size-9 items-center justify-center rounded-full bg-[#0d0d0d] text-white transition-opacity disabled:opacity-30 dark:bg-white dark:text-black"
+  "flex size-9 shrink-0 items-center justify-center rounded-full bg-[#0d0d0d] text-white transition-opacity disabled:opacity-30 dark:bg-white dark:text-black"
 
 function VoiceModeButton() {
   const t = useT()
