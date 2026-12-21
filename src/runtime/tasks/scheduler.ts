@@ -208,6 +208,7 @@ export class Scheduler {
     }
     const options: ChatRequest = {
       protocol: request.protocol, model: request.model, temperature: request.temperature, effort: request.effort,
+      threadId: this.input.temporary ? undefined : this.input.threadId,
       signal, messages, searchId: crypto.randomUUID(), builtinSearch: request.builtinSearch,
       enabledTools: this.state.enabled.filter(t => t === "calculate" || t === "count_text" || t === "web_search" && web),
     }

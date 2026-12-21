@@ -77,7 +77,9 @@ export function quotedText(text: string, quote?: QuoteInfo) {
   return quote ? "> " + quote.text + "\n\n" + body : body
 }
 
-export function contextHistory(messages: readonly ThreadMessage[], settings: ChatSettings, project?: Project, task?: TaskMode) {
+export function contextHistory(messages: readonly ThreadMessage[], settings: ChatSettings, project?: Project, task?: TaskMode,
+  memories: { text: string; review?: boolean }[] = []) {
+  const confirmed = memories.filter(m => !m.review)
   const history = convertMessages(messages.map((message, index) => {
     if (message.role !== "user") return message
     const quote = message.metadata.custom.quote as QuoteInfo | undefined
@@ -89,7 +91,9 @@ export function contextHistory(messages: readonly ThreadMessage[], settings: Cha
     })
     if (quote && content[0]?.type !== "text") content.unshift({ type: "text", text: quotedText("", quote) })
     return { ...message, attachments, content }
-  }), settings)
+  }), confirmed.length ? {
+    ...settings, systemPrompt: [settings.systemPrompt, "关于用户：\n" + confirmed.map(m => "- " + m.text).join("\n")].filter(Boolean).join("\n\n"),
+  } : settings)
   if (project && !project.review) {
     if (project.instructions) history.unshift({ role: "system", content: project.instructions })
     if (project.files.length) history.splice(history.findIndex(m => m.role !== "system"), 0, {

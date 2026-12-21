@@ -1,3 +1,4 @@
+import { parseUsage } from "@/features/usage/store"
 import { IncompleteResponse } from "./errors"
 import { ApiError, type ChatDelta, type ChatRequest } from "@/lib/types"
 import type { ImageEndpoints } from "./images"
@@ -26,7 +27,7 @@ type Event = FailureFields & {
   item_id?: string
   call_id?: string
   item?: Item
-  response?: FailureFields & { output?: Item[] }
+  response?: FailureFields & { output?: Item[]; usage?: unknown }
 }
 
 function baseBody(options: ChatRequest) {
@@ -346,7 +347,8 @@ function trackSearch(tools: ReturnType<typeof createToolRun>) {
   return { isSearchEvent, defer, record, citations, confirmed, error, finish, replay, failed }
 }
 
-export async function* streamResponses(options: ChatRequest, post: Post, search?: Post, images?: ImageEndpoints): AsyncGenerator<ChatDelta> {
+export async function* streamResponses(options: ChatRequest, post: Post, search?: Post, images?: ImageEndpoints,
+  finishUsage?: () => Promise<void> | undefined): AsyncGenerator<ChatDelta> {
   const tools = createToolRun(options, search, images)
   const task = options.task
   const maxRounds = task?.rounds ?? chatRounds
@@ -381,6 +383,10 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
         const hosted = searchRound.isSearchEvent(event)
         const subitem = hosted || offeredSearch && searchRound.defer(event)
         const response = event.response
+        if (type === "response.completed") {
+          const usage = parseUsage(response?.usage)
+          if (usage) yield { usage }
+        }
         // 检索子事件只决定该次检索是否成功，同帧的 response 仍可独立拒绝整轮对话。
         const layers: unknown[] = [response]
         let failedCall: Item | undefined
@@ -492,7 +498,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
       if (notice) yield notice
       if (reportNetwork && notice) throw new ReportedNetworkError(error)
       throw error
-    }
+    } finally { await finishUsage?.() }
     const calls = output.filter(item => item.type === "function_call")
     const missingText = !text.trim()
     let answer = text

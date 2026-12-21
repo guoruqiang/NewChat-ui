@@ -74,10 +74,12 @@ export default function Library({ panel, onClose, onNavigate }: {
   const begin = useBeginThreadSwitch()
   const openFile = useOpenFile()
   function locate(file: ArtifactIndex, open: boolean) {
-    const id = aui.threads.getState().threadItems.find(item => item.remoteId === file.threadId)?.id ?? file.threadId
+    const item = aui.threads.getState().threadItems.find(item => item.remoteId === file.threadId)
+    if (!item || item.custom?.locked) return
+    const id = item.id
     if (aui.threads.getState().mainThreadId !== id) {
       begin(id)
-      aui.threads.switchToThread(id)
+      aui.threads.switchToThread(id, { unarchive: false })
     }
     onClose()
     onNavigate?.()

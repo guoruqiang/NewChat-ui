@@ -87,6 +87,7 @@ export interface ChatRequest {
   signal: AbortSignal
   enabledTools?: readonly ("web_search" | "calculate" | "count_text" | "image_generation")[]
   requiredTools?: readonly ChatTool[]
+  threadId?: string
   searchId?: string
   searchInput?: readonly { role: "user" | "assistant"; text: string }[]
   imageModel?: string
@@ -98,6 +99,7 @@ export interface ChatRequest {
 }
 
 export interface ChatDelta {
+  usage?: { input: number; output: number; reasoning: number }
   text?: string
   reasoning?: string
   image?: string

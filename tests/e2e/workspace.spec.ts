@@ -253,7 +253,7 @@ test("模型能力设置按账号恢复，兼容接口保留本机工具并可�
   await ask(page, "兼容问题")
   await expect(page.getByText("兼容回复")).toBeVisible()
   expect((await sent).postDataJSON()).toEqual({
-    model: site.defaultModel, store: false, stream: true, messages: [{ role: "user", content: "兼容问题" }],
+    model: site.defaultModel, store: false, stream: true, stream_options: { include_usage: true }, messages: [{ role: "user", content: "兼容问题" }],
     tools: [
       { type: "function", function: expect.objectContaining({ name: "calculate" }) },
       { type: "function", function: expect.objectContaining({ name: "count_text" }) },

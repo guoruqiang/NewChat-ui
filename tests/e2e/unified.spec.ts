@@ -47,7 +47,7 @@ for (const protocol of ["responses", "chat"] as const) {
     const base = { model: site.defaultModel, stream: true, store: false }
     expect(bodies.map(body => JSON.parse(body))).toEqual([protocol === "responses"
       ? { ...base, input: messages, reasoning: { effort: "low", summary: "auto" } }
-      : { ...base, messages, reasoning_effort: "low" }])
+      : { ...base, stream_options: { include_usage: true }, messages, reasoning_effort: "low" }])
     await picker.click()
     await expect(page.getByRole("radio")).toHaveText(["轻度", "中", "高", "极高", "Ultra"])
     await shot(page, "AW/effort-" + protocol)

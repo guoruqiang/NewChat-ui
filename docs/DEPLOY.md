@@ -88,6 +88,7 @@ docker compose ps
 | `features.voiceMode` | `false` | 显示禁用的语音模式按钮，Docker 变量为 `CHAT_VOICE_MODE` |
 | `features.readAloud` | `false` | 开启助手回答朗读，Docker 变量为 `CHAT_READ_ALOUD` |
 | `features.autoOpen` | `true` | 桌面上当前会话的任务成功完成后，自动打开第一个成果。用户可在「设置 → 通用」关闭。Docker 变量为 `CHAT_AUTO_OPEN` |
+| `features.memory` | `true` | 允许用户在「设置 → 通用」或「设置 → 个性化」开启记忆。用户默认关闭。开启后每轮成功的非临时、非锁定对话会额外调用一次模型，记忆保存到本机并随后续提问发送。Docker 变量为 `CHAT_MEMORY` |
 | `features.summary` | `true` | 允许用户在「设置 → 通用」开启对话摘要。用户默认关闭，每次点击「生成摘要」或「刷新」额外调用一次当前模型。Docker 变量为 `CHAT_SUMMARY` |
 | `features.suggestions` | `true` | 允许用户在「设置 → 通用」开启追问建议。用户默认关闭，开启后每轮成功回答会额外调用一次模型。Docker 变量为 `CHAT_SUGGESTIONS` |
 | `features.notify` | `true` | 允许浏览器通知，用户在通用设置中授权后才会弹出，Docker 变量为 `CHAT_NOTIFY` |

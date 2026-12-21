@@ -2,15 +2,16 @@ import { useContext, useState } from "react"
 import { useAui, useAuiState, type QueueItemState } from "@assistant-ui/react"
 import { ArrowUpIcon, XIcon } from "lucide-react"
 import { useT } from "@/i18n"
+import type { Memory } from "@/lib/memories"
 import type { TaskState } from "@/runtime/tasks/state"
-import { ConfirmContext } from "@/components/layout/use-context-check"
+import { ConfirmContext, useContextMemories } from "@/components/layout/use-context-check"
 import { taskMode } from "@/lib/chat-options"
 import { contextCharacters, contextHistory, queueDetails, queuedQuestions, quotedText } from "@/runtime/context"
 import { cn } from "@/lib/utils"
 import { field, ghostButton, mono } from "./surfaces"
 import { TaskControls, taskLabel } from "./task-activity"
 
-function QueueEntry({ item, index }: { item: QueueItemState; index: number }) {
+function QueueEntry({ item, index, memories }: { item: QueueItemState; index: number; memories: Memory[] }) {
   const t = useT()
   const aui = useAui()
   const queue = useAuiState(s => s.composer.queue)
@@ -25,7 +26,7 @@ function QueueEntry({ item, index }: { item: QueueItemState; index: number }) {
     const { thread, runConfig, settings, project, limit } = details
     const question = { ...details.question, content: [{ type: "text" as const, text: editing }] }
     const history = [...thread.getState().messages, ...queuedQuestions(queue.slice(0, index)), question]
-    const count = contextCharacters(contextHistory(history, settings, project, taskMode(runConfig.custom?.mode)))
+    const count = contextCharacters(contextHistory(history, settings, project, taskMode(runConfig.custom?.mode), memories))
     const send = () => {
       const current = thread.composer.getState().queue
       const position = current.indexOf(item)
@@ -69,6 +70,7 @@ export default function MessageQueue({ task, disabled, primary }: {
   const queue = useAuiState(s => s.composer.queue)
   const { text, attachments, quote, canSend } = useAuiState(s => s.composer)
   const canQueue = useAuiState(s => s.thread.capabilities.queue)
+  const memories = useContextMemories()
   const queueOnly = !!attachments.length || quotedText(text, quote).length > 4000
   const action = "rounded-full border px-3 py-2 disabled:opacity-50"
   const active = "bg-primary text-primary-foreground"
@@ -80,7 +82,7 @@ export default function MessageQueue({ task, disabled, primary }: {
     {!!queue.length && <>
       <span className={cn(mono, "text-muted-foreground")}>{t("待发送 · {n}", { n: queue.length })}</span>
       <ul className="flex max-h-32 flex-col gap-1 overflow-auto">
-        {queue.map((item, index) => <QueueEntry key={item.id} item={item} index={index} />)}
+        {queue.map((item, index) => <QueueEntry key={item.id} item={item} index={index} memories={memories} />)}
       </ul>
     </>}
     {task && !task.ended && (!!text.trim() || !!attachments.length) && <div className="flex flex-wrap gap-1 text-xs">

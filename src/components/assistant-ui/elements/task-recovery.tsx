@@ -20,7 +20,7 @@ export default function TaskRecovery({ task }: { task: TaskState }) {
   const session = useSyncExternalStore(authStore.subscribe, getSession)
   const [enabled] = useFeature(task.mode)
   const canResume = current && enabled && resumable(task) && !!taskMode(task.mode)
-  const matches = keyMatches(task, session) && model === task.model && custom?.projectId === task.projectId
+  const matches = keyMatches(task, session) && model === task.model && (custom?.locked ? undefined : custom?.projectId) === task.projectId
   const pending = task.uncertain?.map(name => name === "model" ? t("模型请求") : name === "web_run" ? t("搜索网页")
     : name === "generate_image" || name === "edit_image" ? t("创建图像") : name)
   const resume = async () => {
@@ -33,9 +33,10 @@ export default function TaskRecovery({ task }: { task: TaskState }) {
       const item = aui.threads.item("main").getState()
       const recovery = await claimRecovery(task, session, !!task.temporary, message.content)
       const thread = aui.thread.getState()
+      const latest = aui.threads.item("main").getState().custom
       if (getSession() !== session || thread.isRunning || thread.messages.at(-1)?.id !== task.messageId ||
           thread.messages.at(-2)?.id !== task.parentId || item.id !== aui.threads.getState().mainThreadId ||
-          aui.threads.item("main").getState().custom?.projectId !== task.projectId ||
+          (latest?.locked ? undefined : latest?.projectId) !== task.projectId ||
           aui.modelContext.getState().modelName !== task.model || !taskMode(task.mode)) {
         recovery.release()
         throw new Error(scopeError)

@@ -147,10 +147,14 @@ test("等待超时返回已完成子集，单路请求超时不影响其他任�
     started.resolve()
     return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason)))
   })
-  vi.useFakeTimers()
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
   try {
-    const run = collectTask(input)
+    const completed = deferred()
+    const run = collectTask(input, state => {
+      if (state.agents[0]?.phase === "completed") completed.resolve()
+    })
     await started.promise
+    await completed.promise
     await vi.advanceTimersByTimeAsync(25)
     await paused.promise
     expect(bodies.at(-1)).toContain("可信内容")

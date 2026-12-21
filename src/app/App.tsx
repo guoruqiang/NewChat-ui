@@ -13,6 +13,7 @@ import { ThreadSwitchContext, type BeginThreadSwitch } from "@/components/assist
 import { CloneThreadShell } from "@/components/layout/clone-thread-shell"
 import { SettingsContext, type SettingsRequest } from "@/components/layout/settings-context"
 import { useBalance } from "@/features/account/use-balance"
+import { modelCatalog } from "@/lib/model-catalog"
 import { ModelPreference, useStoredModel } from "@/lib/model-preference"
 import { site } from "@/config/site"
 import { createAttachmentAdapter } from "@/features/attachments/adapter"
@@ -33,12 +34,37 @@ import "@/styles/chat.css"
 const SettingsDialog = lazy(() => import("@/components/layout/settings-dialog"))
 
 // 每个已挂载的会话只观察自己的运行时。队列还有下一问时不能销毁它。
-function useTaskQueue(model: ChatModelAdapter, adapters: LocalRuntimeOptions["adapters"]) {
+function useTaskQueue(model: ChatModelAdapter, adapters: LocalRuntimeOptions["adapters"], temporary = false) {
+  const aui = useAui()
   const [enabled, setEnabled] = useState(false)
+  const [memory] = useFeature("memory")
   const [suggestions] = useFeature("suggestions")
-  const suggestion = useMemo(() => suggestions ? createFollowUps() : undefined, [suggestions])
+  const suggestion = useMemo(() => suggestions ? createFollowUps(temporary ? undefined : () => aui.threadListItem.getState().remoteId) : undefined, [aui, suggestions, temporary])
   const runtime = useLocalRuntime(model, { adapters: { ...adapters, suggestion }, unstable_enableMessageQueue: enabled })
   const thread = runtime.thread
+  useEffect(() => {
+    if (!memory || temporary) return
+    const controller = new AbortController()
+    let run: { session: Session; model: string; chat: boolean } | undefined
+    const locked = () => !!aui.threadListItem.getState().custom?.locked
+    const start = thread.unstable_on("runStart", () => {
+      const model = thread.getModelContext().config?.modelName
+      const session = authStore.getSession()
+      if (!model || !session || locked()) return
+      const chat = modelCatalog(session).snapshot().models.find(m => m.id === model)?.protocol === "chat"
+      run = { session, model, chat }
+    })
+    const end = thread.unstable_on("runEnd", () => {
+      const pending = run
+      run = undefined
+      const threadId = aui.threadListItem.getState().remoteId
+      if (!pending || !threadId || locked()) return
+      const { messages } = thread.getState()
+      void import("@/features/memory/store").then(({ extract }) =>
+        extract({ ...pending, threadId }, messages, controller.signal, locked))
+    })
+    return () => { start(); end(); controller.abort() }
+  }, [aui, memory, temporary, thread])
   useEffect(() => suggestion && thread.unstable_on("runStart", () => {
     suggestion.start(thread.getModelContext().config?.modelName)
   }), [suggestion, thread])
@@ -76,7 +102,7 @@ function Chat({ session, onExpired }: { session: Session; onExpired: (draft: str
         createModelAdapter(() => aui.threadListItem.getState().custom?.projectId, () => {
           const item = aui.threadListItem.getState()
           return item.remoteId ?? item.id
-        }),
+        }, () => !!aui.threadListItem.getState().custom?.locked),
         () => { if (active) expireSession(active) },
       ), [aui, active])
       const context = useRuntimeAdapters()?.modelContext
@@ -94,7 +120,7 @@ function Chat({ session, onExpired }: { session: Session; onExpired: (draft: str
         <SettingsContext.Provider value={{ balance, open: openSettings }}>
           <AssistantRuntimeProvider runtime={runtime}>
             <RestoreDraft />
-            <Options.Provider value={{ effort, setEffort }}>
+            <Options.Provider value={{ effort, setEffort, temporary: false }}>
               <ThreadSwitchContext.Provider value={beginSwitch}>
                 <ChatState thread={runtime.thread} onExpired={onExpired} account={session.accountId}
                   temporary={temporary} onNavigate={() => exitTemporary.current?.()} />
@@ -133,12 +159,12 @@ function TemporaryChat({ onClose, ref }: { onClose(): void; ref: Ref<() => void>
       const attachments = useMemo(
         () => createAttachmentAdapter(() => context?.getModelContext().config?.modelName), [context],
       )
-      return useTaskQueue(model, { attachments })
+      return useTaskQueue(model, { attachments }, true)
     },
   })
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      <Options.Provider value={{ effort, setEffort }}>
+      <Options.Provider value={{ effort, setEffort, temporary: true }}>
         <CloneThreadShell signedIn temporary ref={ref} onTemporary={onClose}>
           <Thread signedIn temporary />
         </CloneThreadShell>

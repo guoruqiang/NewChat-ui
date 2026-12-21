@@ -1,7 +1,7 @@
 import { setLanguage, useLanguage, useT, type Language } from "@/i18n"
 import { lazy, Suspense, useRef, useState } from "react"
 import {
-  BotIcon, BoxesIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CircleUserRoundIcon,
+  BrainIcon, ChartColumnIcon, BotIcon, BoxesIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CircleUserRoundIcon,
   DatabaseIcon, InfoIcon, MessageSquareIcon, SettingsIcon, XIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -22,18 +22,20 @@ import { setNotificationFailed, useNotificationFailed } from "@/features/attenti
 import type { Session } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { useChatHistory } from "@/runtime/use-chat-history"
-import type { SettingsCategory, SettingsRequest } from "./settings-context"
+import { categories, type SettingsCategory, type SettingsRequest } from "./settings-context"
 import { setTheme, useThemePreference } from "./theme"
 
 const ModelManager = lazy(() => import("@/features/models/model-manager"))
 const DataSettings = lazy(() => import("./data-settings"))
 const StorageRow = lazy(() => import("./library").then(m => ({ default: m.StorageRow })))
+const Memories = lazy(() => import("@/features/memory/settings"))
+const Usage = lazy(() => import("@/features/usage/settings"))
 const AboutSettings = lazy(() => import("./about-settings"))
 
-const categories = {
-  general: ["通用", SettingsIcon], account: ["账户", CircleUserRoundIcon], models: ["模型", BoxesIcon],
-  chat: ["对话", MessageSquareIcon], assistants: ["助手", BotIcon], data: ["数据", DatabaseIcon], about: ["关于", InfoIcon],
-} as const
+const icons = {
+  general: SettingsIcon, account: CircleUserRoundIcon, models: BoxesIcon, chat: MessageSquareIcon, assistants: BotIcon,
+  personalization: BrainIcon, usage: ChartColumnIcon, data: DatabaseIcon, about: InfoIcon,
+}
 
 function Choice({ label, value, choices, onChange }: {
   label: string
@@ -93,6 +95,16 @@ function NotificationSetting() {
   </>
 }
 
+function MemoryChoice() {
+  const t = useT()
+  const [memory, setMemory] = useFeature("memory")
+  return <div>
+    <Choice label={t("记忆")} value={memory ? "on" : "off"}
+      choices={{ on: t("开启"), off: t("停用") }} onChange={value => setMemory(value === "on")} />
+    <p className="text-muted-foreground pb-3 text-sm">{t("开启后每轮会多调用一次模型，消耗额度。")}</p>
+  </div>
+}
+
 function GeneralSettings() {
   const theme = useThemePreference()
   const [sending, setSending] = useSendWhileRunning()
@@ -135,6 +147,7 @@ function GeneralSettings() {
           choices={{ on: t("开启"), off: t("停用") }} onChange={value => setSummary(value === "on")} />
         <p className="text-muted-foreground pb-3 text-sm">{t("每次生成或刷新摘要会额外调用一次模型，消耗额度。")}</p>
       </div>}
+      {siteFeature("memory") && <MemoryChoice />}
       {siteFeature("suggestions") && <div>
         <Choice label={t("追问建议")} value={suggestions ? "on" : "off"}
           choices={{ on: t("开启"), off: t("停用") }} onChange={value => setSuggestions(value === "on")} />
@@ -235,7 +248,8 @@ export default function SettingsDialog({ session, request, balance, onClose }: S
           <div aria-hidden className="flex h-11 shrink-0 items-center px-3 text-lg font-semibold">{t("设置")}</div>
           <nav aria-label={t("设置分类")} className="flex flex-col gap-1">
             {(Object.keys(categories) as SettingsCategory[]).map(name => {
-              const [label, Icon] = categories[name]
+              const label = categories[name]
+              const Icon = icons[name]
               return (
                 <Button key={name} variant="ghost" aria-current={name === category ? "page" : undefined}
                   disabled={working} onClick={() => select(name)}
@@ -253,9 +267,9 @@ export default function SettingsDialog({ session, request, balance, onClose }: S
               className="absolute -left-3 gap-0.5 rounded-full font-normal md:hidden" onClick={() => setShowList(true)}>
               <ChevronLeftIcon className="size-5" />{t("分类")}
             </Button>
-            <h2 className="text-lg font-semibold">{t(categories[category][0])}</h2>
+            <h2 className="text-lg font-semibold">{t(categories[category])}</h2>
           </div>
-          <div ref={content} role="region" aria-label={t(categories[category][0])}
+          <div ref={content} role="region" aria-label={t(categories[category])}
             className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pb-5">
             <Suspense fallback={<p role="status" className="text-muted-foreground py-4">{t("正在加载设置…")}</p>}>
               {category === "general" && <GeneralSettings />}
@@ -272,6 +286,11 @@ export default function SettingsDialog({ session, request, balance, onClose }: S
                     section={category === "chat" ? "对话设置" : request.customPrompt ? "自定义提示词" : "选择助手"} />
                 </div>
               )}
+              {category === "personalization" && <>
+                {siteFeature("memory") && <MemoryChoice />}
+                <Memories session={session} />
+              </>}
+              {category === "usage" && <Usage session={session} />}
               {category === "data" && <StorageRow account={session.accountId} busy={working} onNavigate={onClose} />}
               {category === "data" && (
                 <DataSettings session={session} history={history} working={working} setWorking={setWorking}

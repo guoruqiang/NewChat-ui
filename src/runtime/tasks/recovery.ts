@@ -91,7 +91,7 @@ export async function claimRecovery(expected: TaskState, session: Session, tempo
     const threads: { remoteId: string; custom?: Record<string, unknown> }[] =
       JSON.parse(await get<string>(prefix + "threads", chatStore) ?? "[]")
     const thread = threads.find(i => i.remoteId === saved.threadId)
-    if (!thread || thread.custom?.projectId !== saved.projectId) throw new Error(scopeError)
+    if (!thread || (thread.custom?.locked ? undefined : thread.custom?.projectId) !== saved.projectId) throw new Error(scopeError)
     return { state: saved, content: item.message.content, release }
   } catch (error) {
     release()

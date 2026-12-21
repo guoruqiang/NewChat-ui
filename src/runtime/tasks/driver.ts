@@ -53,8 +53,12 @@ export class Driver implements TaskDriver {
     this.stopTimer()
     return this.hooks.review()
   }
-  stopTimer() {
+  // 用量入账前停止网络计时，异常退出时仍需用 inFlight 提醒用户确认模型请求。
+  clearIdleTimer() {
     clearTimeout(this.timer)
+  }
+  stopTimer() {
+    this.clearIdleTimer()
     if (this.inFlight) {
       this.inFlight = false
       this.state.inFlight--
@@ -64,7 +68,7 @@ export class Driver implements TaskDriver {
   received = (bytes: number) => {
     this.streamed += bytes
     if (this.streamed > limits.streamBytes) throw budgetError()
-    clearTimeout(this.timer)
+    this.clearIdleTimer()
     if (!this.inFlight) {
       this.state.inFlight++
       this.inFlight = true

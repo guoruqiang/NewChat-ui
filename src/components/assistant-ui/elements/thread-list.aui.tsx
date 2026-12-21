@@ -1,5 +1,7 @@
 "use client"
 
+import { UnlockContext, lockNow, pinKey, useUnlocked } from "@/features/lock"
+import { useSettings } from "@/components/layout/settings-context"
 import { useT, localLabel } from "@/i18n"
 import {
   AlertDialog,
@@ -30,7 +32,7 @@ import {
 } from "@assistant-ui/react"
 import {
   FolderIcon, FolderPlusIcon, FolderInputIcon, ImagesIcon, LibraryIcon, BlocksIcon,
-  Loader2Icon,
+  ArchiveIcon, ArchiveRestoreIcon, ChevronRightIcon, LockIcon, PinIcon, PinOffIcon, UnlockIcon, Loader2Icon,
   MoreHorizontalIcon,
   PencilIcon,
   PlusIcon,
@@ -38,7 +40,7 @@ import {
   TrashIcon,
 } from "lucide-react"
 import {
-  forwardRef, lazy, Suspense,
+  forwardRef, lazy, Suspense, useContext,
   Fragment,
   useEffect,
   useMemo,
@@ -53,15 +55,15 @@ const ProjectDialog = lazy(() => import("@/components/layout/project-dialog"))
 const MoveThread = lazy(() => import("@/components/layout/project-dialog").then(m => ({ default: m.MoveThread })))
 const Library = lazy(() => import("@/components/layout/library"))
 
-export const ThreadList: FC<{ onNavigate?(): void }> = ({ onNavigate }) => {
+export const ThreadList: FC<{ onNavigate?(): void; onSearchContent?(): void }> = ({ onNavigate, onSearchContent }) => {
   const t = useT()
   const [search, setSearch] = useState("")
-  const hasThreads = useAuiState((s) => s.threads.threadIds.length > 0)
+  const hasThreads = useAuiState((s) => s.threads.threadIds.length + s.threads.archivedThreadIds.length > 0)
 
   return (
     <ThreadListRoot role="navigation" aria-label={t("对话列表")}>
       <ThreadListActions onNavigate={onNavigate} />
-      {hasThreads && <ThreadListSearch value={search} onValueChange={setSearch} />}
+      {(hasThreads || onSearchContent) && <ThreadListSearch value={search} onValueChange={setSearch} onSearchContent={onSearchContent} />}
       <ThreadListItems searchQuery={hasThreads ? search : ""} />
     </ThreadListRoot>
   )
@@ -72,15 +74,16 @@ export const ThreadListSearch = forwardRef<
   Omit<ComponentPropsWithoutRef<typeof Input>, "value" | "onChange"> & {
     value: string
     onValueChange: (value: string) => void
+    onSearchContent?(): void
   }
->(({ className, value, onValueChange, ...props }, ref) => {
+>(({ className, value, onValueChange, onSearchContent, ...props }, ref) => {
   const t = useT()
   return (
     <div data-slot="aui_thread-list-search" className="relative px-0.5 py-1">
-      <SearchIcon
-        data-slot="aui_thread-list-search-icon"
-        className="text-muted-foreground pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2"
-      />
+      <button type="button" disabled={!onSearchContent} aria-label={t("搜索对话内容")} onClick={onSearchContent}
+        className="text-muted-foreground absolute start-1 top-1/2 grid size-8 -translate-y-1/2 place-items-center rounded-md">
+        <SearchIcon data-slot="aui_thread-list-search-icon" className="size-4" />
+      </button>
       <Input
         ref={ref}
         type="search"
@@ -165,92 +168,90 @@ const useStartOfToday = () =>
 
 export type ThreadListGroup = { label: string; indices: number[] }
 
-/**
- * Filters the thread list by title and buckets the matches by last activity
- * (Today, Yesterday, Earlier). `groups` is null when no thread carries a date
- * or while the local day start is unknown during server render and hydration,
- * in which case `filteredIndices` keeps the runtime order.
- */
 export const useThreadListGroups = (searchQuery = "") => {
   const { current } = useProjects()
-  const threadIds = useAuiState((s) => s.threads.threadIds)
-  const threadItems = useAuiState((s) => s.threads.threadItems)
-
+  const threadIds = useAuiState(s => s.threads.threadIds)
+  const archived = useAuiState(s => s.threads.archivedThreadIds)
+  const threadItems = useAuiState(s => s.threads.threadItems)
   const query = searchQuery.trim().toLowerCase()
-  const startOfToday = useStartOfToday()
+  const today = useStartOfToday()
 
   return useMemo(() => {
-    const itemsById = new Map(threadItems.map((item) => [item.id, item]))
-    const dates = threadIds.map((id) => {
-      const item = itemsById.get(id)
-      const saved = item?.custom?.lastMessageAt
-      return item?.lastMessageAt ?? (typeof saved === "number" ? new Date(saved) : undefined)
-    })
-    const filteredIndices = threadIds
-      .map((id, index) => ({ id, index }))
-      .filter(({ id }) => query || !current || itemsById.get(id)?.custom?.projectId === current.id)
-      .filter(({ id }) => !query || (itemsById.get(id)?.title || localLabel("未命名对话")).toLowerCase().includes(query))
-      .map(({ index }) => index)
-    if (startOfToday === undefined || !filteredIndices.some((index) => dates[index])) {
-      return { threadIds, filteredIndices, groups: null }
-    }
-
-    const yesterday = new Date(startOfToday)
+    const items = new Map(threadItems.map(item => [item.id, item]))
+    const yesterday = new Date(today ?? 0)
     yesterday.setDate(yesterday.getDate() - 1)
-    const startOfYesterday = yesterday.getTime()
-    const time = (index: number) => dates[index]?.getTime() ?? Number.MAX_SAFE_INTEGER
-    const sorted = [...filteredIndices].sort((a, b) => time(b) - time(a))
-
-    const result: ThreadListGroup[] = []
-    for (const index of sorted) {
-      const label = dateGroupLabel(dates[index], startOfToday, startOfYesterday)
-      const lastGroup = result[result.length - 1]
-      if (lastGroup?.label === label) {
-        lastGroup.indices.push(index)
-      } else {
-        result.push({ label, indices: [index] })
+    const groups: ThreadListGroup[] = []
+    const locked: { index: number; archived: boolean }[] = []
+    const saved: number[] = []
+    const regular: { index: number; date?: Date; pinned: number }[] = []
+    for (const ids of [threadIds, archived]) ids.forEach((id, index) => {
+      const item = items.get(id)
+      if (!item) return
+      const { lastMessageAt, pinned, projectId, locked: hidden } = item.custom ?? {}
+      if (hidden) {
+        if (!query) locked.push({ index, archived: ids === archived })
+        return
       }
+      if (query ? !(item.title || localLabel("未命名对话")).toLowerCase().includes(query)
+        : current && projectId !== current.id) return
+      if (ids === archived) saved.push(index)
+      else regular.push({
+        index, date: item.lastMessageAt ?? (typeof lastMessageAt === "number" ? new Date(lastMessageAt) : undefined),
+        pinned: typeof pinned === "number" ? pinned : 0,
+      })
+    })
+    regular.sort((a, b) => b.pinned - a.pinned ||
+      (b.date?.getTime() ?? Number.MAX_SAFE_INTEGER) - (a.date?.getTime() ?? Number.MAX_SAFE_INTEGER))
+    const dated = today !== undefined && regular.some(item => item.date)
+    for (const { index, date, pinned } of regular) {
+      const label = pinned ? "已置顶" : dated ? dateGroupLabel(date, today, yesterday.getTime()) : ""
+      const last = groups.at(-1)
+      if (last?.label === label) last.indices.push(index)
+      else groups.push({ label, indices: [index] })
     }
-    return { threadIds, filteredIndices, groups: result }
-  }, [threadIds, threadItems, query, startOfToday, current])
+    return { threadIds, archived, groups, locked, saved }
+  }, [threadIds, archived, threadItems, query, today, current])
 }
 
 const ThreadListItemGroups: FC<{ searchQuery?: string }> = ({ searchQuery = "" }) => {
   const t = useT()
-  const { threadIds, filteredIndices, groups } = useThreadListGroups(searchQuery)
+  const { threadIds, archived, groups, locked, saved } = useThreadListGroups(searchQuery)
+  const unlocked = useUnlocked()
+  const [expanded, setExpanded] = useState(false)
+  const [collapsed, setCollapsed] = useState("")
   const query = searchQuery.trim()
-
-  if (query && filteredIndices.length === 0) {
-    return (
-      <div data-slot="aui_thread-list-empty" className="text-muted-foreground px-2.5 py-4 text-sm">
-        {t("没有找到相关对话")}
-      </div>
-    )
+  const open = query ? collapsed !== query : expanded
+  if (searchQuery.trim() && !groups.length && !saved.length) {
+    return <div data-slot="aui_thread-list-empty" className="text-muted-foreground px-2.5 py-4 text-sm">
+      {t("没有找到相关对话")}
+    </div>
   }
-
-  if (!groups) {
-    return filteredIndices.map((index) => (
-      <ThreadListPrimitive.ItemByIndex key={threadIds[index]} index={index} components={{ ThreadListItem }} />
-    ))
-  }
-
-  return groups.map((group) => (
-    <Fragment key={group.label}>
-      <div
-        data-slot="aui_thread-list-group-label"
-        className="text-muted-foreground px-2.5 pt-3 pb-1 text-xs font-medium"
-      >
-        {localLabel(group.label)}
+  const row = (index: number, saved = false) => (
+    <ThreadListPrimitive.ItemByIndex key={(saved ? archived : threadIds)[index]} index={index}
+      archived={saved} components={{ ThreadListItem }} />
+  )
+  const labelClass = "text-muted-foreground px-2.5 pt-3 pb-1 text-xs font-medium"
+  return <>
+    {groups.map(group => <Fragment key={group.label}>
+      {group.label && <div data-slot="aui_thread-list-group-label" className={labelClass}>{localLabel(group.label)}</div>}
+      {group.indices.map(index => row(index))}
+    </Fragment>)}
+    {!!saved.length && <>
+      <button className={cn(labelClass, "flex items-center gap-1")} aria-expanded={open}
+        onClick={() => query ? setCollapsed(open ? query : "") : setExpanded(!open)}>
+        <ChevronRightIcon className={cn("size-3", open && "rotate-90")} />
+        {t("已归档 ({n})", { n: saved.length })}
+      </button>
+      {open && saved.map(index => row(index, true))}
+    </>}
+    {!!locked.length && <>
+      <div className={cn(labelClass, "flex items-center justify-between")}>
+        {t("已锁定")}
+        {unlocked && <button onClick={lockNow}>{t("立即锁定")}</button>}
       </div>
-      {group.indices.map((index) => (
-        <ThreadListPrimitive.ItemByIndex
-          key={threadIds[index]}
-          index={index}
-          components={{ ThreadListItem }}
-        />
-      ))}
-    </Fragment>
-  ))
+      {locked.map(item => row(item.index, item.archived))}
+    </>}
+  </>
 }
 
 export const ThreadListNew = forwardRef<
@@ -364,7 +365,7 @@ export function ThreadListActions({ collapsed = false, onNavigate }: { collapsed
               <div key={p.id} className={cn("group hover:bg-muted flex items-center rounded-lg", current?.id === p.id && "bg-muted")}>
                 <button className="flex h-9 min-w-0 flex-1 items-center gap-2 px-2.5 text-sm" data-close-drawer
                   onClick={() => openProject(p.id)} title={p.name}>
-                  <FolderIcon className="size-4 shrink-0" /><span className="truncate">{p.name}</span>
+                  {p.pinned ? <PinIcon className="size-4 shrink-0" /> : <FolderIcon className="size-4 shrink-0" />}<span className="truncate">{p.name}</span>
                 </button>
                 <button data-slot="project-more" className="text-muted-foreground hover:text-foreground rounded-md p-2 md:opacity-0 md:group-hover:opacity-100 md:focus:opacity-100"
                   aria-label={t("设置项目 {name}", { name: p.name })} onClick={() => edit(p)}><MoreHorizontalIcon className="size-4" /></button>
@@ -409,7 +410,13 @@ const ThreadListSkeleton: FC = () => {
 export const ThreadListItem: FC = () => {
   const t = useT()
   const beginSwitch = useBeginThreadSwitch()
+  const aui = useAui()
   const id = useAuiState((s) => s.threadListItem.id)
+  const archived = useAuiState(s => s.threadListItem.status === "archived")
+  const locked = useAuiState(s => s.threadListItem.custom?.locked === true)
+  const unlocked = useUnlocked()
+  const open = useContext(UnlockContext)
+  const Trigger = archived ? "button" : ThreadListItemPrimitive.Trigger
   const attention = useAttention(useAuiState(s => s.threadListItem.remoteId))
   const isRunning = useAuiState(s => s.threadListItem.isRunning) && (!attention || attention.state === "running")
   const [isRenaming, setIsRenaming] = useState(false)
@@ -421,6 +428,12 @@ export const ThreadListItem: FC = () => {
     restoreFocusRef.current = false
     triggerRef.current?.focus()
   }, [isRenaming])
+
+  if (locked && !unlocked) return (
+    <button className="hover:bg-muted flex h-8 items-center gap-2 rounded-md px-2.5 text-sm" onClick={() => open(id)}>
+      <LockIcon className="size-3.5" />{t("已锁定的对话")}
+    </button>
+  )
 
   return (
     <ThreadListItemPrimitive.Root
@@ -435,9 +448,12 @@ export const ThreadListItem: FC = () => {
           }}
         />
       ) : (
-        <ThreadListItemPrimitive.Trigger
+        <Trigger
           ref={triggerRef}
-          onClick={() => beginSwitch(id)}
+          onClick={() => {
+            beginSwitch(id)
+            if (archived) aui.threads.switchToThread(id, { unarchive: false })
+          }}
           data-slot="aui_thread-list-item-trigger"
           className="focus-visible:ring-ring/50 flex h-full min-w-0 flex-1 items-center rounded-md px-2.5 text-start text-sm outline-none group-hover:pe-9 group-has-focus-visible:pe-9 group-has-data-[state=open]:pe-9 group-data-active:pe-9 focus-visible:ring-1"
         >
@@ -457,7 +473,7 @@ export const ThreadListItem: FC = () => {
             <ThreadListItemPrimitive.Title fallback={t("未命名对话")} />
           </span>
           {isRunning && <span className="sr-only">{t("正在回复")}</span>}
-        </ThreadListItemPrimitive.Trigger>
+        </Trigger>
       )}
       <ThreadListItemMore onRename={() => setIsRenaming(true)} />
     </ThreadListItemPrimitive.Root>
@@ -534,6 +550,26 @@ const ThreadListItemRename: FC<{
 
 const ThreadListItemMore: FC<{ onRename: () => void }> = ({ onRename }) => {
   const t = useT()
+  const aui = useAui()
+  const { status, custom, isRunning } = useAuiState(s => s.threadListItem)
+  const settings = useSettings()
+  const trigger = useRef<HTMLButtonElement>(null)
+  const Archive = status === "archived" ? ThreadListItemPrimitive.Unarchive : ThreadListItemPrimitive.Archive
+  function toggle(key: "pinned" | "locked") {
+    const item = aui.threadListItem
+    const next = { ...item.getState().custom }
+    if (next[key]) delete next[key]
+    else if (key === "pinned") next.pinned = Date.now()
+    else {
+      if (!localStorage.getItem(pinKey(getAccountId()!))) {
+        settings?.open({ category: "data", finalFocus: trigger })
+        return
+      }
+      next.locked = true
+      lockNow()
+    }
+    item.updateCustom(next)
+  }
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [moving, setMoving] = useState(false)
   const title = useAuiState((s) => s.threadListItem.title) || t("未命名对话")
@@ -545,6 +581,7 @@ const ThreadListItemMore: FC<{ onRename: () => void }> = ({ onRename }) => {
             <Button
               variant="ghost"
               size="icon"
+              ref={trigger}
               data-slot="aui_thread-list-item-more"
               className="data-[state=open]:bg-accent absolute end-1.5 top-1/2 size-6 -translate-y-1/2 p-0 opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100 group-data-active:opacity-100 data-[state=open]:opacity-100"
             />
@@ -572,6 +609,21 @@ const ThreadListItemMore: FC<{ onRename: () => void }> = ({ onRename }) => {
             className="hover:bg-accent focus:bg-accent flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none"
             onSelect={() => setMoving(true)}>
             <FolderInputIcon className="size-4" />{t("移至项目")}
+          </ThreadListItemMorePrimitive.Item>
+          <ThreadListItemMorePrimitive.Item
+            className="hover:bg-accent focus:bg-accent flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none"
+            onSelect={() => toggle("pinned")}>
+            {custom?.pinned ? <><PinOffIcon className="size-4" />{t("取消置顶")}</> : <><PinIcon className="size-4" />{t("置顶")}</>}
+          </ThreadListItemMorePrimitive.Item>
+          <Archive render={<ThreadListItemMorePrimitive.Item
+            className="hover:bg-accent focus:bg-accent flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none" />}>
+            {status === "archived" ? <><ArchiveRestoreIcon className="size-4" />{t("取消归档")}</> :
+              <><ArchiveIcon className="size-4" />{t("归档")}</>}
+          </Archive>
+          <ThreadListItemMorePrimitive.Item
+            className="hover:bg-accent focus:bg-accent flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none data-disabled:opacity-50"
+            disabled={isRunning && !custom?.locked} onSelect={() => toggle("locked")}>
+            {custom?.locked ? <><UnlockIcon className="size-4" />{t("解除锁定")}</> : <><LockIcon className="size-4" />{t("锁定对话")}</>}
           </ThreadListItemMorePrimitive.Item>
           <ThreadListItemMorePrimitive.Item
             className="text-destructive focus:bg-destructive/10 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none"

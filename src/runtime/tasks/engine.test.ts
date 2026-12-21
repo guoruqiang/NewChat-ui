@@ -28,14 +28,14 @@ for (const protocol of ["chat", "responses"] as const) {
     expect(JSON.stringify(content)).not.toContain(input.session.apiKey)
   })
 
-  test(protocol + " 普通聊天保持四轮、末轮不声明工具，首轮请求体与旧格式完全相同", async () => {
+  test(protocol + " 普通聊天保持四轮、末轮不声明工具，首轮请求体仅兼容协议增加用量上报", async () => {
     const { request } = await taskInput(protocol, { enabledTools: [] })
     const requests = mockTurns(protocol, "你好")
     for await (const chunk of apiClient.streamChat(request)) expect(chunk.text).toBe("你好")
     const base = { model: request.model, stream: true, store: false }
     expect(requests.map(r => JSON.parse(r))).toEqual([protocol === "responses"
       ? { ...base, input: request.messages, reasoning: { effort: "high", summary: "auto" } }
-      : { ...base, messages: request.messages, reasoning_effort: "high" }])
+      : { ...base, stream_options: { include_usage: true }, messages: request.messages, reasoning_effort: "high" }])
     request.enabledTools = ["calculate"]
     const bodies = mockTurns(protocol, [add], [add], [add], "完成")
     for await (const chunk of apiClient.streamChat(request)) expect(chunk).toBeDefined()
@@ -78,6 +78,7 @@ for (const protocol of ["chat", "responses"] as const) {
     const requests = mockTurns(protocol, new Response(sse(events)))
     const result = await collectTask(input)
     expect(result.state.phase).toBe("interrupted")
+    expect(result.state.uncertain).toEqual(["model"])
     expect(JSON.stringify(result.content)).toContain("片段")
     expect(JSON.stringify(result.content)).not.toMatch(/私人推理|sk-task-fixture/)
     expect(requests).toHaveLength(1)
@@ -119,7 +120,8 @@ test("简单任务一次完成，实际输出超出预算时停止", async () =>
 
 test("无数据 120 秒中断，等待中的请求响应取消信号", async () => {
   const input = await taskInput()
-  vi.useFakeTimers()
+  // 用量事务依赖 fake-indexeddb 自身调度，只有请求时钟需要快进。
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
   try {
     let notify!: () => void
     const started = new Promise<void>(resolve => { notify = resolve })
@@ -132,6 +134,7 @@ test("无数据 120 秒中断，等待中的请求响应取消信号", async () 
     await vi.advanceTimersByTimeAsync(limits.idleMs)
     const { state, error } = await pending
     expect(state.phase).toBe("interrupted")
+    expect(state.uncertain).toEqual(["model"])
     expect(error).toMatchObject({ kind: "network" })
     expect(fetch).toHaveBeenCalledTimes(1)
   } finally { vi.useRealTimers() }

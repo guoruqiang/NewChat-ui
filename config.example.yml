@@ -55,6 +55,8 @@ features:
   autoOpen: true
   # Allow on-demand summaries. Users opt in before generating one.
   summary: true
+  # Allow users to enable memory. Off until they opt in.
+  memory: true
   suggestions: true
   notify: true
   unified: true

@@ -71,6 +71,7 @@ export default function ComposerTriggers({ mention, loading, onLoading }: {
   const { enabled, choose } = useTools()
   const { canToggleCode, toggleCode } = useTaskMode()
   const { current, projects } = useProjects()
+  const locked = useAuiState(s => s.threads.threadItems.find(i => i.id === s.threads.mainThreadId)?.custom?.locked)
   const attachments = useAuiState(s => s.composer.attachments)
   const account = getAccountId()!
   const [recent, setRecent] = useState<FileItem[]>()
@@ -95,7 +96,7 @@ export default function ComposerTriggers({ mention, loading, onLoading }: {
   useEffect(() => {
     if (!mention) return
     let active = true
-    listFiles(account, projects.filter(p => !p.review)).then(({ files }) => {
+    listFiles(account, locked ? [] : projects.filter(p => !p.review)).then(({ files }) => {
       if (active) setRecent(files.filter(f => !f.artifact).sort((a, b) => (b.addedAt ?? 0) - (a.addedAt ?? 0)))
     }, () => {
       if (active) {
@@ -104,7 +105,7 @@ export default function ComposerTriggers({ mention, loading, onLoading }: {
       }
     })
     return () => { active = false }
-  }, [account, mention, projects])
+  }, [account, mention, projects, locked])
 
   const commands: Unstable_SlashCommand[] = []
   if (canToggleCode) commands.push({ id: "code", description: t("编程"), execute: toggleCode })
@@ -136,6 +137,7 @@ export default function ComposerTriggers({ mention, loading, onLoading }: {
   for (const file of recent ?? []) {
     const id = file.original?.id ?? file.fileId
     if (id && used.has(id)) continue
+    if (locked && file.original?.projects.length) continue
     if (file.original?.projects.some(id => !projects.some(project => project.id === id && !project.review))) continue
     if (!file.original) {
       const key = previewKey(file.name, file.text, file.image, file.scans)

@@ -22,6 +22,7 @@ export default function ProjectDialog({ project, onClose, onCreate }: Props) {
   const [files, setFiles] = useState<ProjectDraftFile[]>(project?.files ?? [])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<FileAlert>("")
+  const [pinned, setPinned] = useState(project?.pinned)
   const [remove, setRemove] = useState(false)
 
   async function upload(file: File) {
@@ -46,7 +47,7 @@ export default function ProjectDialog({ project, onClose, onCreate }: Props) {
     const instructions = String(data.get("instructions") ?? "").trim()
     setBusy(true)
     try {
-      await saveProject(account, { id, name, instructions, files }, remove)
+      await saveProject(account, { id, name, instructions, files, pinned }, remove)
       if (remove) {
         for (const thread of aui.threads.getState().threadItems) {
           if (thread.custom?.projectId !== id) continue
@@ -72,6 +73,8 @@ export default function ProjectDialog({ project, onClose, onCreate }: Props) {
           void save(new FormData(e.currentTarget))
         }} className="grid min-w-0 gap-4">
           <div hidden={remove} className="grid min-w-0 gap-4">
+            {project && <Button variant="outline" type="button" className="justify-self-start" disabled={busy}
+              onClick={() => setPinned(pinned ? undefined : Date.now())}>{pinned ? t("取消置顶") : t("置顶项目")}</Button>}
             <label className="grid gap-1.5">{t("项目名称")}
               <Input name="name" placeholder={t("例如，毕业论文")} defaultValue={project?.name} maxLength={80} />
             </label>

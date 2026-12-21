@@ -1,10 +1,13 @@
+import { useBeginThreadSwitch } from "@/components/assistant-ui/elements/thread-switch"
+import { UnlockContext, pinKey, useUnlocked } from "@/features/lock"
+import { useSettings } from "./settings-context"
 import { Bell } from "@/features/attention/bell"
 import { useT } from "@/i18n"
 import { ArtifactContext, SidePanelContext, type OpenFile } from "./artifact-context"
 import { getAccountId } from "@/lib/api/session"
 import { useFeature } from "@/lib/chat-options"
 import type { TaskState } from "@/runtime/tasks/state"
-import { lazy, Suspense, useEffect, useImperativeHandle, useRef, useState, type MouseEvent, type ReactNode, type Ref } from "react"
+import { lazy, Suspense, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type Ref } from "react"
 import { useAui, useAuiEvent, useAuiState } from "@assistant-ui/react"
 import type { DialogRootActions } from "@base-ui/react/dialog"
 import { useMediaQuery } from "@base-ui/react/unstable-use-media-query"
@@ -34,6 +37,9 @@ type CloneThreadShellProps = {
   onTemporary?(): void
 }
 
+const UnlockDialog = lazy(() => import("@/features/lock/pin").then(m => ({ default: m.UnlockDialog })))
+const CommandPalette = lazy(() => import("./command-palette"))
+const Library = lazy(() => import("./library"))
 const Workspace = lazy(() => import("@/features/artifacts/workspace"))
 const SidePanel = lazy(() => import("./side-panel"))
 const panelKey = "new-api-chat:side-panel"
@@ -53,13 +59,39 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary, r
   const drawer = useRef<DialogRootActions>(null)
   const sidebarToggle = useRef<HTMLButtonElement>(null)
   const [search, setSearch] = useState("")
-  const hasThreads = useAuiState((s) => s.threads.threadIds.length > 0)
+  const hasThreads = useAuiState(s => s.threads.threadIds.length + s.threads.archivedThreadIds.length > 0)
+  const [palette, showPalette] = useState<"" | ">" | null>()
+  const [library, showLibrary] = useState(false)
+  const [prompt, setPrompt] = useState<string>()
+  const begin = useBeginThreadSwitch()
+  const settings = useSettings()
+  const unlocked = useUnlocked()
+  const hidden = useAuiState(s => !!s.threads.threadItems.find(i => i.id === s.threads.mainThreadId)?.custom?.locked) && !unlocked
+  useLayoutEffect(() => {
+    if (hidden) {
+      begin(aui.threads.getState().newThreadId)
+      aui.threads.switchToNewThread()
+    }
+  }, [hidden, aui, begin])
+  useEffect(() => {
+    if (!signedIn || temporary) return
+    function command(event: KeyboardEvent) {
+      if (event.isComposing || event.keyCode === 229 || !(event.metaKey || event.ctrlKey) || event.altKey) return
+      const key = event.key.toLowerCase()
+      if (event.shiftKey ? key !== "p" : key !== "k") return
+      if (document.querySelector('[role="dialog"][data-open]:not([data-palette])')) return
+      event.preventDefault()
+      showPalette(event.shiftKey ? ">" : "")
+    }
+    window.addEventListener("keydown", command)
+    return () => window.removeEventListener("keydown", command)
+  }, [signedIn, temporary])
   const busy = useAuiState(s => s.thread.isRunning || !!s.composer.submission || !!s.composer.dictation || !!s.thread.speech)
   const [loginOpen, setLoginOpen] = useState(false)
   const account = getAccountId()
   const threadId = useAuiState(s => s.threads.threadItems.find(i => i.id === s.threads.mainThreadId)?.remoteId ?? s.threads.mainThreadId)
   const [target, setTarget] = useState<OpenFile>()
-  const selectedFile = target?.threadId === threadId ? target.file : undefined
+  const selectedFile = !hidden && target?.threadId === threadId ? target.file : undefined
   const [autoOpen] = useFeature("autoOpen")
   useAuiEvent("thread.runEnd", event => {
     if (!signedIn || !autoOpen || mobile || selectedFile) return
@@ -76,7 +108,7 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary, r
     opened.add(task.id)
     openFile({ threadId: task.threadId, file, preview: true })
   })
-  const hasMessages = useAuiState(s => !s.thread.isEmpty)
+  const hasMessages = useAuiState(s => !s.thread.isEmpty) && !hidden
   const [panel, setPanel] = useState<{ taskId?: string } | undefined>(() =>
     !mobile && localStorage.getItem(panelKey) === "open" ? {} : undefined)
   const showPanel = signedIn && hasMessages && !!panel && !selectedFile
@@ -152,6 +184,10 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary, r
   }
 
   return (
+    <UnlockContext.Provider value={id => {
+      if (account && localStorage.getItem(pinKey(account))) setPrompt(id)
+      else settings?.open({ category: "data", finalFocus: sidebarToggle })
+    }}>
     <SidePanelContext.Provider value={openPanel}>
     <ArtifactContext.Provider value={openFile}>
     <div className="chat-shell relative flex h-dvh w-full overflow-hidden">
@@ -203,7 +239,7 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary, r
                   sidebarCollapsed && "pointer-events-none opacity-0",
                 )}
               >
-                <ThreadListSearch value={search} onValueChange={setSearch} />
+                <ThreadListSearch value={search} onValueChange={setSearch} onSearchContent={() => showPalette("")} />
               </div>
             )}
             <ThreadListItems
@@ -236,7 +272,10 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary, r
               {signedIn && <Bell onNavigate={() => drawer.current?.close()} />}
             </div>
             <div className="relative flex-1 overflow-y-auto p-3" onClick={closeMobileSidebarAfterNavigation}>
-              <ThreadList onNavigate={() => drawer.current?.close()} />
+              <ThreadList onNavigate={() => drawer.current?.close()} onSearchContent={signedIn ? () => {
+                drawer.current?.close()
+                showPalette("")
+              } : undefined} />
             </div>
             {signedIn && <AccountMenu />}
           </SheetContent>
@@ -263,7 +302,7 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary, r
             {t("登录")}
           </Button>
         )}
-        <LoginContext.Provider value={login}>{children}</LoginContext.Provider>
+        <LoginContext.Provider value={login}>{!hidden && children}</LoginContext.Provider>
       </main>
       {showPanel && account && <Suspense fallback={null}>
         <SidePanel key={threadId} scope={{ account, threadId, temporary }} target={panel} close={closePanel} />
@@ -272,9 +311,22 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary, r
         <Workspace key={selectedFile.id + (target?.preview ? ":preview" : "")} scope={{ account, threadId, temporary }} file={selectedFile}
           drafts={drafts} preview={target?.preview} close={closeFile} />
       </Suspense>}
+      {prompt && account && <Suspense><UnlockDialog account={account} close={() => setPrompt(undefined)} open={() => {
+        setPrompt(undefined)
+        begin(prompt)
+        aui.threads.switchToThread(prompt, { unarchive: false })
+        drawer.current?.close()
+      }} /></Suspense>}
+      {palette !== undefined && account && <Suspense>
+        <CommandPalette initial={palette} account={account} close={() => showPalette(null)}
+          temporary={busy ? undefined : onTemporary} openPanel={hasMessages ? openPanel : undefined}
+          library={() => showLibrary(true)} />
+      </Suspense>}
+      {library && <Suspense><Library panel="资料库" onClose={() => showLibrary(false)} /></Suspense>}
       {loginOpen && <LoginDialog draft={aui.composer.getState().text} onClose={() => setLoginOpen(false)} />}
     </div>
     </ArtifactContext.Provider>
     </SidePanelContext.Provider>
+    </UnlockContext.Provider>
   )
 }

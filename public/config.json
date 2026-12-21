@@ -21,6 +21,7 @@
     "readAloud": false,
     "autoOpen": true,
     "summary": true,
+    "memory": true,
     "suggestions": true,
     "notify": true,
     "unified": true,

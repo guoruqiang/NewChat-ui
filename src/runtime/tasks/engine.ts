@@ -171,6 +171,7 @@ export class Task {
       state.phase = "running"
       const stream = apiClient.streamChat({
         ...options, signal: driver.signal, task: driver, searchId: state.id,
+        threadId: this.input.temporary ? undefined : state.threadId,
         messages: [instructions(), ...request.messages,
           ...(this.input.recovery ? [{ role: "user" as const, content: recoveryPrompt(state, this.input.recovery) }] : [])],
       })

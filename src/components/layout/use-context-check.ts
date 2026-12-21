@@ -3,23 +3,33 @@ import { useAui, useAuiState, type ThreadMessage } from "@assistant-ui/react"
 import { userText } from "@/app/chat-errors"
 import { defaultContextLimit } from "@/config/models"
 import { isPartialRevision } from "@/features/artifacts/grant"
+import type { Memory } from "@/lib/memories"
 import { getSession } from "@/lib/api/session"
-import { modelEffort, requiredTools, runMode, taskMode, useCurrentModel, useEffort, useTaskMode } from "@/lib/chat-options"
+import { featureEnabled, modelEffort, requiredTools, runMode, taskMode, useCurrentModel, useEffort, useFeature, useMemories, useTaskMode } from "@/lib/chat-options"
 import { modelCatalog } from "@/lib/model-catalog"
 import { readProjects, useProjects, type Project } from "@/lib/projects"
 import { contextCharacters, contextHistory, contextSettings, draftMessage, queuedQuestions, rememberContext, sameDraft } from "@/runtime/context"
 import type { TaskState } from "@/runtime/tasks/state"
 
-export type ContextNotice = { count?: number; limit?: number; send?: () => void }
+export type ContextNotice = { count: number; limit: number; send(): void }
+  | { error: "无法读取本机记忆" | "无法读取项目资料"; send?: never }
 export const ConfirmContext = createContext<(notice: ContextNotice) => void>(() => {})
+
+export function useContextMemories() {
+  const { temporary } = useEffort()
+  const [memory] = useFeature("memory")
+  const locked = useAuiState(s => s.threads.threadItems.find(i => i.id === s.threads.mainThreadId)?.custom?.locked)
+  return useMemories(memory && !temporary && !locked ? getSession()?.accountId : undefined).list
+}
 
 export function useContextUsage() {
   const messages = useAuiState(s => s.thread.messages)
   const draft = useAuiState(s => s.composer)
   const { current } = useProjects()
   const { selected } = useTaskMode()
+  const list = useContextMemories()
   const limit = useCurrentModel()?.contextLimit ?? defaultContextLimit
-  const history = contextHistory([...messages, ...queuedQuestions(draft.queue), draftMessage(draft)], contextSettings(false), current, selected)
+  const history = contextHistory([...messages, ...queuedQuestions(draft.queue), draftMessage(draft)], contextSettings(false), current, selected, list)
   return { used: contextCharacters(history), limit }
 }
 
@@ -27,7 +37,7 @@ export function useContextUsage() {
 export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "retry" | "recent") {
   const aui = useAui()
   const notify = useContext(ConfirmContext)
-  const { effort } = useEffort()
+  const { effort, temporary } = useEffort()
   return async (event: SyntheticEvent) => {
     event.preventDefault()
     const session = getSession()
@@ -36,7 +46,7 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
     const queue = action === "queue"
     if (!session || !model || isDisabled || (queue ? !isRunning || !capabilities.queue : isRunning)) return
     const threadId = aui.threads.getState().mainThreadId
-    const { projectId, mode } = aui.threads.item("main").getState().custom ?? {}
+    const { projectId, mode, locked } = aui.threads.item("main").getState().custom ?? {}
     const info = modelCatalog(session).snapshot().models.find(m => m.id === model)
     const composer = action === "edit" ? aui.composer : aui.thread.composer()
     const draft = composer.getState()
@@ -59,6 +69,7 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
     function current() {
       if (getSession() !== session || aui.threads.getState().mainThreadId !== threadId ||
           aui.modelContext.getState().modelName !== model ||
+          aui.threads.item("main").getState().custom?.locked !== locked ||
           aui.threads.item("main").getState().custom?.mode !== mode ||
           aui.threads.item("main").getState().custom?.projectId !== projectId) return false
       const thread = aui.thread.getState()
@@ -69,11 +80,21 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
       return (reload || next.canSend) && sameDraft(draft, next)
     }
     let project: Project | undefined
-    if (projectId) {
+    let memories: Memory[] = []
+    if (!temporary && !locked && projectId) {
       try {
         project = (await readProjects(session.accountId)).find(p => p.id === projectId)
       } catch {
-        if (current()) notify({})
+        if (current()) notify({ error: "无法读取项目资料" })
+        return
+      }
+      if (!current()) return
+    }
+    if (!temporary && !locked && featureEnabled("memory")) {
+      try {
+        memories = await (await import("@/lib/memories")).readMemories(session.accountId)
+      } catch {
+        if (current()) notify({ error: "无法读取本机记忆" })
         return
       }
       if (!current()) return
@@ -85,7 +106,7 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
     const recentOnly = action === "recent"
     const settings = contextSettings(recentOnly)
     const limit = info?.contextLimit ?? defaultContextLimit
-    const count = contextCharacters(contextHistory(history, settings, project, selected))
+    const count = contextCharacters(contextHistory(history, settings, project, selected, memories))
 
     const send = () => {
       if (!current()) return

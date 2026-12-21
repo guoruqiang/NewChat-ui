@@ -3,11 +3,14 @@ import { lazy, Suspense, useRef, useState } from "react"
 import { ChevronRightIcon, DownloadIcon, FileDownIcon, Trash2Icon, UploadIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { downloadFile } from "@/features/export/use-export-markdown"
+import { useMemories } from "@/lib/chat-options"
+import { memoryLimit } from "@/lib/memories"
 import { getSession } from "@/lib/api/session"
 import { useProjects, type Project } from "@/lib/projects"
 import type { Session } from "@/lib/types"
 import type { useChatHistory } from "@/runtime/use-chat-history"
 
+const PinSettings = lazy(() => import("@/features/lock/pin"))
 const ProjectDialog = lazy(() => import("./project-dialog"))
 
 export default function DataSettings({ session, history, working, setWorking, onClear }: {
@@ -24,6 +27,7 @@ export default function DataSettings({ session, history, working, setWorking, on
   const [error, setError] = useState("")
   const fileInput = useRef<HTMLInputElement>(null)
   const busy = history.busy || working
+  const { list } = useMemories(history.hasThreads ? undefined : session.accountId)
 
   async function transfer(file?: File) {
     if (busy || getSession() !== session) return
@@ -44,8 +48,8 @@ export default function DataSettings({ session, history, working, setWorking, on
         const text = await exportConversations(session.accountId)
         if (getSession() === session) downloadFile(text, "json")
       }
-    } catch {
-      setError(file ? "导入失败，请检查是否为本站导出的 JSON 备份，以及本机存储空间是否充足。" : "导出失败，请检查浏览器存储权限。")
+    } catch (error) {
+      setError(error instanceof Error && error.message === memoryLimit ? memoryLimit : file ? "导入失败，请检查是否为本站导出的 JSON 备份，以及本机存储空间是否充足。" : "导出失败，请检查浏览器存储权限。")
     } finally {
       setWorking(false)
     }
@@ -57,6 +61,7 @@ export default function DataSettings({ session, history, working, setWorking, on
         <h3 className="font-medium">{t("对话备份")}</h3>
         <p className="text-muted-foreground text-sm leading-5">
           {t("JSON 备份包含当前账号的对话、附件、项目指令和项目文件。导入会追加记录，原有数据保留。")}
+          {t("备份包含记忆和已锁定对话，不含 PIN 和用量记录。")}
         </p>
         <div className="flex flex-wrap gap-2">
           <input className="hidden" type="file" accept=".json,application/json" aria-label={t("选择对话备份")} ref={fileInput}
@@ -65,7 +70,7 @@ export default function DataSettings({ session, history, working, setWorking, on
               event.target.value = ""
               if (file) void transfer(file)
             }} />
-          <Button variant="outline" size="lg" disabled={busy || !history.hasThreads} onClick={() => transfer()}>
+          <Button variant="outline" size="lg" disabled={busy || !history.hasThreads && !list.length} onClick={() => transfer()}>
             <DownloadIcon />{t("导出全部对话")}
           </Button>
           <Button variant="outline" size="lg" disabled={busy} onClick={() => fileInput.current?.click()}>
@@ -81,6 +86,7 @@ export default function DataSettings({ session, history, working, setWorking, on
           <FileDownIcon />{t("导出当前对话为 Markdown")}
         </Button>
       </div>
+      <Suspense><PinSettings account={session.accountId} /></Suspense>
       <section className="min-w-0 py-4">
         <h3 className="mb-2 font-medium">{t("项目数据")}</h3>
         {projectError ? <p role="alert" className="text-destructive">{t("无法读取本机项目。")}</p> :

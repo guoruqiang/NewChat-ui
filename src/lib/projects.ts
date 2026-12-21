@@ -8,7 +8,7 @@ import { chatStore, prefixFor } from "./storage"
 
 export type ProjectFile = { name: string; text: string; fileId?: string; info?: DocumentInfo; fileSize?: number }
 export type ProjectDraftFile = ProjectFile & { original?: Original }
-export type Project = { id: string; name: string; instructions: string; files: ProjectFile[]; review?: boolean }
+export type Project = { id: string; name: string; instructions: string; files: ProjectFile[]; review?: boolean; pinned?: number }
 export const projectKey = (account: string) => prefixFor(account) + "projects"
 const changes = new EventTarget()
 export function refreshProjects(account: string) {
@@ -48,7 +48,7 @@ export function useProjectDirectory(account: string) {
       const current = ++version
       readProjects(account).then(list => {
         if (current === version) {
-          setProjects(list)
+          setProjects(list.sort((a, b) => (b.pinned ?? 0) - (a.pinned ?? 0)))
           setError(false)
         }
       }, () => { if (current === version) setError(true) })
@@ -65,6 +65,6 @@ export function useProjectDirectory(account: string) {
 
 export function useProjects() {
   const { projects, error } = useContext(ProjectContext)
-  const id = useAuiState(s => s.threads.threadItems.find(item => item.id === s.threads.mainThreadId)?.custom?.projectId)
-  return { projects, current: projects.find(p => p.id === id), error }
+  const custom = useAuiState(s => s.threads.threadItems.find(item => item.id === s.threads.mainThreadId)?.custom)
+  return { projects, current: custom?.locked ? undefined : projects.find(p => p.id === custom?.projectId), error }
 }

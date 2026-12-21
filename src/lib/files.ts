@@ -88,12 +88,14 @@ export type FileItem = {
 }
 
 export async function listFiles(account: string, projects: Project[]) {
-  const { threads } = await createChatStorage(account).list()
+  const { threads: all } = await createChatStorage(account).list()
+  const locked = new Set(all.filter(t => t.custom?.locked).map(t => t.remoteId))
+  const threads = all.filter(t => !t.custom?.locked)
   const originals = await listOriginals(account)
-  const files: FileItem[] = originals.map(original => ({
+  const files: FileItem[] = originals.filter(f => f.projects.length || !f.threads.length || f.threads.some(id => !locked.has(id))).map(original => ({
     name: original.name, original, addedAt: original.addedAt, generated: original.origin === "generated", sources: [
       ...original.projects.map(id => translate("项目「{name}」", { name: projects.find(p => p.id === id)?.name || translate("未命名") })),
-      ...original.threads.map(id => translate("对话「{name}」", { name: threads.find(t => t.remoteId === id)?.title || translate("未命名") })),
+      ...original.threads.filter(id => !locked.has(id)).map(id => translate("对话「{name}」", { name: threads.find(t => t.remoteId === id)?.title || translate("未命名") })),
     ],
   }))
   const byId = new Map(files.map(f => [f.original!.id, f]))

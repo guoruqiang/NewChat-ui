@@ -94,6 +94,7 @@ test.each(["离线", "退出", "换号", "主动停止", "删除", "清空"] as 
     if (reason === "清空") expect((await keys<string>(chatStore)).some(k => k.startsWith(prefixFor(account)))).toBe(false)
   } else {
     expect(result.state.phase).toBe(reason === "主动停止" ? "cancelled" : "interrupted")
+    expect(result.state.uncertain).toEqual(["model"])
     expect(await read()).toContain("前半部分")
     expect(await read()).not.toContain("sk-task-fixture")
   }
@@ -114,7 +115,9 @@ test("写入失败明确标记，仍保留内存结果，临时聊天完全不�
   const temp = await collectTask({ ...input, temporary: true })
   expect(temp.state.storageFailed).toBeUndefined()
   expect(temp.state.phase).toBe("completed")
-  expect(put).not.toHaveBeenCalled()
+  expect(put).toHaveBeenCalledExactlyOnceWith([
+    { day: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), model: "test", threadId: "", requests: 1, input: 0, output: 0, reasoning: 0 },
+  ], prefixFor(input.session.accountId) + "usage")
   expect(bodies).toHaveLength(3)
 })
 

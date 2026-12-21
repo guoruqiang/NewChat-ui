@@ -1,3 +1,4 @@
+import { parseUsage } from "@/features/usage/store"
 import { IncompleteResponse } from "./errors"
 import { ApiError, type ChatDelta, type ChatRequest } from "@/lib/types"
 import type { ImageEndpoints } from "./images"
@@ -88,7 +89,8 @@ function collect(calls: Map<number, FunctionCall>, fragments: ToolFragment[], st
   }
 }
 
-export async function* streamChatCompletions(options: ChatRequest, post: Post, search: Post, images?: ImageEndpoints): AsyncGenerator<ChatDelta> {
+export async function* streamChatCompletions(options: ChatRequest, post: Post, search: Post, images?: ImageEndpoints,
+  finishUsage?: () => Promise<void> | undefined): AsyncGenerator<ChatDelta> {
   const { model, signal, temperature, effort, task } = options
   const maxRounds = task?.rounds ?? chatRounds
   const tools = createToolRun(options, search, images)
@@ -97,7 +99,7 @@ export async function* streamChatCompletions(options: ChatRequest, post: Post, s
     signal.throwIfAborted()
     const params = task ? await task.before(round, messages, tools) : tools.parameters(round)
     const res = await post({
-      model, messages: tools.replay(messages), temperature, stream: true, store: false, reasoning_effort: effort, ...params,
+      model, messages: tools.replay(messages), temperature, stream: true, stream_options: { include_usage: true }, store: false, reasoning_effort: effort, ...params,
     })
     const calls = new Map<number, FunctionCall>()
     let text = ""
@@ -107,6 +109,8 @@ export async function* streamChatCompletions(options: ChatRequest, post: Post, s
     let emptyError: ApiError | undefined
     let usageError: ApiError | undefined
     for await (const { choice, interrupted, chunk } of choices(res, signal, task?.received)) {
+      const usage = parseUsage(chunk?.usage)
+      if (usage) yield { usage }
       const message = choice?.delta ?? choice?.message
       // 纯文字仍沿用原来的结束方式。只要出现调用，先前截断或过滤的结果就不能被 stop 覆盖。
       interruption ??= interrupted
@@ -132,6 +136,7 @@ export async function* streamChatCompletions(options: ChatRequest, post: Post, s
       reasoning += delta.reasoning ?? ""
       yield delta
     }
+    await finishUsage?.()
     if (signal.aborted) return
     const empty = !text.trim() && !reasoning.trim() && !(tools.hasImage && finish === "stop")
     const detail = emptyError ?? usageError

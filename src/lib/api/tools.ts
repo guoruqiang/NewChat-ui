@@ -100,6 +100,7 @@ export interface TaskDriver {
   before(round: number, input: object[], builtins: ToolRun): Promise<{ tools?: object[] }>
   execute(calls: FunctionCall[], builtins: ToolRun): Promise<Result[]>
   received(bytes: number): void
+  clearIdleTimer(): void
   review(): Promise<boolean>
 }
 

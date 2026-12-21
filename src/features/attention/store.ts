@@ -146,7 +146,7 @@ export function useInbox() {
   const list = useAttentionList()
   const items = useAuiState(s => s.threads.threadItems)
   const rows = list.flatMap(entry => {
-    const item = items.find(i => i.remoteId === entry.threadId && i.status === "regular")
+    const item = items.find(i => i.remoteId === entry.threadId && i.status === "regular" && !i.custom?.locked)
     return item ? [{ ...entry, title: item.title, id: item.id }] : []
   })
   return { list, rows, count: rows.filter(e => e.unread || e.state === "input").length }

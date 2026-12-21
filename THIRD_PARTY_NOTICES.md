@@ -2,6 +2,8 @@
 
 ## assistant-ui
 
+会话菜单、全文搜索与命令面板、记忆提示改自 @assistant-ui/react@0.15.42 标签的 elements/thread-list.aui.tsx、thread-search.tsx、conversation-search.tsx、command-palette.tsx 和 memory-chips.tsx，对应 src/components/assistant-ui/elements/thread-list.aui.tsx、src/components/layout/command-palette.tsx 与 src/features/memory/。
+
 输入框的资料与命令菜单、引用、用量环和追问建议改自 @assistant-ui/react@0.15.42 标签的 elements 下的 composer-trigger-popover.aui.tsx、directive-text.aui.tsx、directive-text.tsx、quote.aui.tsx、context-display.tsx、context-display.shared.tsx 和 follow-up-suggestions.aui.tsx。对应组件位于 src/components/assistant-ui/elements/。
 
 任务提醒列表的分组和行布局改自 @assistant-ui/react@0.15.42 标签的 elements/background-inbox.tsx，位于 src/features/attention/inbox.tsx。

@@ -145,3 +145,53 @@ test.each(["work", "code"])("旧备份只还原允许的模式 %s 并支持再�
   expect(threads[0].custom).not.toHaveProperty("arbitrary")
   expect(JSON.parse(await exportConversations(account)).conversations[0].custom).toEqual({ mode })
 })
+
+test("置顶锁定归档与记忆往返，重建来源并过滤 PIN、账号、用量和凭据", async () => {
+  const source = createChatStorage("organize")
+  const { remoteId } = await source.initialize("first")
+  const key = prefixFor("organize")
+  await source.updateCustom!(remoteId, { pinned: 300, locked: true, mode: "work", hash: "不保留", projectId: "p" })
+  await source.archive(remoteId)
+  await set(key + "messages:" + remoteId, JSON.stringify(conversation))
+  await set(key + "projects", [{ id: "p", name: "备份项目", instructions: "保留", pinned: 33, files: [] }])
+  await set(key + "memories", [{ id: "m", text: "内容 sk-private", created: 1, source: remoteId, hash: "不保留" }])
+  await set(key + "usage", [{ input: 777 }])
+  localStorage.setItem(key + "lock", "不保留")
+  const backup = await exportConversations("organize")
+  expect(backup).not.toMatch(/sk-private|777|不保留|hash|salt|remoteId/)
+  expect(backup).not.toContain(remoteId)
+  await importConversations("organize-restored", backup)
+  const [thread] = (await createChatStorage("organize-restored").list()).threads
+  expect(thread).toMatchObject({ status: "archived", custom: { pinned: 300, locked: true, mode: "work" } })
+  const [project] = await readProjects("organize-restored")
+  expect(project).toMatchObject({ review: true, pinned: 33, id: thread.custom?.projectId })
+  expect(await get(prefixFor("organize-restored") + "memories")).toMatchObject([
+    { source: thread.remoteId, text: "内容 [已隐藏]", created: 1 },
+  ])
+  for (const patch of [{ locked: 5 }, { pinned: -1 }]) {
+    const invalid = JSON.parse(backup)
+    Object.assign(invalid.conversations[0].custom, patch)
+    await expect(importConversations("bad-organize", JSON.stringify(invalid))).rejects.toThrow()
+  }
+  const invalid = JSON.parse(backup)
+  invalid.memories[0].source = "999"
+  await expect(importConversations("bad-organize", JSON.stringify(invalid))).rejects.toThrow()
+  expect(await get(prefixFor("bad-organize") + "memories")).toBeUndefined()
+})
+
+test("独立记忆可以备份，外部记忆必须复核，超限整批拒绝且不覆盖本机数据", async () => {
+  const key = prefixFor("only-memories") + "memories"
+  const memory = { id: "m", text: "本机偏好", created: 1, source: "deleted" }
+  await set(key, [memory])
+  const backup = JSON.parse(await exportConversations("only-memories"))
+  expect(backup.conversations).toEqual([])
+  expect(backup.memories).toEqual([{ ...memory, source: "-1" }])
+  backup.memories[0].review = false
+  await importConversations("review", JSON.stringify(backup))
+  expect(await get(prefixFor("review") + "memories")).toMatchObject([{ text: "本机偏好", review: true }])
+  backup.conversations = [conversation]
+  backup.memories = Array(100).fill(backup.memories[0])
+  await expect(importConversations("only-memories", JSON.stringify(backup))).rejects.toThrow(/超过 100 条/)
+  expect(await get(key)).toEqual([memory])
+  expect(await get(prefixFor("only-memories") + "threads")).toBeUndefined()
+})

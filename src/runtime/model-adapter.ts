@@ -1,3 +1,5 @@
+import { parseUsage, recordUsage } from "@/features/usage/store"
+import { onHistoryRemoval } from "@/lib/storage"
 import { report } from "@/features/attention/store"
 import { isPartialRevision, takeRevision } from "@/features/artifacts/grant"
 import { unavailable } from "@/features/artifacts/types"
@@ -9,7 +11,7 @@ import { getSession } from "@/lib/api/session"
 import { expireSession } from "@/features/auth/auth-store"
 import { requestWithKey } from "@/lib/api/http"
 import { modelCatalog } from "@/lib/model-catalog"
-import { getImageModel, requiredTools, searchMode, taskMode, toolOptions } from "@/lib/chat-options"
+import { featureEnabled, getImageModel, requiredTools, searchMode, taskMode, toolOptions } from "@/lib/chat-options"
 import { readProjects } from "@/lib/projects"
 import { supportsImages } from "@/features/attachments/models"
 import type { DocumentMeta } from "@/features/attachments/limits"
@@ -54,7 +56,7 @@ function editableImages(messages: readonly ThreadMessage[]) {
   return images
 }
 
-export function createModelAdapter(projectId?: () => unknown, getThreadId?: () => string): ChatModelAdapter {
+export function createModelAdapter(projectId?: () => unknown, getThreadId?: () => string, locked = () => false): ChatModelAdapter {
   const run: ChatModelAdapter["run"] = async function* ({
     messages, abortSignal, context, runConfig, unstable_threadId, unstable_assistantMessageId,
   }) {
@@ -82,12 +84,16 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       const selectedMode = runConfig.custom?.mode ? taskMode(runConfig.custom.mode) : undefined
       if ((runConfig.custom?.revision || isPartialRevision(messages, messages.length - 1)) &&
           (!revision || selectedMode !== "work")) throw new ApiError("server", unavailable)
-      const id = revision ? undefined : projectId?.()
-      const project = snapshot ? snapshot.project :
+      const id = revision || locked() ? undefined : projectId?.()
+      const saved = snapshot ? snapshot.project :
         id && session ? (await readProjects(session.accountId)).find(p => p.id === id) : undefined
+      const memory = !revision && threadId && !locked() && featureEnabled("memory")
+        ? await (await import("@/lib/memories")).readMemories(session.accountId) : []
       if (session !== getSession() || abortSignal.aborted) return
       const scope = revision ? messages.slice(-1) : messages
-      const history = contextHistory(scope, revision ? {} : settings, project, selectedMode)
+      const project = revision || locked() ? undefined : saved
+      const history = contextHistory(scope, revision ? {} : settings, project, selectedMode,
+        !locked() && featureEnabled("memory") ? memory : [])
       if (!supportsImages(model) && history.some(({ content }) => Array.isArray(content))) {
         throw new VisionRequiredError()
       }
@@ -100,6 +106,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
         onSearchMode: mode.setValue,
         editableImages: enabled.image_generation ? editableImages(selectedMode ? messages.slice(-1) : messages) : undefined,
         requiredTools: required,
+        threadId: threadId || undefined,
         searchId: unstable_threadId || messages[0]?.id,
         searchInput: enabled.web_search && !revision ? recentText(messages, settings.contextCount) : undefined,
         effort: enabled.reasoning && effort && reasoningEfforts.includes(effort) ? effort : undefined,
@@ -169,15 +176,25 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
 
 export const modelAdapter = createModelAdapter()
 
-type TextRequest = { session: Session; model: string; chat: boolean }
+export type TextRequest = { session: Session; model: string; chat: boolean; threadId?: string }
 
-export async function requestText({ session, model, chat }: TextRequest, prompt: string, failure: string, signal?: AbortSignal) {
+export async function requestText({ session, model, chat, threadId }: TextRequest, prompt: string, failure: string, signal?: AbortSignal) {
   const input = [{ role: "user", content: prompt }]
-  const response = await requestWithKey(session, chat ? "/v1/chat/completions" : "/v1/responses", {
-    method: "POST", signal, headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model, stream: false, store: false, ...chat ? { messages: input } : { input } }),
-  })
-  const data = await readJson(response)
+  signal?.throwIfAborted()
+  let active = true
+  const stop = onHistoryRemoval(session.accountId, undefined, () => { active = false })
+  let data
+  let response: Response
+  try {
+    response = await requestWithKey(session, chat ? "/v1/chat/completions" : "/v1/responses", {
+      method: "POST", signal, headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model, stream: false, store: false, ...chat ? { messages: input } : { input } }),
+    })
+    data = await readJson(response)
+  } finally {
+    stop()
+    if (active) await recordUsage(session, model, threadId, parseUsage(data?.usage))
+  }
   if (isCallFailure(data)) throw apiError(data, response.status)
   const content = Array.isArray(data?.output) && data.output.find((o: { type: string } | null) => o?.type === "message")?.content
   const text = chat ? data?.choices?.[0]?.message?.content :
@@ -189,7 +206,7 @@ export async function requestText({ session, model, chat }: TextRequest, prompt:
 }
 
 // 运行时安装适配器时也会为旧回答调用 generate。只有开启后启动的成功轮次可消费一次。
-export function createFollowUps() {
+export function createFollowUps(threadId?: () => string | undefined) {
   let pending: TextRequest | undefined
   return {
     start(model?: string) {
@@ -209,7 +226,7 @@ export function createFollowUps() {
       const adapter = createSuggestionAdapter({
         count: 3, maxMessages: 2, instructions: "给出 3 个简短的后续问题，每行一个",
         async complete({ prompt, signal }) {
-          const text = await requestText(run, prompt, "无法生成追问建议。", signal)
+          const text = await requestText({ ...run, threadId: threadId?.() }, prompt, "无法生成追问建议。", signal)
           return text.split("\n")
         },
       })

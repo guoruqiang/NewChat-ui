@@ -1,7 +1,9 @@
+import { recordUsage } from "@/features/usage/store";
+import { onHistoryRemoval } from "@/lib/storage";
 import { site } from "@/config/site";
 import { authStore, expireSession } from "@/features/auth/auth-store";
 import { readOAuthQuota } from "@/features/auth/oauth";
-import { ApiError, type ApiClient, type Balance, type Session } from "@/lib/types";
+import { ApiError, type ApiClient, type ChatDelta, type Balance, type Session } from "@/lib/types";
 import { isAbortError } from "./errors";
 import { listModels, readData, requestWithKey } from "./http";
 
@@ -35,9 +37,22 @@ export const apiClient: ApiClient = {
     if (signal.aborted) return;
     const session = authStore.getSession();
     if (!session) throw new ApiError("auth", "请先登录。");
+    let pending = false;
+    let usage: ChatDelta["usage"];
+    const stop = onHistoryRemoval(session.accountId, undefined, () => { pending = false });
+    function finish() {
+      if (!pending) return;
+      pending = false;
+      options.task?.clearIdleTimer();
+      return recordUsage(session!, options.model, options.threadId, usage);
+    }
     const post = (path: string) => (body: object) => withSession(async current => {
       signal.throwIfAborted();
       if (session !== current) throw new DOMException("会话已切换", "AbortError");
+      if (path === "/v1/responses" || path === "/v1/chat/completions") {
+        usage = undefined;
+        pending = true;
+      }
       const response = await requestWithKey(current, path, {
         method: "POST", signal,
         headers: body instanceof FormData ? undefined : { "Content-Type": "application/json" },
@@ -49,12 +64,12 @@ export const apiClient: ApiClient = {
     try {
       const search = post("/v1/alpha/search");
       const images = { generate: post("/v1/images/generations"), edit: post("/v1/images/edits") };
-      if (options.protocol === "chat") {
-        const { streamChatCompletions } = await import("./chat-completions");
-        yield* streamChatCompletions(options, post("/v1/chat/completions"), search, images);
-      } else {
-        const { streamResponses } = await import("./responses");
-        yield* streamResponses(options, post("/v1/responses"), search, images);
+      const stream = options.protocol === "chat"
+        ? (await import("./chat-completions")).streamChatCompletions(options, post("/v1/chat/completions"), search, images, finish)
+        : (await import("./responses")).streamResponses(options, post("/v1/responses"), search, images, finish);
+      for await (const delta of stream) {
+        if (delta.usage) usage = delta.usage;
+        yield delta;
       }
     } catch (error) {
       if (error instanceof ApiError && error.kind === "auth") throw error;
@@ -64,6 +79,9 @@ export const apiClient: ApiClient = {
         throw new ApiError("server", "无法访问 /v1/responses。请检查接口地址，或在「设置 → 模型」中将此模型的对话接口改为 /v1/chat/completions。", error.status, error.serverMessage);
       }
       throw error;
+    } finally {
+      stop();
+      await finish();
     }
   },
 

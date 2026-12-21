@@ -1,9 +1,10 @@
+import { memoryLimit, parseMemories, readMemories, validMemory, validText, type Memory } from "@/lib/memories"
 import { exportedArtifacts, importArtifacts } from "@/features/artifacts/backup"
 import { getSession } from "@/lib/api/session"
 import { readTask } from "./task-record"
 import { redactCredentials } from "@/runtime/tasks/redact"
 import { getMany, promisifyRequest } from "idb-keyval"
-import { chatStore, createChatStorage, prefixFor } from "@/lib/storage"
+import { chatStore, createChatStorage, memoryChanges, prefixFor } from "@/lib/storage"
 import { projectKey, readProjects, refreshProjects, type Project } from "@/lib/projects"
 import { checkSize, FileProblem, identify, listOriginals, readOriginal, storageError, withFiles, type Original } from "@/lib/files"
 import { fileOptions } from "./file-options"
@@ -94,6 +95,11 @@ function reference(value: Record<string, unknown>) {
   return value.fileId
 }
 
+function pin(value: unknown) {
+  check(value === undefined || typeof value === "number" && Number.isSafeInteger(value) && value > 0)
+  return value
+}
+
 // 只重建本站支持的消息和附件，保留父子关系与当前分支。外部备份不能指定存储键或写入系统提示词。
 function conversation(value: unknown) {
   record(value)
@@ -137,7 +143,11 @@ function conversation(value: unknown) {
   if (custom !== undefined) record(custom)
   const mode = custom?.mode
   check(mode === undefined || mode === "work" || mode === "code")
-  return { title, status, headId, messages, projectIndex, artifacts: value.artifacts, custom: mode ? { mode } : undefined }
+  const pinned = pin(custom?.pinned)
+  const locked = custom?.locked
+  check(locked === undefined || typeof locked === "boolean")
+  return { title, status, headId, messages, projectIndex, artifacts: value.artifacts,
+    custom: mode || pinned || locked ? { mode, pinned, locked } : undefined }
 }
 
 function projectFields(value: unknown) {
@@ -149,7 +159,7 @@ function projectFields(value: unknown) {
     check(typeof entry.name === "string" && typeof entry.text === "string")
     return { name: entry.name, text: entry.text, fileId: reference(entry), info: documentInfo(entry.info) }
   })
-  return { name, instructions, files }
+  return { name, instructions, files, pinned: pin(value.pinned) }
 }
 
 function encode(blob: Blob) {
@@ -169,6 +179,10 @@ export async function exportConversations(accountId: string, include = fileOptio
   const repositories = await getMany<string>(
     threads.map(thread => prefixFor(accountId) + "messages:" + thread.remoteId), chatStore,
   )
+  // 和项目、生成图片一样，来源只记录备份内的顺序。-1 表示原对话已删除。
+  const memories = (await readMemories(accountId)).map(item => ({
+    ...item, source: String(threads.findIndex(t => t.remoteId === item.source)),
+  }))
   const files = await exportedArtifacts(accountId)
   const conversations = await Promise.all(threads.map(async ({ title, status, custom, remoteId }, index) => {
     const data = JSON.parse(await loadScans(accountId, remoteId, repositories[index] ?? '{"messages":[]}'))
@@ -177,7 +191,7 @@ export async function exportConversations(accountId: string, include = fileOptio
       const { id, name, messageId, versions, copiedFrom, group, review } = file!
       return { id, name, messageId, versions, copiedFrom, group, review }
     })
-    return conversation({ custom: { mode: custom?.mode }, artifacts: attached.length ? attached : undefined, title: title ?? "", status, headId: data.headId, messages: data.messages,
+    return conversation({ custom, artifacts: attached.length ? attached : undefined, title: title ?? "", status, headId: data.headId, messages: data.messages,
       projectIndex: project < 0 ? undefined : project })
   }))
   const originals = []
@@ -197,7 +211,7 @@ export async function exportConversations(accountId: string, include = fileOptio
     }
   }
   // 已手动删除的原件不留下悬空引用。
-  return JSON.stringify({ format, conversations, projects: projects.map(projectFields),
+  return JSON.stringify({ format, conversations, memories: memories.length ? memories : undefined, projects: projects.map(projectFields),
     originals: include ? originals : undefined }, (key, value) => {
     if (key === "fileId" && !ids.has(value)) return undefined
     if ((key === "account" || key === "keyId") && value === "") return undefined
@@ -247,7 +261,9 @@ async function restore(accountId: string, text: string) {
   const projects: Project[] = (data.projects ?? []).map((value: unknown) => ({
     ...projectFields(value), id: crypto.randomUUID(), review: true,
   }))
-  check(data.conversations.length || projects.length)
+  check(data.memories === undefined || Array.isArray(data.memories))
+  if (data.memories && data.memories.length > 100) throw new BackupFormatError(memoryLimit)
+  check(data.conversations.length || projects.length || data.memories?.length)
   const prefix = prefixFor(accountId)
   const entries = data.conversations.map(conversation).map(({ title, status, messages, headId, projectIndex, artifacts, custom }) => {
     const date = messages.at(-1)?.message.createdAt
@@ -259,6 +275,15 @@ async function restore(accountId: string, text: string) {
       thread: { remoteId, title, status, custom: { ...custom, projectId, lastMessageAt: date ? Date.parse(date) : Date.now() } },
       messages, headId,
     }
+  })
+  const memories: Memory[] = (data.memories ?? []).map((item: unknown) => {
+    check(validMemory(item))
+    check(/^(?:-1|0|[1-9]\d*)$/.test(item.source))
+    const thread = entries[Number(item.source)]?.thread
+    check(thread || item.source === "-1")
+    const text = redactCredentials(item.text, getSession()?.apiKey)
+    check(validText(text))
+    return { id: crypto.randomUUID(), source: thread?.remoteId ?? crypto.randomUUID(), text, created: item.created, review: true }
   })
   const originals = await decodeOriginals(data.originals)
   // 编号和归属都由本机重建，不能用外部编号去关联已有文件。
@@ -284,6 +309,12 @@ async function restore(accountId: string, text: string) {
     const raw = await promisifyRequest<string | undefined>(store.get(key))
     const existing: unknown = JSON.parse(raw ?? "[]")
     check(Array.isArray(existing))
+    if (memories.length) {
+      const key = prefix + "memories"
+      const saved = parseMemories(await promisifyRequest(store.get(key)), getSession()?.apiKey)
+      if (saved.length + memories.length > 100) throw new BackupFormatError(memoryLimit)
+      store.put([...saved, ...memories], key)
+    }
     if (projects.length) {
       for (const project of projects) {
         project.files.forEach(restoreRef)
@@ -307,6 +338,7 @@ async function restore(accountId: string, text: string) {
     if (error instanceof FileProblem || error instanceof BackupFormatError) throw error
     throw new FileProblem(storageError)
   })
+  if (memories.length) memoryChanges.dispatchEvent(new Event(accountId))
   refreshProjects(accountId)
   return entries.length
 }

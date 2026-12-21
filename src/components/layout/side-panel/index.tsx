@@ -73,7 +73,7 @@ export default function SidePanel({ scope, target, close }: Props) {
       </Button>
     </div>
     <div className="min-h-0 space-y-6 overflow-y-auto px-4 pb-4 text-sm wrap-anywhere [&_h3]:mb-2 [&_h3]:font-medium">
-      {summary && <Summary />}
+      {summary && <Summary threadId={scope.temporary ? undefined : scope.threadId} />}
       {!!plan?.steps.length && <AgentPlan steps={plan.steps} running={plan.phase === "running"} />}
       {!!(agents.active.length + agents.done.length) && <section data-slot="subagent-list">
         <h3>{t("子智能体")}</h3>
@@ -116,7 +116,7 @@ export default function SidePanel({ scope, target, close }: Props) {
   </section>
 }
 
-function Summary() {
+function Summary({ threadId }: { threadId?: string }) {
   const t = useT()
   const aui = useAui()
   const messages = useAuiState(s => s.thread.messages)
@@ -143,7 +143,7 @@ function Summary() {
     setPending(true)
     setError("")
     try {
-      const result = await requestText({ session, model, chat }, prompt, "无法生成摘要。", controller.signal)
+      const result = await requestText({ session, model, chat, threadId }, prompt, "无法生成摘要。", controller.signal)
       if (controller.signal.aborted || getSession() !== session || aui.threads.getState().mainThreadId !== id ||
           !aui.thread.getState().messages.some(m => m.id === messageId)) return
       const item = aui.threads.item({ id })

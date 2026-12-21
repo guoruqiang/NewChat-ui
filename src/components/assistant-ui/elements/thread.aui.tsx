@@ -45,7 +45,7 @@ import { ComposerMenu } from "./composer-menu"
 import { ComposerMode } from "./chat-tools"
 import { ModelPicker } from "@/features/models/model-picker"
 import { useProjects } from "@/lib/projects"
-import { useSendWhileRunning } from "@/lib/chat-options"
+import { useFeature, useSendWhileRunning } from "@/lib/chat-options"
 import { getSession } from "@/lib/api/session"
 import { activeTask } from "@/runtime/tasks/active"
 import { ComposerQuote, DirectiveText, MessageQuote, SelectionToolbar } from "./quote"
@@ -57,6 +57,7 @@ import { TooltipIconButton } from "./tooltip-icon-button"
 import { useSwitchInput } from "./thread-switch"
 import { useRunningTask, stopCurrentTask } from "./task-controls"
 
+const MemoryNotice = lazy(() => import("@/features/memory/notice"))
 const FollowUps = lazy(() => import("./follow-ups"))
 const ComposerTriggers = lazy(() => import("./composer-trigger"))
 const MessageQueue = lazy(() => import("./message-queue"))
@@ -69,6 +70,8 @@ export function Thread(props: ThreadProps) {
 
 function ThreadContent({ signedIn, expired, temporary }: ThreadProps) {
   const t = useT()
+  const [memory] = useFeature("memory")
+  const locked = useAuiState(s => s.threads.threadItems.find(i => i.id === s.threads.mainThreadId)?.custom?.locked)
   const empty = useAuiState((s) => !s.thread.messages.length && (!s.thread.isLoading || s.threads.isLoading))
   const mobile = useMediaQuery("(max-width: 767px), (hover: none), (any-pointer: coarse)", {})
   return (
@@ -90,7 +93,7 @@ function ThreadContent({ signedIn, expired, temporary }: ThreadProps) {
               {({ message }) => {
                 if (message.composer.isEditing) return <EditComposer />
                 if (message.role === "user") return <UserMessage mobile={mobile} />
-                return <AssistantMessage />
+                return <AssistantMessage memory={memory && !temporary && !locked} />
               }}
             </ThreadPrimitive.Messages>
           </>
@@ -433,7 +436,7 @@ const EditComposer: FC = () => {
   )
 }
 
-const AssistantMessage: FC = () => (
+const AssistantMessage: FC<{ memory: boolean }> = ({ memory }) => (
   <MessagePrimitive.Root data-role="assistant" className="relative mx-auto flex w-full max-w-3xl flex-col">
     <div className="min-w-0 wrap-anywhere text-[#0d0d0d] dark:text-[#ececec]">
       <AssistantParts />
@@ -450,6 +453,7 @@ const AssistantMessage: FC = () => (
       </ActionBarPrimitive.Root>
       <BranchPicker className="ml-1" />
     </div>
+    {memory && <Suspense><MemoryNotice /></Suspense>}
     <AuiIf condition={s => s.message.isLast && !s.thread.isRunning &&
       s.thread.suggestions[0]?.custom?.messageId === s.message.id}>
       <Suspense><FollowUps /></Suspense>

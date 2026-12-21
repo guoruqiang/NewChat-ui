@@ -5,6 +5,8 @@ import {
 } from "@assistant-ui/core/react"
 import { createStore, del, get, promisifyRequest, set } from "idb-keyval"
 
+export const memoryChanges = new EventTarget()
+export const messageChanges = new EventTarget()
 export const historyErrors = new EventTarget()
 const removals = new EventTarget()
 
@@ -27,6 +29,7 @@ async function write(key: string, value?: string) {
       await writeMessages(match[1], match[2], value)
     } else if (value === undefined) await del(key, chatStore)
     else await set(key, value, chatStore)
+    if (match) messageChanges.dispatchEvent(new CustomEvent(match[1], { detail: match[2] }))
   } catch (error) {
     historyErrors.dispatchEvent(new Event("error"))
     throw error
@@ -67,5 +70,6 @@ export async function clearChatStorage(accountId: string): Promise<void> {
     store.delete(IDBKeyRange.bound(prefix, prefix + "\uffff"))
     return promisifyRequest(store.transaction)
   })
+  memoryChanges.dispatchEvent(new Event(accountId))
   forgetDrafts(accountId)
 }

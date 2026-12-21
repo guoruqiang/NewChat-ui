@@ -1,3 +1,4 @@
+import { watchLock } from "@/features/lock"
 import { useEffect } from "react"
 import { useAui, useAuiEvent, useAuiState, type ThreadRuntime } from "@assistant-ui/react"
 import { authStore, isSessionExpired } from "@/features/auth/auth-store"
@@ -23,6 +24,7 @@ export function ChatState({ thread, onExpired, account, temporary, onNavigate }:
   const { list, count } = useInbox()
   const [notify] = useFeature("notify")
 
+  useEffect(() => watchLock(account), [account])
   useEffect(() => startAttention(account), [account])
   useEffect(() => {
     const cleanups = list.map(({ threadId }) => onHistoryRemoval(account, threadId, () => forgetThread(account, threadId)))
@@ -41,7 +43,7 @@ export function ChatState({ thread, onExpired, account, temporary, onNavigate }:
   useEffect(() => onNotification(({ threadId: id, state }) => {
     const session = authStore.getSession()
     if (!notify || session?.accountId !== account || !("Notification" in window) || Notification.permission !== "granted") return
-    const find = () => aui.threads.getState().threadItems.find(i => i.remoteId === id && i.status === "regular")
+    const find = () => aui.threads.getState().threadItems.find(i => i.remoteId === id && i.status === "regular" && !i.custom?.locked)
     const item = find()
     if (!item) return
     const label = state === "input" ? "待你回复" : state === "failed" ? "失败" : "已完成"
@@ -69,6 +71,7 @@ export function ChatState({ thread, onExpired, account, temporary, onNavigate }:
     () =>
       authStore.subscribe(() => {
         if (!isSessionExpired()) return
+        if (aui.threads.item("main").getState().custom?.locked) return onExpired("")
         const { messages, isRunning } = aui.thread.getState()
         const draft = aui.composer.getState().text
         // 快速失败时，最后一条已是提问，运行状态可能还没刷新。

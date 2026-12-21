@@ -1,7 +1,9 @@
-import { createContext, useCallback, useContext, useEffect, useSyncExternalStore } from "react"
+import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore } from "react"
 import { useAui, useAuiState } from "@assistant-ui/react"
 import { site } from "@/config/site"
 import { modelParameters } from "@/config/models"
+import type { Memory } from "./memories"
+import { memoryChanges } from "./storage"
 import { getSession } from "./api/session"
 import { modelCatalog } from "./model-catalog"
 import type { ChatRequest, ChatTool, ModelInfo, TaskMode } from "./types"
@@ -40,7 +42,7 @@ export function abilities(model?: ModelInfo) {
   } as const
 }
 
-export const Options = createContext({ effort: "low", setEffort: (_value: string) => {} })
+export const Options = createContext({ temporary: false, effort: "low", setEffort: (_value: string) => {} })
 export const useEffort = () => useContext(Options)
 const noop = () => () => {}
 
@@ -181,7 +183,7 @@ export function useSendWhileRunning() {
     (next: string) => savePreference(key, next === "queue" ? next : "")] as const
 }
 
-const defaults = { autoOpen: true, summary: false, suggestions: false, notify: true, code: true, work: true, agents: true, office: true, unified: true }
+const defaults = { autoOpen: true, summary: false, memory: false, suggestions: false, notify: true, code: true, work: true, agents: true, office: true, unified: true }
 type Feature = keyof typeof defaults
 export const siteFeature = (name: Feature) => site.features[name]
 export function featureEnabled(name: Feature) {
@@ -191,6 +193,19 @@ export function featureEnabled(name: Feature) {
 export function useFeature(name: Feature) {
   const enabled = useSyncExternalStore(subscribe, () => featureEnabled(name))
   return [enabled, (next: boolean) => savePreference(storageKey("feature:" + name), next === defaults[name] ? "" : next ? "on" : "off")] as const
+}
+
+export function useMemories(account?: string) {
+  const [list, setList] = useState<Memory[]>([])
+  const [failed, fail] = useState(false)
+  useEffect(() => {
+    if (!account) return
+    const load = () => import("./memories").then(m => m.readMemories(account)).then(setList, () => fail(true))
+    void load()
+    memoryChanges.addEventListener(account, load)
+    return () => memoryChanges.removeEventListener(account, load)
+  }, [account])
+  return { list: account ? list : [], failed }
 }
 
 export function taskMode(value: unknown) {
