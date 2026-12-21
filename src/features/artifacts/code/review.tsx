@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { useAui } from "@assistant-ui/react"
 import { CanvasSplitHeader } from "@/components/assistant-ui/elements/canvas-split"
 import { Button } from "@/components/ui/button"
 import { downloadBlob } from "@/features/export/use-export-markdown"
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard"
 import { localLabel, useT } from "@/i18n"
+import { ownsSavedKey } from "@/features/auth/auth-store"
 import { getAccountId, getSession } from "@/lib/api/session"
 import { redactCredentials } from "@/runtime/tasks/redact"
+import { folderGrant, writable, writeFolder } from "@/features/workspace-folder/folder"
 import { generation, listen } from "../store"
 import { downloadDraft } from "../download"
 import type { Artifact, FileDecision, FileScope } from "../types"
@@ -35,7 +38,15 @@ export function Preview({ path, files }: { path: string; files: Artifact[] | str
 
 export default function Review({ file, scope, close }: { file: Artifact; scope: FileScope; close(): void }) {
   const t = useT()
+  const aui = useAui()
   const [files, setFiles] = useState<Artifact[]>([])
+  const [grant, setGrant] = useState<Awaited<ReturnType<typeof folderGrant>>>()
+  const [results, setResults] = useState<Awaited<ReturnType<typeof writeFolder>>>([])
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
   const [path, setPath] = useState(file.name)
   const [page, setPage] = useState("")
   const [diffPage, setDiffPage] = useState(0)
@@ -49,8 +60,9 @@ export default function Review({ file, scope, close }: { file: Artifact; scope: 
   const { isCopied, copyToClipboard } = useCopyToClipboard()
   useEffect(() => {
     let live = true
-    groupFiles({ account, threadId, temporary }, file.group!).then(next => {
-      if (live) setFiles(next)
+    const scope = { account, threadId, temporary }
+    Promise.all([groupFiles(scope, file.group!), window.showDirectoryPicker && folderGrant(scope, file.group!)]).then(([next, access]) => {
+      if (live) { setFiles(next); setGrant(access) }
     }, () => { if (live) setFailed("文件加载失败。") })
     return () => { live = false }
   }, [account, threadId, temporary, rev, retry, file.group])
@@ -68,6 +80,7 @@ export default function Review({ file, scope, close }: { file: Artifact; scope: 
     locked.current = true
     setBusy(true)
     setFailed("")
+    setResults([])
     try { await action() }
     catch (error) { setFailed(error instanceof Error && error.message === stale ? stale : "下载失败，请重试。") }
     finally { locked.current = false; setBusy(false) }
@@ -79,12 +92,41 @@ export default function Review({ file, scope, close }: { file: Artifact; scope: 
       setFiles(group => group.map(f => f.id === next.id ? next : f))
     })
   }
-  async function download(all: boolean) {
+  async function verified() {
     const latest = await groupFiles(scope, file.group!)
     if (files.length !== latest.length || files.some(f => !latest.some(item => item.id === f.id && item.version === f.version &&
-      item.review?.revision === f.review?.revision))) throw new Error(stale)
+      item.name === f.name && item.review?.decision === f.review?.decision && item.review?.revision === f.review?.revision))) throw new Error(stale)
+    return latest
+  }
+  async function download(all: boolean) {
+    const latest = await verified()
     const archive = await bundle(latest, !all)
     if (account === getAccountId()) downloadBlob(archive, t(all ? "代码副本" : "已接受的修改") + ".zip")
+  }
+  async function downloadPatch() {
+    const { patch } = await import("./patch")
+    const latest = await verified()
+    const parts = latest.filter(f => f.review?.decision === "kept").map(f => patch(f.name, f.versions[0].text, chosenText(f)))
+    const key = getSession()?.apiKey
+    if (parts.some(part => redactCredentials(part, key) !== part)) return setFailed("补丁包含密钥，已取消下载。")
+    if (getAccountId() === account) downloadBlob(new Blob(parts, { type: "text/plain" }), "changes.patch")
+  }
+  async function write() {
+    const session = getSession()
+    function active() {
+      if (!mounted.current || getSession() !== session || session?.accountId !== account || !ownsSavedKey(session)) return false
+      const item = aui.threads.item("main").getState()
+      return (item.remoteId ?? item.id) === threadId
+    }
+    if (!grant || !active()) { setFailed(stale); return }
+    try {
+      if (await grant.root.requestPermission({ mode: "readwrite" }) !== "granted") {
+        setFailed("未取得文件夹写入权限。")
+        return
+      }
+    } catch { setFailed("未取得文件夹写入权限。"); return }
+    const latest = await verified()
+    setResults(await writeFolder(scope, grant, latest, active))
   }
   return <div className="flex h-full min-h-0 flex-col" onKeyDown={e => {
     if (e.key === "Escape") {
@@ -92,7 +134,7 @@ export default function Review({ file, scope, close }: { file: Artifact; scope: 
       else close()
     }
   }}>
-    <CanvasSplitHeader title={path} version={current?.version ?? file.version} saved
+    <CanvasSplitHeader title={path} version={current?.version ?? file.version} saved="copy"
       onClose={close} onCopy={current && !outdated ? () => copyToClipboard(chosen) : undefined} />
     <div className="flex flex-wrap items-center gap-1 px-3 py-2 text-sm">
       <Button size="sm" variant={view === "diff" ? "secondary" : "ghost"} onClick={() => setView("diff")}>{t("显示差异")}</Button>
@@ -112,7 +154,7 @@ export default function Review({ file, scope, close }: { file: Artifact; scope: 
       </select>}
       {selected && !outdated && <Preview path={selected} files={files} />}
     </div> : <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 pb-3">
-      <FileTree nodes={nodes} selected={path} className="max-w-none" onChoose={next => {
+      <FileTree nodes={nodes} selected={path} className="max-h-[28dvh] max-w-none overflow-y-auto" onChoose={next => {
         setPath(next)
         setDiffPage(0)
         setFailed("")
@@ -132,11 +174,17 @@ export default function Review({ file, scope, close }: { file: Artifact; scope: 
         </div>
       </> : <pre className="overflow-x-auto rounded-xl border p-4 font-mono text-xs leading-relaxed">{chosen}</pre>}
     </div>}
+    {!!results.length && <div role="status" className="max-h-24 overflow-y-auto px-3 py-1 text-sm wrap-anywhere">
+      {results.map(result => <p key={result.name}>{result.name} · {t(result.status)}</p>)}
+    </div>}
     <div className="flex flex-wrap gap-1 border-t p-3">
       <Button size="sm" variant="outline" disabled={!current || outdated || busy} onClick={() => current && perform(() => downloadDraft(current, chosen))}>
         {t("下载当前文件")}
       </Button>
       <Button size="sm" variant="ghost" disabled={!current || outdated || busy} onClick={() => perform(() => download(true))}>{t("下载全部副本")}</Button>
+      <Button size="sm" variant="outline" disabled={!kept.length || outdated || busy} onClick={() => perform(downloadPatch)}>{t("下载补丁")}</Button>
+      {grant && kept.some(f => writable(grant, f)) && <Button size="sm" disabled={outdated || busy}
+        onClick={() => perform(write)}>{t("写回文件夹")}</Button>}
       <Button size="sm" disabled={!kept.length || outdated || busy} onClick={() => perform(() => download(false))}>{t("下载已接受的修改")}</Button>
     </div>
   </div>

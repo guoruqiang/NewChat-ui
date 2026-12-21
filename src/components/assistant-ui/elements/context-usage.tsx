@@ -5,9 +5,9 @@ import { TooltipIconButton } from "./tooltip-icon-button"
 const radius = (18 - 2.5) / 2
 const circumference = 2 * Math.PI * radius
 
-export function ContextUsage() {
+export function ContextUsage({ instructions }: { instructions?: string }) {
   const t = useT()
-  const { used, limit } = useContextUsage()
+  const { used, limit } = useContextUsage(instructions)
   const fraction = Math.min(used / limit, 1)
   return <TooltipIconButton type="button" side="top" tooltip={t("约 {used} / {limit} 字符", { used, limit })}
     data-slot="context-display-trigger" className="text-muted-foreground h-9 w-6 shrink-0 rounded-md p-0">

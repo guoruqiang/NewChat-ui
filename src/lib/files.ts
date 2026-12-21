@@ -379,6 +379,7 @@ export async function writeMessages(account: string, thread: string, value?: str
     if (value === undefined) {
       directory.store.delete(key)
       directory.removeArtifacts(thread)
+      directory.store.delete(prefixFor(account) + "folder:" + thread)
       const released = forgetDrafts(account, thread)
       for (const file of [...directory.files]) {
         if (released.has(file.id)) directory.prune(file)

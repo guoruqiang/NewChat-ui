@@ -15,7 +15,7 @@ import { Checkpoint } from "./checkpoint"
 import { isFileTool, TaskFiles } from "./files"
 import { holdTask, recoveryPrompt, restoreState, scopeError, scopeOf } from "./recovery"
 import { register } from "./active"
-import { askCodeUser, askUser, Interaction } from "./interaction"
+import { askCodeUser, askReviewUser, askUser, Interaction } from "./interaction"
 import { Driver } from "./driver"
 import { applyPlan, chartPrompt, citedReport, delegationRule, invalid, researchPrompt, updatePlan, workPrompt } from "./plan"
 import {
@@ -111,15 +111,19 @@ export class Task {
     }
     const files = new TaskFiles(this.input, state)
     const instructions = () => {
-      const prompt = this.agents ? [workPrompt, state.effort === "ultra" ? delegationRule.ultra : delegationRule.manual, delegation, "可分配资料编号 " + JSON.stringify(this.scheduler.catalog())].join("\n") : workPrompt
+      const prompt = this.agents ? [workPrompt, state.effort === "ultra" ? delegationRule.ultra : delegationRule.manual, delegation, "可分配资料编号 " + JSON.stringify(this.scheduler.catalog(files.folderOffset))].join("\n") : workPrompt
       const parts = [prompt, files.prompt()]
       if (state.preset === "research") parts.push(researchPrompt(this.agents))
-      if (state.mode === "work" && featureEnabled("widgets")) parts.push(chartPrompt)
+      if (!this.input.reviewDiff && state.mode === "work" && featureEnabled("widgets")) parts.push(chartPrompt)
       return { role: "system" as const, content: parts.join("\n") }
     }
     let restricted = false
+    let retained: object[] | undefined
+    const agents = this.agents ? agentTools : []
     const driver = new Driver(state, session, options, {
-      declarations: [updatePlan, state.mode === "code" ? askCodeUser : askUser, ...files.declarations, ...(this.agents ? agentTools : [])],
+      get declarations() {
+        return [updatePlan, files.readOnly ? askReviewUser : state.mode === "code" ? askCodeUser : askUser, ...files.declarations, ...agents]
+      },
       invoke: async (name, args, call) => name === updatePlan.name ? applyPlan(state, args)
         : name === askUser.name ? this.interaction.ask(args, call)
         : isFileTool(name) ? files.invoke(name, args)
@@ -136,19 +140,26 @@ export class Task {
         // 对两种协议都保留其已编码的本轮问题、用户助手设置、最近限制和确实完成的调用编号。
         const project = this.input.project
         // 撤销后可按原范围重新读取资料。再次限定时重新清理此后读入的内容。
-        if (!state.denied.includes("project")) restricted = false
-        const priorSources = project && !project.review || this.extra.some(p => p.type === "source") ||
+        if (restricted && !state.denied.includes("project")) {
+          wire[0] = instructions()
+          restricted = false
+        }
+        const priorSources = this.input.folder || project && !project.review || this.extra.some(p => p.type === "source") ||
           state.calls.some(c => c.name === "web_run" && c.phase === "completed")
         if (!restricted && priorSources && state.denied.includes("project")) {
-          const current = wire[request.messages.length]
-          if (!current || request.messages.at(-1)?.role !== "user") throw new ApiError("server", scopeError)
-          const settings = request.messages.flatMap((m, i) =>
-            m.role === "system" && !(i === 0 && m.content === project?.instructions) ? [wire[i + 1]] : [])
+          // 第一次裁剪后消息位置已改变。再次限定时仍保留原先的设置与本轮问题。
+          if (!retained) {
+            const current = wire[request.messages.length]
+            if (!current || request.messages.at(-1)?.role !== "user") throw new ApiError("server", scopeError)
+            retained = request.messages.flatMap((m, i) =>
+              m.role === "system" && !(i === 0 && m.content === project?.instructions) ? [wire[i + 1]] : [])
+            retained.push(current)
+          }
           const constraints = state.events.filter(e => e.kind === "supplement" || e.kind === "lift" || e.kind === "answer").map(e => e.text)
           const completed = state.calls.filter(c => c.phase === "completed").map(c => c.id)
           const content = "后续只采用本次附件。忽略此前项目资料和分析，按新范围核对。已完成的操作不要重复执行。\n" +
             JSON.stringify({ constraints, completed })
-          wire.splice(0, wire.length, instructions(), ...settings, current, { role: "user", content })
+          wire.splice(0, wire.length, instructions(), ...retained, { role: "user", content })
           this.interaction.instructions() // 补充要求已经随 constraints 带入本轮，不重复追加。
           restricted = true
         }
@@ -174,10 +185,17 @@ export class Task {
       state.scope = scope
       await this.check()
       state.phase = "running"
+      const system = instructions()
+      if (this.input.folder) {
+        const { bindFolder } = await import("@/features/workspace-folder/folder")
+        try { await bindFolder(state, state.id, this.input.folder, files.folderOffset) }
+        catch { throw new ApiError("server", "无法保存文件夹授权，请检查浏览器存储权限。") }
+        await this.check()
+      }
       const stream = apiClient.streamChat({
         ...options, signal: driver.signal, task: driver, searchId: state.id,
         threadId: this.input.temporary ? undefined : state.threadId,
-        messages: [instructions(), ...request.messages,
+        messages: [system, ...request.messages,
           ...(this.input.recovery ? [{ role: "user" as const, content: recoveryPrompt(state, this.input.recovery) }] : [])],
       })
       for await (const delta of stream) {

@@ -1,6 +1,7 @@
 import { defaultDirectiveFormatter, type ComposerState, type QueueItemState, type QuoteInfo, type RunConfig, type ThreadMessage, type ThreadRuntime, type ThreadUserMessage } from "@assistant-ui/react"
 import { getChatSettings } from "@/features/assistants/settings"
 import { countCharacters } from "@/features/attachments/limits"
+import type { Folder } from "@/features/workspace-folder/folder"
 import type { Project } from "@/lib/projects"
 import type { ChatSettings, TaskMode, WireMessage } from "@/lib/types"
 import { convertMessages } from "./convert-messages"
@@ -24,7 +25,7 @@ export function sameDraft(draft: Draft, next: Draft) {
 
 // assistant-ui 将同一次发送的 runConfig 传给适配器。快照只留在内存，不写入聊天记录。
 type Queued = { question: ThreadUserMessage; limit: number }
-type Snapshot = { settings: ChatSettings; project?: Project; model: string; queued?: Queued }
+type Snapshot = { folder?: Folder; settings: ChatSettings; project?: Project; model: string; queued?: Queued }
 const checked = new WeakMap<RunConfig, Snapshot>()
 
 export function rememberContext(config: RunConfig, snapshot: Snapshot) {
@@ -104,8 +105,8 @@ export function contextHistory(messages: readonly ThreadMessage[], settings: Cha
   return history
 }
 
-export function contextCharacters(history: readonly WireMessage[]) {
-  let count = 0
+export function contextCharacters(history: readonly WireMessage[], instructions = "") {
+  let count = countCharacters(instructions)
   for (const { content } of history) {
     if (typeof content === "string") count += countCharacters(content)
     else for (const part of content) if (part.type === "text") count += countCharacters(part.text)
@@ -115,7 +116,7 @@ export function contextCharacters(history: readonly WireMessage[]) {
 
 
 // 子任务只能引用本次明确分配的编号。路径、全局文件 ID 和其他对话历史都不是读取凭据。
-export function taskMaterials(messages: readonly ThreadMessage[], project?: Project) {
+export function taskMaterials(messages: readonly ThreadMessage[], project?: Project, folder?: Folder) {
   const items: { id: string; name: string; text: string; images: string[] }[] = []
   for (const file of messages.at(-1)?.attachments ?? []) {
     items.push({
@@ -126,6 +127,9 @@ export function taskMaterials(messages: readonly ThreadMessage[], project?: Proj
   }
   if (project && !project.review) for (const file of project.files) {
     items.push({ id: "F" + (items.length + 1), name: file.name, text: file.text, images: [] })
+  }
+  for (const { name, text } of folder?.files ?? []) {
+    items.push({ id: "F" + (items.length + 1), name, text, images: [] })
   }
   return items
 }

@@ -47,7 +47,7 @@ export class Scheduler {
     this.input = input
     this.state = state
     this.hooks = hooks
-    this.materials = taskMaterials(input.messages, input.project)
+    this.materials = taskMaterials(input.messages, input.project, input.folder)
     hooks.signal.addEventListener("abort", this.cancel, { once: true })
   }
 
@@ -66,8 +66,8 @@ export class Scheduler {
       : { agent_id: agent.id, status: "excluded", error: "资料已超出用户限定的范围，未采用此项结果。" }
   }
 
-  catalog() {
-    return this.materials.filter(m => this.permitted([m.id])).map(m => ({ id: m.id, name: m.name }))
+  catalog(end: number) {
+    return this.materials.slice(0, end).filter(m => this.permitted([m.id])).map(m => ({ id: m.id, name: m.name }))
   }
 
   async invoke(name: string, args: Values, call: Invocation): Promise<Outcome> {

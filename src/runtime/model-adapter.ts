@@ -76,7 +76,8 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
     const { reasoningEfforts, sendTemperature } = modelParameters(selected ?? undefined)
     const effort = typeof runConfig.custom?.effort === "string" ? runConfig.custom.effort : context.config?.reasoningEffort
     const required = requiredTools(runConfig.custom)
-    const preset = runConfig.custom?.preset === "research" && runConfig.custom.mode !== "code" ? "research" : undefined
+    const reviewDiff = messages.at(-1)?.metadata.custom.reviewDiff === true
+    const preset = !reviewDiff && runConfig.custom?.preset === "research" && runConfig.custom.mode !== "code" ? "research" : undefined
     if (preset && !required.includes("web_search")) required.push("web_search")
     try {
       if (!model) throw new ApiError("model", "请先选择可用模型。")
@@ -133,6 +134,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
         if (selected?.tools === false) throw new ApiError("server", "当前模型不支持任务工具，请切换模型或返回聊天。")
         const { runTask } = await import("./tasks/engine")
         yield* runTask({
+          reviewDiff, folder: !reviewDiff && selectedMode === "code" ? snapshot?.folder : undefined,
           mode: selectedMode, preset, ...grant, request, session, project, messages: scope, temporary: !projectId, persistent: !!getThreadId, recovery,
           threadId: unstable_threadId || getThreadId?.() || messages[0]?.id || crypto.randomUUID(),
           messageId: unstable_assistantMessageId || crypto.randomUUID(),

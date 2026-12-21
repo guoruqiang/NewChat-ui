@@ -153,6 +153,7 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary, p
   useEffect(() => {
     if (account && temporary) return () => {
       void import("@/features/artifacts/store").then(({ forgetTemporary }) => forgetTemporary({ account, threadId }))
+      void import("@/features/workspace-folder/folder").then(({ forgetFolder }) => forgetFolder({ account, threadId }))
     }
   }, [account, temporary, threadId])
   function openFile(next: OpenFile) {

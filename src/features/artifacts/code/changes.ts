@@ -9,7 +9,7 @@ export const partial = "文件内容不完整，请缩短后重新上传。"
 export type SourceFile = { id: string; name: string; text: string }
 export type Changes = { files: SourceFile[]; messageId: string; group: string }
 
-export function selectedSources(messages: readonly ThreadMessage[]) {
+export function selectedSources(messages: readonly ThreadMessage[], local?: SourceFile[]) {
   const files: SourceFile[] = []
   const seen = new Set<string>()
   for (const [index, attachment] of (messages.at(-1)?.attachments ?? []).entries()) {
@@ -25,7 +25,13 @@ export function selectedSources(messages: readonly ThreadMessage[]) {
     validateText(text)
     files.push({ id: "F" + (index + 1), name, text })
   }
-  if (!files.length) throw new Error(missing)
+  for (const file of local ?? []) {
+    if (fileKind(file.name) !== "code") continue
+    if (seen.has(file.name.toLowerCase())) throw new Error(nameTaken)
+    seen.add(file.name.toLowerCase())
+    files.push(file)
+  }
+  if (!files.length && !local) throw new Error(missing)
   return files
 }
 

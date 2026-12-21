@@ -29,6 +29,8 @@ export type TaskEvent = {
   callId?: string; stepId?: string; text?: string; scope?: string
 }
 export type TaskInput = {
+  reviewDiff?: boolean
+  folder?: import("@/features/workspace-folder/folder").Folder
   preset?: "research"
   target?: ArtifactRef
   revision?: Revision
@@ -38,6 +40,7 @@ export type TaskInput = {
   messages: readonly ThreadMessage[]; project?: Project; temporary: boolean
 }
 export type TaskState = {
+  folder?: boolean
   preset?: "research"
   id: string; mode: TaskMode; account: string; keyId: string; threadId: string; messageId: string
   parentId: string; projectId?: string; files: string[]; model: string; effort?: string; protocol: "chat" | "responses"
@@ -56,7 +59,7 @@ export function initialState(input: TaskInput): TaskState {
   const started = Date.now()
   return {
     id: crypto.randomUUID(), mode, target: input.target, temporary: input.temporary, messageId, threadId, started,
-    preset: input.preset, partial: !!input.revision,
+    preset: input.preset, partial: !!input.revision, folder: input.folder ? true : undefined,
     account: session.accountId, keyId: session.keyId ?? session.accountId, projectId: project?.id,
     parentId: messages.at(-1)?.id ?? "",
     files: [

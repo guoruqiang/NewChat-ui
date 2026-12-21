@@ -7,6 +7,7 @@ import type { Scheduler } from "./scheduler"
 
 const scopes = ["question", "web_search", "image_generation", "write_file", "delegate", "operation"]
 const codeScopes = scopes.map(s => s === "write_file" ? "propose_change" : s)
+const reviewScopes = scopes.filter(s => s !== "write_file")
 const ask = (options: string[]) => defineTool("request_user_input",
   "需要真实选择或授权时暂停主任务，先询问再行动。question 为要用户回答的问题，options 为备选项，可空。scope 指待授权操作或普通问题 question。收到拒绝后不得执行对应操作。", {
     question: { type: "string" }, options: { type: "array", items: { type: "string" } },
@@ -15,6 +16,7 @@ const ask = (options: string[]) => defineTool("request_user_input",
 
 export const askUser = ask(scopes)
 export const askCodeUser = ask(codeScopes)
+export const askReviewUser = ask(reviewScopes)
 
 export type Decision = { id: string; question: string; options: string[]; scope: string }
 
@@ -154,7 +156,7 @@ export class Interaction {
   async ask(args: Values, call: Invocation) {
     const { question, options = [], scope = "operation" } = args
     if (this.decision || typeof question !== "string" || !question.trim() || question.length > 2000 ||
-        typeof scope !== "string" || !(this.state.mode === "code" ? codeScopes : scopes).includes(scope) || !Array.isArray(options) || options.length > 8 ||
+        typeof scope !== "string" || !(this.input.reviewDiff ? reviewScopes : this.state.mode === "code" ? codeScopes : scopes).includes(scope) || !Array.isArray(options) || options.length > 8 ||
         !options.every(item => typeof item === "string" && !!item.trim() && item.length <= 300)) return invalid()
     this.signal.throwIfAborted()
     this.state.question = { id: call.id, question, options, scope }

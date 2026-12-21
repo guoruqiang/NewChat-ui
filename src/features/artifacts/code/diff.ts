@@ -5,24 +5,11 @@ import type { FileTreeNode } from "./file-tree"
 const lines = (s: string) => s ? s.split("\n") : []
 
 // 先去除共同首尾，再在有限规模的中段求最长公共子序列。超出预算的中段按整段替换展示。
-const pageSize = 400
-export function diff(before: string, after: string, page = 0) {
-  const a = lines(before)
-  const b = lines(after)
+export function walkDiff(a: string[], b: string[], push: (kind: DiffLine["kind"], text: string) => void) {
   let start = 0
   let end = 0
   while (start < Math.min(a.length, b.length) && a[start] === b[start]) start++
   while (end < Math.min(a.length, b.length) - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++
-  let additions = 0
-  let deletions = 0
-  const result: DiffLine[] = []
-  let total = 0
-  const offset = page * pageSize
-  const push = (kind: DiffLine["kind"], text: string) => {
-    if (total++ >= offset && result.length < pageSize) result.push({ kind, text })
-    if (kind === "added") additions++
-    if (kind === "removed") deletions++
-  }
   for (const line of a.slice(Math.max(0, start - 3), start)) push("context", line)
   const left = a.length - start - end
   const right = b.length - start - end
@@ -50,6 +37,24 @@ export function diff(before: string, after: string, page = 0) {
   for (let i = 0; i < Math.min(3, end); i++) push("context", a[a.length - end + i])
   const first = Math.max(1, start - 2)
   const range = `@@ -${first},${left + Math.min(3, start) + Math.min(3, end)} +${first},${right + Math.min(3, start) + Math.min(3, end)} @@`
+  return { first, range }
+}
+
+const pageSize = 400
+export function diff(before: string, after: string, page = 0) {
+  const a = lines(before)
+  const b = lines(after)
+  let additions = 0
+  let deletions = 0
+  const result: DiffLine[] = []
+  let total = 0
+  const offset = page * pageSize
+  const push = (kind: DiffLine["kind"], text: string) => {
+    if (total++ >= offset && result.length < pageSize) result.push({ kind, text })
+    if (kind === "added") additions++
+    if (kind === "removed") deletions++
+  }
+  const { range } = walkDiff(a, b, push)
   return { lines: result, pages: Math.max(1, Math.ceil(total / pageSize)), range, additions, deletions }
 }
 

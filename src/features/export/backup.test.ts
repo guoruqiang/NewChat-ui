@@ -79,6 +79,22 @@ test("导入局部修订只保留禁止重发的标记，不恢复选区和授�
   expect(exported).not.toHaveProperty("runConfig")
 })
 
+test("审查补丁往返只保留用户消息中的只读标记，不恢复目录或运行授权", async () => {
+  const custom = { reviewDiff: true, folder: { group: "旧授权" }, mode: "code" }
+  const messages = [
+    { parentId: null, message: { ...user, metadata: { custom } }, runConfig: { custom } },
+    { parentId: "q", message: { ...answer, id: "a", metadata: { custom } } },
+    { parentId: "a", message: { ...user, id: "q2", metadata: { custom: { reviewDiff: "true" } } } },
+  ]
+  const data = { format: "new-api-chat/1", conversations: [{ ...conversation, messages, headId: "q2" }] }
+  await importConversations("review", JSON.stringify(data))
+  const restored = JSON.parse(await exportConversations("review")).conversations[0].messages
+  expect(restored[0].message.metadata.custom).toEqual({ reviewDiff: true })
+  expect(restored[0]).not.toHaveProperty("runConfig")
+  expect(restored[1].message.metadata.custom).toEqual({})
+  expect(restored[2].message.metadata.custom).toEqual({})
+})
+
 test("项目和空项目随备份重建，来源、图片和工具结果保留，导入的指令需要用户审核", async () => {
   const data = JSON.stringify({ format: "new-api-chat/1", projects: [
     { name: "论文", instructions: "列出提纲", files: [{ name: "样本", text: "三个样本" }] },

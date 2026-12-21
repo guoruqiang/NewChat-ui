@@ -1,6 +1,7 @@
+import type { useFolder } from "@/features/workspace-folder/entry"
 import { useT } from "@/i18n"
 import { useRef } from "react"
-import { BotIcon, PaperclipIcon, PencilIcon, PlusIcon, SlidersHorizontalIcon } from "lucide-react"
+import { BotIcon, FolderIcon, FileTextIcon, PaperclipIcon, PencilIcon, PlusIcon, SlidersHorizontalIcon } from "lucide-react"
 import { useLogin } from "@/components/layout/login-context"
 import {
   DropdownMenu,
@@ -16,7 +17,7 @@ import { useComposerFilePicker } from "./attachment.aui"
 import { TooltipIconButton } from "./tooltip-icon-button"
 import { ModeItems, ToolItems } from "./chat-tools"
 
-export function ComposerMenu({ signedIn }: { signedIn: boolean }) {
+export function ComposerMenu({ signedIn, workspace }: { signedIn: boolean; workspace?: ReturnType<typeof useFolder> }) {
   const t = useT()
   const login = useLogin()
   const upload = useComposerFilePicker()
@@ -56,7 +57,16 @@ export function ComposerMenu({ signedIn }: { signedIn: boolean }) {
             <PaperclipIcon />{upload.label}
           </DropdownMenuItem>
         </DropdownMenuGroup>
-        {signedIn && <><ModeItems /><ToolItems /></>}
+        {signedIn && <ModeItems />}
+        {signedIn && workspace?.enabled && <DropdownMenuGroup>
+          <DropdownMenuItem disabled={workspace.running || workspace.busy} onClick={workspace.open}>
+            <FolderIcon />{t("打开文件夹")}
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={workspace.running || workspace.busy} onClick={workspace.review}>
+            <FileTextIcon />{t("审查改动")}
+          </DropdownMenuItem>
+        </DropdownMenuGroup>}
+        {signedIn && <ToolItems />}
         <DropdownMenuGroup>
           <DropdownMenuItem onClick={() => show("assistants")}>
             <BotIcon />{t("选择助手")}

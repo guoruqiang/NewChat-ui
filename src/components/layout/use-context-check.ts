@@ -1,8 +1,9 @@
 import { createContext, useContext, type SyntheticEvent } from "react"
-import { useAui, useAuiState, type ThreadMessage } from "@assistant-ui/react"
+import { useAui, useAuiState, type ThreadMessage, type ThreadUserMessage } from "@assistant-ui/react"
 import { userText } from "@/app/chat-errors"
 import { defaultContextLimit } from "@/config/models"
 import { isPartialRevision } from "@/features/artifacts/grant"
+import type { Folder } from "@/features/workspace-folder/folder"
 import type { Memory } from "@/lib/memories"
 import { getSession } from "@/lib/api/session"
 import { featureEnabled, modelEffort, requiredTools, runMode, taskMode, useCurrentModel, useEffort, useFeature, useMemories, useTaskMode } from "@/lib/chat-options"
@@ -22,7 +23,7 @@ export function useContextMemories() {
   return useMemories(memory && !temporary && !locked ? getSession()?.accountId : undefined).list
 }
 
-export function useContextUsage() {
+export function useContextUsage(instructions?: string) {
   const messages = useAuiState(s => s.thread.messages)
   const draft = useAuiState(s => s.composer)
   const { current } = useProjects()
@@ -30,7 +31,7 @@ export function useContextUsage() {
   const list = useContextMemories()
   const limit = useCurrentModel()?.contextLimit ?? defaultContextLimit
   const history = contextHistory([...messages, ...queuedQuestions(draft.queue), draftMessage(draft)], contextSettings(false), current, research ? "work" : selected, list)
-  return { used: contextCharacters(history), limit }
+  return { used: contextCharacters(history, instructions), limit }
 }
 
 // 在 assistant-ui 清空输入框、追加消息或切换分支之前检查。取消时无需回滚历史或附件。
@@ -38,7 +39,9 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
   const aui = useAui()
   const notify = useContext(ConfirmContext)
   const { effort, temporary } = useEffort()
-  return async (event: SyntheticEvent) => {
+  return async (event: SyntheticEvent, { folder, review, signal, onSent }: {
+    folder?: Folder; review?: ThreadUserMessage; signal?: AbortSignal; onSent?(): void
+  } = {}) => {
     event.preventDefault()
     const session = getSession()
     const model = aui.modelContext.getState().modelName
@@ -52,12 +55,12 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
     const draft = composer.getState()
     const last = messages.at(-1)
     const draftResearch = (action === "send" || queue) && draft.runConfig.custom?.preset === "research"
-    const restored = last?.role === "assistant" && last.id === draft.runConfig.custom?.restoredMessage &&
+    const restored = !review && !folder && last?.role === "assistant" && last.id === draft.runConfig.custom?.restoredMessage &&
       !!draft.text && !draft.attachments.length && !draft.quote && draft.text === userText(messages)
     const target = queue ? undefined : action !== "send" ? aui.message.getState() : restored && capabilities.reload ? last : undefined
     if (target && isPartialRevision(messages, target.index)) return
     const reload = target?.role === "assistant" ? target : undefined
-    if (!(reload ? capabilities.reload : draft.canSend)) return
+    if (!review && !(reload ? capabilities.reload : draft.canSend)) return
     // 输入框原样发送只借用原问题和附件，按当前可见的选择运行。
     const previous = action === "send" ? undefined : reload ?? (target && messages[target.index + 1])
     const original = previous?.role === "assistant" ? previous.metadata.custom : undefined
@@ -69,10 +72,11 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
     // 备份导入只保留只读展示数据。仅本站该轮助手元数据可恢复研究，不从任务正文推断授权。
     const research = requested !== "code" && (draftResearch || original?.preset === "research")
     const selected = research ? taskMode("work") : requested
+    if ((review || folder) && selected !== "code") return
 
     // 读取项目和等待确认期间，用户可能已经切换会话、修改输入或重新选择模型。
     function current() {
-      if (getSession() !== session || aui.threads.getState().mainThreadId !== threadId ||
+      if (signal?.aborted || getSession() !== session || aui.threads.getState().mainThreadId !== threadId ||
           aui.modelContext.getState().modelName !== model ||
           aui.threads.item("main").getState().custom?.locked !== locked ||
           aui.threads.item("main").getState().custom?.mode !== mode ||
@@ -82,7 +86,7 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
       if (queue && !thread.messages.at(-1)?.content.some(part =>
         part.type === "data" && part.name === "task" && !(part.data as TaskState).ended)) return false
       const next = composer.getState()
-      return (reload || next.canSend) && sameDraft(draft, next)
+      return (review || reload || next.canSend) && sameDraft(draft, next)
     }
     let project: Project | undefined
     let memories: Memory[] = []
@@ -105,23 +109,27 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
       if (!current()) return
     }
     const history: ThreadMessage[] = messages.slice(0, target?.index)
-    const question = draftMessage(draft)
+    const question = review ?? draftMessage(draft)
     if (queue) history.push(...queuedQuestions(draft.queue))
     if (!reload) history.push(question)
     const recentOnly = action === "recent"
     const settings = contextSettings(recentOnly)
     const limit = info?.contextLimit ?? defaultContextLimit
-    const count = contextCharacters(contextHistory(history, settings, project, selected, memories))
+    const count = contextCharacters(contextHistory(history, settings, project, selected, memories), folder?.instructions)
 
     const send = () => {
       if (!current()) return
       // 编辑器会继承主输入框的配置。编辑、重试和重新生成都不能拿走新草稿的必用工具。
       const source = action === "send" ? draft.runConfig.custom : reload?.metadata.custom
-      const custom = reload || action === "edit"
+      const custom = review ? {} : reload || action === "edit"
         ? { recentOnly, requiredTools: requiredTools(source) } : draft.runConfig.custom
       const runConfig = { custom: { ...custom, preset: research ? "research" : undefined, mode: selected, effort: level?.id } }
-      rememberContext(runConfig, { settings, project, model, queued: queue ? { question, limit } : undefined })
-      if (reload) {
+      rememberContext(runConfig, { settings, project, model, folder, queued: queue ? { question, limit } : undefined })
+      if (review) {
+        const { content, metadata, attachments } = review
+        aui.thread.append({ role: "user", content, metadata, attachments, runConfig })
+        onSent?.()
+      } else if (reload) {
         if (restored && reload.id === last?.id && action !== "reload") composer.setText("")
         // 原样发送走 reload，无法触发普通发送时清空必用工具的 composer.send 事件。
         if (action === "send") {

@@ -50,7 +50,7 @@ export function CanvasSplitHeader({
 }: Omit<ComponentProps<"div">, "children" | "title"> & {
   title: string;
   version: number;
-  saved: boolean;
+  saved: boolean | "copy";
   onCopy?: () => void;
   onClose?: () => void;
 }) {
@@ -83,7 +83,7 @@ export function CanvasSplitHeader({
         {saved ? (
           <span className="flex items-center gap-1">
             <CheckIcon className="size-3" />
-            {t("已保存")}
+            {t(saved === "copy" ? "副本已保存" : "已保存")}
           </span>
         ) : (
           t("编辑中")

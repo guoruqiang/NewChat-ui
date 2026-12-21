@@ -64,13 +64,13 @@ function Items({ label, empty, attach }: {
   </ComposerPrimitive.TriggerPopoverItems>
 }
 
-export default function ComposerTriggers({ mention, loading, onLoading }: {
-  mention: boolean; loading: boolean; onLoading(value: boolean): void
+export default function ComposerTriggers({ mention, loading, onLoading, review }: {
+  mention: boolean; loading: boolean; onLoading(value: boolean): void; review?(): void
 }) {
   const t = useT()
   const aui = useAui()
   const { enabled, choose } = useTools()
-  const { canToggleCode, toggleCode, canResearch, toggleResearch, searchLabel } = useTaskMode()
+  const { selected, running, canToggleCode, toggleCode, canResearch, toggleResearch, searchLabel } = useTaskMode()
   const { current, projects } = useProjects()
   const locked = useAuiState(s => s.threads.threadItems.find(i => i.id === s.threads.mainThreadId)?.custom?.locked)
   const attachments = useAuiState(s => s.composer.attachments)
@@ -111,6 +111,7 @@ export default function ComposerTriggers({ mention, loading, onLoading }: {
   const pages = useContext(PageContext)
   const commands: Unstable_SlashCommand[] = []
   if (canToggleCode) commands.push({ id: "code", description: t("编程"), execute: toggleCode })
+  if (review && selected === "code" && !running) commands.push({ id: "review", description: t("审查改动"), execute: review })
   if (enabled.web_search) commands.push({ id: "search", description: t("搜索网页"), execute: () => choose("web_search") })
   if (enabled.image_generation) commands.push({ id: "image", description: t("创建图像"), execute: () => choose("image_generation") })
   if (canResearch) commands.push({ id: "research", description: t("深度研究") + " · " + t(searchLabel), execute: toggleResearch })

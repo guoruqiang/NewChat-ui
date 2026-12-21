@@ -1,3 +1,4 @@
+import { useFolder } from "@/features/workspace-folder/entry"
 import { PageContext } from "@/features/pages/context"
 import { useT } from "@/i18n"
 import { isPartialRevision } from "@/features/artifacts/grant"
@@ -62,6 +63,7 @@ import { useRunningTask, stopCurrentTask } from "./task-controls"
 
 const MemoryNotice = lazy(() => import("@/features/memory/notice"))
 const FollowUps = lazy(() => import("./follow-ups"))
+const FolderSelection = lazy(() => import("@/features/workspace-folder/selection"))
 const ComposerTriggers = lazy(() => import("./composer-trigger"))
 const MessageQueue = lazy(() => import("./message-queue"))
 
@@ -152,6 +154,7 @@ function EmptyState({ signedIn, expired, temporary }: ThreadProps) {
 function Composer({ signedIn }: { signedIn: boolean }) {
   const t = useT()
   const aui = useAui()
+  const workspace = useFolder()
   const check = useContextCheck("send")
   const enqueue = useContextCheck("queue")
   const [primary] = useSendWhileRunning()
@@ -171,7 +174,7 @@ function Composer({ signedIn }: { signedIn: boolean }) {
   const { inputProps, deferSubmit } = useSwitchInput(input)
   useAuiEvent("composer.attachmentAdd", () => input.current?.focus({ preventScroll: true }))
   const attachmentBlocked = useAttachmentBlocked()
-  const modelReady = useAuiState((s) => !!s.modelContext.modelName) && !attachmentBlocked && !adding
+  const modelReady = useAuiState((s) => !!s.modelContext.modelName) && !attachmentBlocked && !adding && !workspace.busy
   // 回车走表单，发送按钮直接调用 composer。原样重发失败的提问时，复用原消息与附件。
   function beforeSend(event: React.SyntheticEvent) {
     if (deferSubmit(event)) return
@@ -198,7 +201,7 @@ function Composer({ signedIn }: { signedIn: boolean }) {
       if (!signedIn && aui.composer.getState().text.trim()) login()
       return
     }
-    check(event)
+    check(event, { folder: workspace.folder, signal: workspace.signal })
   }
   return (
     <ComposerPrimitive.AttachmentDropzone asChild>
@@ -207,14 +210,16 @@ function Composer({ signedIn }: { signedIn: boolean }) {
         className="chat-composer group/composer relative flex w-full flex-col rounded-[28px] border border-[#e5e5e5] bg-white px-2 py-2 focus-within:border-[#d0d0d0] data-[dragging=true]:border-dashed data-[dragging=true]:border-foreground/60 dark:border-transparent dark:bg-[#212121] dark:focus-within:border-transparent"
       >
         {signedIn && !composing && (mention || command || adding) && <Suspense>
-          <ComposerTriggers key={thread} mention={mention} loading={adding} onLoading={setAdding} />
+          <ComposerTriggers key={thread} review={workspace.review} mention={mention} loading={adding} onLoading={setAdding} />
         </Suspense>}
         {(task || queued) && <Suspense><MessageQueue task={task} disabled={!modelReady} primary={primary} /></Suspense>}
         <ComposerQuote />
         <ComposerAttachments />
+        {workspace.enabled && (workspace.busy || workspace.error || workspace.folder || workspace.reviewing) &&
+          <Suspense><FolderSelection {...workspace} /></Suspense>}
         {signedIn && <ComposerMode />}
         <div className="flex items-end gap-1 max-[420px]:gap-0">
-          <ComposerMenu signedIn={signedIn} />
+          <ComposerMenu signedIn={signedIn} workspace={workspace} />
           <ComposerPrimitive.Input
             {...inputProps}
             ref={input}
@@ -243,7 +248,7 @@ function Composer({ signedIn }: { signedIn: boolean }) {
             className="max-h-52 min-h-9 min-w-28 flex-1 resize-none bg-transparent py-1.5 pr-2 pl-1 text-base text-[#0d0d0d] outline-none placeholder:text-[#8e8e8e] dark:text-[#ececec]"
           />
           <div className="flex min-w-0 shrink items-center gap-1 max-[420px]:gap-0">
-            {signedIn && <ContextUsage />}
+            {signedIn && <ContextUsage instructions={workspace.folder?.instructions} />}
             <ModelPicker signedIn={signedIn} />
             <ComposerPrimaryAction signedIn={signedIn} modelReady={modelReady} beforeSend={beforeSend} />
           </div>

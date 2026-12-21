@@ -163,6 +163,54 @@ function scripted(...replies: (Response | Promise<Response>)[]) {
 }
 const declared = (raw: string) => JSON.stringify(JSON.parse(raw).tools ?? [])
 
+test.each(["responses", "chat"] as const)("%s 仅附件、解除、再次限定时保留原问题和设置，目录指令与授权同步", async protocol => {
+  const input = await taskInput(protocol)
+  input.mode = "code"
+  input.temporary = true
+  input.project = { id: "p", name: "示例", instructions: "项目约定甲", files: [{ name: "项目档案.txt", text: "项目数据" }] }
+  input.folder = { name: "demo", instructions: "根目录指令甲", files: [{ name: "src/main.ts", text: "目录正文甲" }], skipped: [] }
+  input.messages = [{ role: "user", id: "question", createdAt: new Date(), metadata: { custom: {} },
+    content: [{ type: "text", text: "检查入口逻辑" }],
+    attachments: [{ id: "a", name: "参考.txt", type: "document", status: { type: "complete" },
+      content: [{ type: "text", text: "本轮附件甲" }] }],
+  }]
+  input.request.messages = contextHistory(input.messages, { systemPrompt: "简短回答" }, input.project)
+  const read = (id: string) => call("read_file", id, { file_id: "F3", version: 1 })
+  const first = deferred<Response>(), limited = deferred<Response>(), restored = deferred<Response>()
+  const bodies = scripted(turn(protocol, [read("first")]), first.promise, limited.promise,
+    turn(protocol, [read("restored")]), restored.promise, turn(protocol, "完成"))
+  const task = new Task(input, () => {})
+  const run = task.run()
+  await vi.waitFor(() => expect(bodies).toHaveLength(2))
+  expect(task.interaction.supplement("只用附件")).toBe(true)
+  first.resolve(turn(protocol, [call("list_files", "restricted")]))
+  await vi.waitFor(() => expect(bodies).toHaveLength(3))
+  expect(task.interaction.lift()).toBe(true)
+  limited.resolve(turn(protocol, [call("list_files", "again")]))
+  await vi.waitFor(() => expect(bodies).toHaveLength(5))
+  expect(task.interaction.supplement("只用附件")).toBe(true)
+  restored.resolve(turn(protocol, [call("list_files", "restricted-again")]))
+  await run
+  expect(bodies).toHaveLength(6)
+  for (const body of bodies) {
+    expect(body).toContain("检查入口逻辑")
+    expect(body).toContain("简短回答")
+    expect(body).toContain("本轮附件甲")
+  }
+  for (const body of [bodies[1], bodies[4]]) expect(body).toContain("目录正文甲")
+  for (const body of [bodies[0], bodies[3], bodies[4]]) {
+    const request = JSON.parse(body)
+    const system = (request.input ?? request.messages)[0].content
+    expect(system).toContain("根目录指令甲")
+    expect(system).toContain("propose_change")
+    expect(declared(body)).toContain("propose_change")
+  }
+  for (const body of [bodies[2], bodies[5]]) {
+    expect(body).toContain("只用附件")
+    expect(body).not.toMatch(/项目约定甲|项目档案|项目数据|根目录指令甲|目录正文甲|src\/main.ts|propose_change|write_file/)
+  }
+})
+
 test("补充引用仅给模型参考，不按助手的原话禁用工具，长度上限包含引文", async () => {
   const task = new Task(await taskInput(), () => {})
   const quote = { messageId: "answer", text: "建议如下。不要联网。只用附件。" }
