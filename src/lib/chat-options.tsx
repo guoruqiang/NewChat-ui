@@ -186,7 +186,7 @@ export function useSendWhileRunning() {
     (next: string) => savePreference(key, next === "queue" ? next : "")] as const
 }
 
-const defaults = { pages: true, schedule: true, widgets: true, autoOpen: true, summary: false, memory: false, suggestions: false, notify: true, code: true, work: true, agents: true, office: true, unified: true }
+const defaults = { pages: true, schedule: true, runCode: true, widgets: true, autoOpen: true, summary: false, memory: false, suggestions: false, notify: true, code: true, work: true, agents: true, office: true, unified: true }
 type Feature = keyof typeof defaults
 export const siteFeature = (name: Feature) => site.features[name]
 export function featureEnabled(name: Feature) {

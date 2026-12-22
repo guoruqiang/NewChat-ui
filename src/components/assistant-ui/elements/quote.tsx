@@ -1,4 +1,4 @@
-import { ComposerPrimitive, MessagePrimitive, SelectionToolbarPrimitive, type TextMessagePartComponent } from "@assistant-ui/react"
+import { ComposerPrimitive, MessagePrimitive, SelectionToolbarPrimitive, useAuiState, type TextMessagePartComponent } from "@assistant-ui/react"
 import type { ComponentProps } from "react"
 import { XIcon } from "lucide-react"
 import { useT } from "@/i18n"
@@ -48,7 +48,7 @@ export function MessageQuote() {
 
 export const DirectiveText: TextMessagePartComponent = ({ text }) => (
   <span className="whitespace-pre-wrap">
-    {fileSegments(text).map((part, index) => {
+    {useAuiState(s => s.message.metadata.custom.runOutput === true) ? text : fileSegments(text).map((part, index) => {
       if (typeof part === "string") return part
       return <span key={index} data-slot="directive-text-chip"
         className="aui-directive-chip rounded-md bg-current/10 px-1.5 py-0.5 text-[13px] leading-none">@{part.label}</span>

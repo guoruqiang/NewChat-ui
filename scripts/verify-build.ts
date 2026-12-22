@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs"
 import path from "node:path"
 import { gzipSync } from "node:zlib"
-import type { Plugin, Rolldown } from "vite"
+import { transformWithOxc, type Plugin, type Rolldown } from "vite"
 import { readPublicConfig } from "./public-config.ts"
 
 const libraries = ["katex", "shiki", "react-shiki", "beautiful-mermaid", "pdfjs-dist", "mammoth", "jszip", "parse5"]
+const pyodide = ["pyodide.mjs", "pyodide.asm.mjs", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"]
 const limit = 450_000 // 与 Vite 体积报告一致，1 kB = 1000 字节。
 type Script = Pick<Rolldown.OutputChunk, "fileName" | "code" | "isEntry" | "imports">
 
@@ -58,6 +60,8 @@ export function checkLazyModules(chunks: Pick<Rolldown.OutputChunk, "fileName" |
     ...features.map(feature => "src/" + feature),
   ]
   const missing = new Set(expected)
+  // Pyodide 以静态文件分发，不要求出现在打包模块中。
+  expected.push("node_modules/pyodide/")
   for (const chunk of chunks) {
     for (const id of chunk.moduleIds) {
       const name = id.replaceAll("\\", "/")
@@ -74,10 +78,29 @@ export function checkLazyModules(chunks: Pick<Rolldown.OutputChunk, "fileName" |
 // 同时检查模块清单，防止按需加载的库被内联进入口或公共依赖。
 export const verifyBuild: Plugin = {
   name: "verify-content-build",
-  apply: "build",
   enforce: "post",
+  configureServer(server) {
+    // 开发模式默认注入的 /@vite/client 不能在不透明来源的 Worker 中加载。
+    server.middlewares.use("/runner-worker.js", (_req, res, next) => {
+      const source = path.resolve(import.meta.dirname, "../src/features/runner/worker.ts")
+      transformWithOxc(readFileSync(source, "utf8"), source)
+        .then(({ code }) => res.writeHead(200, { "Content-Type": "application/javascript" }).end(code), next)
+    })
+    server.middlewares.use("/pyodide", (req, res, next) => {
+      const name = req.url!.slice(1)
+      if (!pyodide.includes(name)) return next()
+      const type = name.endsWith(".wasm") ? "application/wasm" : name.endsWith(".mjs") ? "application/javascript" :
+        name.endsWith(".json") ? "application/json" : "application/zip"
+      res.writeHead(200, { "Content-Type": type }).end(readFileSync(new URL(import.meta.resolve("pyodide/" + name))))
+    })
+  },
   buildStart() {
+    if (this.environment.config.command !== "build") return
     readPublicConfig(path.resolve(import.meta.dirname, "../public/config.json"))
+    for (const name of pyodide) {
+      const source = readFileSync(new URL(import.meta.resolve("pyodide/" + name)))
+      this.emitFile({ type: "asset", fileName: "pyodide/" + name, source })
+    }
   },
   generateBundle: {
     order: "post",
@@ -87,6 +110,9 @@ export const verifyBuild: Plugin = {
       const { initial, bytes } = checkInitialScripts(chunks)
       this.info(`首屏 JS gzip 后 ${(bytes / 1000).toFixed(2)} kB，上限 ${limit / 1000} kB。`)
       checkLazyModules(chunks, initial)
+      for (const name of pyodide) {
+        if (!bundle["pyodide/" + name]) throw new Error(`构建结果中未找到 pyodide/${name}。`)
+      }
     },
   },
 }

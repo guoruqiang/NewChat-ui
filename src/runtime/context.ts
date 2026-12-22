@@ -81,11 +81,13 @@ export function quotedText(text: string, quote?: QuoteInfo) {
 export function contextHistory(messages: readonly ThreadMessage[], settings: ChatSettings, project?: Project, task?: TaskMode,
   memories: { text: string; review?: boolean }[] = []) {
   const confirmed = memories.filter(m => !m.review)
+  const runOutput = messages.at(-1)?.metadata.custom.runOutput === true
   const history = convertMessages(messages.map((message, index) => {
     if (message.role !== "user") return message
     const quote = message.metadata.custom.quote as QuoteInfo | undefined
-    // 工作和编程的附件授权只覆盖本轮，估算与发送保持一致。
-    const attachments = task && index < messages.length - 1 ? [] : message.attachments
+    // 任务和运行结果续问均不重发旧附件，估算与发送保持一致。
+    const attachments = (task || runOutput) && index < messages.length - 1 ? [] : message.attachments
+    if (message.metadata.custom.runOutput === true) return { ...message, attachments }
     const content = message.content.map((part, i) => {
       if (part.type !== "text") return part
       return { ...part, text: quotedText(part.text, i === 0 ? quote : undefined) }

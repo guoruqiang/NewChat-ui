@@ -112,6 +112,7 @@ function GeneralSettings() {
   const [pages, setPages] = useFeature("pages")
   const [schedule, setSchedule] = useFeature("schedule")
   const [scheduleError, setScheduleError] = useState(false)
+  const [runCode, setRunCode] = useFeature("runCode")
   const [widgets, setWidgets] = useFeature("widgets")
   const [autoOpen, setAutoOpen] = useFeature("autoOpen")
   const [summary, setSummary] = useFeature("summary")
@@ -152,6 +153,8 @@ function GeneralSettings() {
           try { setSchedule(value === "on"); setScheduleError(false) } catch { setScheduleError(true) }
         }} />}
       {scheduleError && <p role="alert">{t("设置保存失败，请检查本机存储权限和可用空间。")}</p>}
+      {siteFeature("runCode") && <Choice label={t("在浏览器中运行代码")} value={runCode ? "on" : "off"}
+        choices={{ on: t("开启"), off: t("停用") }} onChange={value => setRunCode(value === "on")} />}
       {siteFeature("widgets") && <Choice label={t("图表和交互小工具")} value={widgets ? "on" : "off"}
         choices={{ on: t("开启"), off: t("停用") }} onChange={value => setWidgets(value === "on")} />}
       {siteFeature("autoOpen") && <Choice label={t("自动打开成果")} value={autoOpen ? "on" : "off"}

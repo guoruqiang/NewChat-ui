@@ -81,11 +81,10 @@ export function AssistantParts() {
               return <span className="animate-pulse motion-reduce:animate-none" aria-label={t("正在回复")}>●</span>
             }
             const text = visibleText(part.text)
-            const interactive = complete && /html-widget/i.test(text)
             return <div data-answer>
-              {text === part.text ? <MarkdownText interactive={interactive} /> :
+              {text === part.text ? <MarkdownText interactive={complete} /> :
                 <TextMessagePartProvider text={text} isRunning={part.status.type === "running"}>
-                  <MarkdownText interactive={interactive} />
+                  <MarkdownText interactive={complete} />
                 </TextMessagePartProvider>}
             </div>
           }

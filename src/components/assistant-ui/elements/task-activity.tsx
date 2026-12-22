@@ -1,11 +1,13 @@
 import { ResearchReport } from "@/features/research/report"
 import { ArtifactCards } from "@/features/artifacts/cards"
-import { useContext, useState } from "react"
+import { lazy, Suspense, useContext, useState } from "react"
 import { SidePanelContext } from "@/components/layout/artifact-context"
 import { useAui, useAuiState } from "@assistant-ui/react"
 import { countLabel, number, translate, useT, type Phrase } from "@/i18n"
 import { activity } from "@/i18n/notices"
 import type { TaskState } from "@/runtime/tasks/state"
+import { readResult } from "@/features/runner/result"
+import { unavailable } from "@/features/runner/fallback"
 import { RunActivity, type RunActivityEntry } from "./run-activity"
 import { AgentPlan, phases, stepProgress } from "./agent-plan"
 import { AgentStatus } from "./agent-status.aui"
@@ -15,7 +17,9 @@ import { getSession } from "@/lib/api/session"
 import TaskRecovery from "./task-recovery"
 import { stopCurrentTask } from "./task-controls"
 
+const TerminalBlock = lazy(() => import("./terminal-block").catch(unavailable))
 const labels = {
+  run_code: "运行代码",
   request_user_input: "向你提问", spawn_agent: "分派任务", send_input: "补充指令", wait_agent: "等待结果", close_agent: "停止子任务",
   propose_change: "提出修改", list_files: "查看文件列表", read_file: "读取文件", write_file: "保存成果",
   update_plan: "更新计划", calculate: "计算器", count_text: "字数统计", web_run: "搜索网页",
@@ -63,6 +67,8 @@ export default function TaskActivity({ data }: { data: unknown }) {
   const running = phase === "running"
   const completed = steps.filter(s => s.phase === "completed").length
   const entries: RunActivityEntry[] = []
+  const attempted = calls.some(c => c.name === "run_code")
+  let ran = false
   if (steps.length) entries.push({ id: "plan", kind: "commentary", label: "", content: task.preset === "research"
     ? <ResearchReport steps={steps} running={running} progress={chapters(completed, steps.length)} />
     : <AgentPlan steps={steps} running={running} /> })
@@ -89,11 +95,16 @@ export default function TaskActivity({ data }: { data: unknown }) {
     const call = calls.find(c => c.id === event.callId)
     if (!call || ["spawn_agent", "wait_agent", "request_user_input"].includes(call.name) && call.phase !== "failed") continue
     const name = Object.hasOwn(labels, call.name) ? t(labels[call.name as keyof typeof labels]) : call.name
+    const result = call.name === "run_code" && call.output ? readResult(call.output, getSession()?.apiKey) : undefined
+    if (result && result.exitCode !== null) ran = true
     entries.push({ id, kind: "tool", label: "", content:
       <div className="flex min-w-0 flex-col gap-1">
         <span>{name} · {t(phases[call.phase])}</span>
         {call.reusedFrom && <span className="text-xs">{t("已使用保存的结果")}</span>}
-        {call.output && call.name !== "wait_agent" && <p className="text-muted-foreground max-h-44 overflow-auto whitespace-pre-wrap text-xs">{activity(call.output)}</p>}
+        {result ? <Suspense><TerminalBlock result={result} /></Suspense> :
+          call.output && call.name !== "wait_agent" && <p className="text-muted-foreground max-h-44 overflow-auto whitespace-pre-wrap text-xs">
+            {call.name === "run_code" && (task.readOnly || call.phase === "completed") ? t("运行记录无效，无法显示。") : activity(call.output)}
+          </p>}
       </div>,
     })
   }
@@ -117,7 +128,10 @@ export default function TaskActivity({ data }: { data: unknown }) {
       {live && task.question && <ApprovalCard key={task.question.id} taskId={task.id} question={task.question} />}
       {live && <TaskControls task={task} />}
     </>}>
-    {task.mode === "code" && <p className="text-muted-foreground text-xs">{t("代码和测试均未运行。")}</p>}
+    {attempted && task.readOnly ? <p className="text-muted-foreground text-xs">{t("导入的运行记录，未在本机执行。")}</p> :
+      task.mode === "code" && (ran || !attempted && !!task.ended) && <p className="text-muted-foreground text-xs">
+        {t(ran ? "已运行代码片段，未验证整个项目。" : "本次任务中，代码和测试均未运行。")}
+      </p>}
     {!!task.artifacts?.length && <ArtifactCards files={task.artifacts} code={task.mode === "code"} temporary={task.temporary} />}
   </RunActivity>
 }

@@ -21,6 +21,7 @@
     "readAloud": false,
     "pages": true,
     "schedule": true,
+    "runCode": true,
     "widgets": true,
     "autoOpen": true,
     "summary": true,

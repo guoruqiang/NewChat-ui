@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { useAui } from "@assistant-ui/react"
 import { CanvasSplitHeader } from "@/components/assistant-ui/elements/canvas-split"
+import { ContextConfirm } from "@/components/layout/context-confirm"
+import { unavailable } from "@/features/runner/fallback"
 import { Button } from "@/components/ui/button"
 import { downloadBlob } from "@/features/export/use-export-markdown"
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard"
@@ -9,6 +11,7 @@ import { ownsSavedKey } from "@/features/auth/auth-store"
 import { getAccountId, getSession } from "@/lib/api/session"
 import { redactCredentials } from "@/runtime/tasks/redact"
 import { folderGrant, writable, writeFolder } from "@/features/workspace-folder/folder"
+import { useFeature } from "@/lib/chat-options"
 import { generation, listen } from "../store"
 import { downloadDraft } from "../download"
 import type { Artifact, FileDecision, FileScope } from "../types"
@@ -16,6 +19,8 @@ import { bundle, chosenText, decide, groupFiles, stale } from "./changes"
 import { tree } from "./diff"
 import { FileTree } from "./file-tree"
 import { ReviewableDiff } from "./reviewable-diff"
+
+const CodeRunner = lazy(() => import("@/components/assistant-ui/elements/code-runner").catch(unavailable))
 
 export function Preview({ path, files }: { path: string; files: Artifact[] | string }) {
   const t = useT()
@@ -39,6 +44,7 @@ export function Preview({ path, files }: { path: string; files: Artifact[] | str
 export default function Review({ file, scope, close }: { file: Artifact; scope: FileScope; close(): void }) {
   const t = useT()
   const aui = useAui()
+  const [runCode] = useFeature("runCode")
   const [files, setFiles] = useState<Artifact[]>([])
   const [grant, setGrant] = useState<Awaited<ReturnType<typeof folderGrant>>>()
   const [results, setResults] = useState<Awaited<ReturnType<typeof writeFolder>>>([])
@@ -142,7 +148,14 @@ export default function Review({ file, scope, close }: { file: Artifact; scope: 
       {!!html.length && <Button size="sm" variant={view === "preview" ? "secondary" : "ghost"} disabled={outdated}
         onClick={() => setView("preview")}>{t("静态预览")}</Button>}
     </div>
-    <p className="text-muted-foreground px-4 pb-2 text-xs">{t("代码和测试均未运行。")}{isCopied && " · " + t("已复制")}</p>
+    {runCode && current && !outdated && view !== "preview" && /\.(py|js)$/i.test(path)
+      ? <div className="min-h-0 max-h-[36dvh] overflow-y-auto px-3 pb-2"><Suspense>
+        <ContextConfirm key={current.id + ":" + current.review!.revision}>
+          <CodeRunner language={/\.py$/i.test(path) ? "python" : "javascript"} code={chosen} file />
+        </ContextConfirm>
+      </Suspense></div>
+      : <p className="text-muted-foreground px-4 pb-2 text-xs">{t("代码和测试均未运行。")}</p>}
+    {isCopied && <span className="text-muted-foreground px-4 pb-2 text-xs">{t("已复制")}</span>}
     {(failed || outdated) && <div className="flex items-center gap-2 px-4 pb-2 text-sm">
       <p role="alert">{localLabel(outdated ? stale : failed)}</p>
       {!outdated && <Button size="sm" variant="outline" onClick={() => { refresh(i => i + 1); setFailed("") }}>{t("重试")}</Button>}

@@ -48,6 +48,7 @@ function parseFeatures(value: unknown = {}) {
     // 以下能力由站点统一控制，默认开启。关闭后用户设置中不再出现对应开关，已保存的成果仍可阅读。
     pages: flag("pages", true),
     schedule: flag("schedule", true),
+    runCode: flag("runCode", true),
     widgets: flag("widgets", true),
     autoOpen: flag("autoOpen", true),
     summary: flag("summary", true),

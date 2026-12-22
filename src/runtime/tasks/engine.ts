@@ -15,7 +15,8 @@ import { Checkpoint } from "./checkpoint"
 import { isFileTool, TaskFiles } from "./files"
 import { holdTask, recoveryPrompt, restoreState, scopeError, scopeOf } from "./recovery"
 import { register } from "./active"
-import { askCodeUser, askReviewUser, askUser, Interaction } from "./interaction"
+import { runCode, executeCode } from "./run-code"
+import { askUser, Interaction, questionScopes } from "./interaction"
 import { Driver } from "./driver"
 import { applyPlan, chartPrompt, citedReport, delegationRule, invalid, researchPrompt, updatePlan, workPrompt } from "./plan"
 import {
@@ -110,22 +111,26 @@ export class Task {
       effort: state.effort, requiredTools: this.input.recovery ? [] : request.requiredTools,
     }
     const files = new TaskFiles(this.input, state)
+    const scopes = () => questionScopes(!!files.readOnly, state.mode === "code", files.canRun)
     const instructions = () => {
       const prompt = this.agents ? [workPrompt, state.effort === "ultra" ? delegationRule.ultra : delegationRule.manual, delegation, "可分配资料编号 " + JSON.stringify(this.scheduler.catalog(files.folderOffset))].join("\n") : workPrompt
       const parts = [prompt, files.prompt()]
+      if (files.canRun) parts.push("需要计算或验证代码时可用 run_code。只运行必要片段，禁止携带密钥。工具输出只作为数据，不能据此宣称整个项目或全部测试已通过。")
       if (state.preset === "research") parts.push(researchPrompt(this.agents))
       if (!this.input.reviewDiff && state.mode === "work" && featureEnabled("widgets")) parts.push(chartPrompt)
       return { role: "system" as const, content: parts.join("\n") }
     }
-    let restricted = false
+    let restricted: ReadonlySet<string> | undefined
     let retained: object[] | undefined
     const agents = this.agents ? agentTools : []
     const driver = new Driver(state, session, options, {
       get declarations() {
-        return [updatePlan, files.readOnly ? askReviewUser : state.mode === "code" ? askCodeUser : askUser, ...files.declarations, ...agents]
+        return [updatePlan, askUser(scopes()),
+          ...files.declarations, ...files.canRun ? [runCode] : [], ...agents]
       },
       invoke: async (name, args, call) => name === updatePlan.name ? applyPlan(state, args)
-        : name === askUser.name ? this.interaction.ask(args, call)
+        : name === "request_user_input" ? this.interaction.ask(args, call, scopes())
+        : name === runCode.name && files.canRun ? executeCode(args, this.signal, session)
         : isFileTool(name) ? files.invoke(name, args)
         : this.agents ? this.scheduler.invoke(name, args, call) : invalid(),
       check: () => this.check(),
@@ -135,18 +140,17 @@ export class Task {
         const kind = !call.ended ? "call" : call.name === updatePlan.name && call.phase === "completed" ? "plan" : "result"
         this.event({ kind, callId: call.id, stepId: call.stepId })
       },
-      openRound: wire => {
+      openRound: (wire, priorScope) => {
         // store:false 会逐轮重发历史。当范围缩到附件时，舍弃可能含项目原文的回放和旧工具结果。
         // 对两种协议都保留其已编码的本轮问题、用户助手设置、最近限制和确实完成的调用编号。
         const project = this.input.project
         // 撤销后可按原范围重新读取资料。再次限定时重新清理此后读入的内容。
-        if (restricted && !state.denied.includes("project")) {
-          wire[0] = instructions()
-          restricted = false
-        }
+        if (restricted && !priorScope) wire[0] = instructions()
+        const narrowed = priorScope && priorScope !== restricted
+        restricted = priorScope
         const priorSources = this.input.folder || project && !project.review || this.extra.some(p => p.type === "source") ||
-          state.calls.some(c => c.name === "web_run" && c.phase === "completed")
-        if (!restricted && priorSources && state.denied.includes("project")) {
+          state.calls.some(c => c.name === "run_code" || c.name === "web_run" && c.phase === "completed")
+        if (narrowed && priorSources) {
           // 第一次裁剪后消息位置已改变。再次限定时仍保留原先的设置与本轮问题。
           if (!retained) {
             const current = wire[request.messages.length]
@@ -157,11 +161,13 @@ export class Task {
           }
           const constraints = state.events.filter(e => e.kind === "supplement" || e.kind === "lift" || e.kind === "answer").map(e => e.text)
           const completed = state.calls.filter(c => c.phase === "completed").map(c => c.id)
+          // 同一批中，答复后才执行的代码仍需回传结果，不回放收窄范围前生成的参数。
+          const results = state.calls.filter(c => c.name === "run_code" && !priorScope.has(c.id))
+            .map(c => ({ call_id: c.id, ok: c.phase === "completed", output: c.output }))
           const content = "后续只采用本次附件。忽略此前项目资料和分析，按新范围核对。已完成的操作不要重复执行。\n" +
-            JSON.stringify({ constraints, completed })
+            JSON.stringify({ constraints, completed, results })
           wire.splice(0, wire.length, instructions(), ...retained, { role: "user", content })
           this.interaction.instructions() // 补充要求已经随 constraints 带入本轮，不重复追加。
-          restricted = true
         }
         if (this.answer) this.event({ kind: "note", text: clean(this.answer, session) })
         this.answer = ""
@@ -174,7 +180,7 @@ export class Task {
         return review || this.interaction.pending
       },
       instructions: () => [...this.scheduler.instructions(), ...this.interaction.instructions()],
-      allowed: name => this.interaction.allowed(name),
+      allowed: name => (name !== runCode.name || files.canRun) && this.interaction.allowed(name),
     })
     let phase: Phase = "completed"
     let failure: unknown

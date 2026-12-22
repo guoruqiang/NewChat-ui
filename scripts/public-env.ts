@@ -52,6 +52,7 @@ export function readPublicEnv(env: Record<string, string | undefined>) {
     CHAT_DICTATION: "dictation", CHAT_VOICE_MODE: "voiceMode", CHAT_READ_ALOUD: "readAloud",
     CHAT_PAGES: "pages",
     CHAT_SCHEDULE: "schedule",
+    CHAT_RUN_CODE: "runCode",
     CHAT_WIDGETS: "widgets",
     CHAT_AUTO_OPEN: "autoOpen",
     CHAT_SUMMARY: "summary",

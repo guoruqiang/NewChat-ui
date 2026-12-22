@@ -157,7 +157,7 @@ for (const width of [1280, 390]) for (const scheme of ["light", "dark"] as const
     await setup(page, width, scheme, "")
     const policy = (await response).headers()["content-security-policy"]
     expect(policy).toContain("frame-src 'self'")
-    expect(policy).toContain("script-src 'self';")
+    expect(policy).toContain("script-src 'self' 'wasm-unsafe-eval';")
     if (protocol === "chat") await useCompletions(page)
     await (await openComposerMenu(page)).getByRole("menuitem", { name: "对话设置" }).click()
     await selectCategory(page, "通用")

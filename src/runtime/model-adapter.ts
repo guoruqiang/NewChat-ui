@@ -77,6 +77,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
     const effort = typeof runConfig.custom?.effort === "string" ? runConfig.custom.effort : context.config?.reasoningEffort
     const required = requiredTools(runConfig.custom)
     const reviewDiff = messages.at(-1)?.metadata.custom.reviewDiff === true
+    const runOutput = messages.at(-1)?.metadata.custom.runOutput === true
     const preset = !reviewDiff && runConfig.custom?.preset === "research" && runConfig.custom.mode !== "code" ? "research" : undefined
     if (preset && !required.includes("web_search")) required.push("web_search")
     try {
@@ -119,7 +120,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
         imageModel: getImageModel(),
         builtinSearch,
         onSearchMode: mode.setValue,
-        editableImages: !isolated && enabled.image_generation ? editableImages(selectedMode ? messages.slice(-1) : messages) : undefined,
+        editableImages: !isolated && enabled.image_generation ? editableImages(selectedMode || runOutput ? messages.slice(-1) : messages) : undefined,
         requiredTools: required,
         threadId: threadId || undefined,
         searchId: unstable_threadId || messages[0]?.id,

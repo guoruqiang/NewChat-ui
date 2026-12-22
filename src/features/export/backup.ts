@@ -119,13 +119,14 @@ function conversation(value: unknown) {
     check(role === "user" || role === "assistant")
     check(typeof createdAt === "string" && Number.isFinite(Date.parse(createdAt)))
     check(attachments === undefined || Array.isArray(attachments))
-    const metadata: { custom: { quote?: { text: string; messageId: string }; partialRevision?: true; reviewDiff?: true } } = { custom: {} }
+    const metadata: { custom: { quote?: { text: string; messageId: string }; partialRevision?: true; reviewDiff?: true; runOutput?: true } } = { custom: {} }
     if (role === "user" && message.metadata !== undefined) {
       record(message.metadata)
       const { custom } = message.metadata
       if (custom !== undefined) record(custom)
       if (custom?.partialRevision === true) metadata.custom.partialRevision = true
       if (custom?.reviewDiff === true) metadata.custom.reviewDiff = true
+      if (custom?.runOutput === true) metadata.custom.runOutput = true
       if (custom?.quote !== undefined) {
         record(custom.quote)
         const { text, messageId } = custom.quote

@@ -72,6 +72,15 @@ test("引用和文件标签只计入一次，条数和任务模式决定旧附�
   expect(messages[2].content[0]).toEqual({ type: "text", text: ":nwafu-file[本次.pdf] 核对" });
 });
 
+test("运行结果中的文件标签在本轮和历史均保留原文，普通输入仍解析本站标签", () => {
+  const content = ':nwafu-file[本次.pdf] :nwafu-file{label="A]图.png"}';
+  const output = message({ role: "user", content, metadata: { custom: { runOutput: true } } });
+  const history = [question(document("不再授权.pdf")), output];
+  expect(contextHistory(history, {})).toEqual([{ role: "user", content: "比较" }, { role: "user", content }]);
+  const next = contextHistory([...history, message({ role: "user", content })], {});
+  expect(next.slice(-2)).toEqual([{ role: "user", content }, { role: "user", content: "@本次.pdf @A]图.png" }]);
+});
+
 test("普通文件语法和其他手写指令不改写，只有本站的文件标签参与转换", () => {
   const literal = ':file[原文] :tool{label="样本" name="样本"} :file[文档]{name=离线}';
   const content = literal + ' :nwafu-file{label="A]图.png"}';

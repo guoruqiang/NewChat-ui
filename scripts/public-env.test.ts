@@ -68,6 +68,13 @@ function generatedConfig(env: Record<string, string>) {
     const csp = headers.find(h => h.key === "Content-Security-Policy")!.value
     const widget = serve.headers.find((rule: { source: string }) => rule.source === "widget.html").headers as typeof headers
     expect(widget).toContainEqual({ key: "X-DNS-Prefetch-Control", value: "off" })
+    const runner = serve.headers.find((rule: { source: string }) => rule.source === "runner.html").headers as typeof headers
+    expect(runner).toContainEqual({ key: "X-DNS-Prefetch-Control", value: "off" })
+    const policy = runner.find(h => h.key === "Content-Security-Policy")!.value
+    expect(policy).toContain("worker-src data:; connect-src 'none'; frame-src 'none';")
+    expect(policy).toContain("sandbox allow-scripts;")
+    expect(policy).not.toMatch(/allow-same-origin|'unsafe-eval'/)
+    expect(csp).toContain("worker-src 'self';")
     return { web: JSON.parse(web), csp, widget: widget.find(h => h.key === "Content-Security-Policy")!.value }
   } finally {
     rmSync(cwd, { recursive: true, force: true })
@@ -79,7 +86,7 @@ test("镜像默认沿用只读配置和同源策略，不打开授权框架", ()
   expect(web).toMatchObject({ siteName: "原站", apiBase: "/api", features: { readAloud: true } })
   expect(csp).toContain("connect-src 'self';")
   expect(csp).toContain("frame-src 'self';")
-  expect(csp).toContain("script-src 'self';")
+  expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval';")
   expect(csp).toContain("frame-ancestors 'self';")
 })
 
@@ -99,7 +106,7 @@ test("容器启动时只导出公开设置，授权、接口和嵌入源分别�
     CHAT_LOGIN_LABEL: " 使用校园账号登录 ",
     CHAT_OAUTH_ENABLED: "true", CHAT_OAUTH_ON_PRESET: "true", CHAT_OAUTH_CLIENT_ID: "web",
     CHAT_OAUTH_BASE: "https://auth.example.test/account", CHAT_API_KEY: "sk-local",
-    CHAT_OAUTH_CLIENT_SECRET: "never-publish", CHAT_DICTATION: "true", CHAT_WIDGETS: "false", CHAT_MAX_FILE_MB: "32",
+    CHAT_OAUTH_CLIENT_SECRET: "never-publish", CHAT_DICTATION: "true", CHAT_RUN_CODE: "false", CHAT_WIDGETS: "false", CHAT_MAX_FILE_MB: "32",
     CHAT_PDF_MODELS: "a, b", CONSOLE_ORIGIN: "https://console.example.test",
     API_ORIGIN: "https://extra.example.test",
   })
@@ -107,7 +114,7 @@ test("容器启动时只导出公开设置，授权、接口和嵌入源分别�
     siteName: "站点 A", oauthEnabled: true, oauthOnPreset: true, oauthClientId: "web",
     loginLabel: "使用校园账号登录",
     oauthBase: "https://auth.example.test/account", apiBase: "https://api.example.test/gateway",
-    features: { dictation: true, readAloud: true, widgets: false }, maxFileMB: 32, pdfModels: ["a", "b"],
+    features: { dictation: true, readAloud: true, runCode: false, widgets: false }, maxFileMB: 32, pdfModels: ["a", "b"],
   })
   expect(JSON.stringify(config)).not.toMatch(/sk-local|never-publish/)
   expect(config.csp).toContain("connect-src 'self' https://api.example.test https://auth.example.test https://extra.example.test;")
@@ -127,7 +134,7 @@ test("授权服务跟随 API 时去掉路径并去重，关闭预设尝试保留
   const { csp } = generatedConfig({ ...env, CHAT_OAUTH_ON_PRESET: "false" })
   expect(csp).toContain("connect-src 'self' https://api.example.test;")
   expect(csp).toContain("frame-src 'self';")
-  expect(csp).toContain("script-src 'self';")
+  expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval';")
 })
 
 test("只读取容器的公开设置，忽略开发密钥和未列出的变量", () => {

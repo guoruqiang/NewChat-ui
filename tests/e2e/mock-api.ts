@@ -17,10 +17,13 @@ const policy = nginx.match(/add_header\s+Content-Security-Policy\s+"([^"]+)"\s+a
   ?.replace("connect-src 'self';", `connect-src 'self' ${new URL(site.apiBase).origin} ${new URL(oauthBase).origin};`)
   .replace("frame-src 'self';", `frame-src 'self' ${new URL(oauthBase).origin};`)
   .replace("frame-ancestors 'self';", `frame-ancestors 'self' ${new URL(site.loginUrl).origin};`)
+const runner = nginx.split("location = /runner.html {")[1]
+const runnerPolicy = runner?.match(/add_header\s+Content-Security-Policy\s+"([^"]+)"\s+always;/)?.[1]
+  ?.replace("frame-ancestors 'self'", `frame-ancestors 'self' ${new URL(site.loginUrl).origin}`)
 const widget = nginx.split("location = /widget.html {")[1]
 const widgetPolicy = widget?.match(/add_header\s+Content-Security-Policy\s+"([^"]+)"\s+always;/)?.[1]
   ?.replace("frame-ancestors 'self'", `frame-ancestors 'self' ${new URL(site.loginUrl).origin}`)
-if (!policy || !widgetPolicy || !widget.includes("add_header X-DNS-Prefetch-Control off always;")) throw new Error("部署配置缺少内容安全策略。")
+if (!policy || !runnerPolicy || !runner.includes("add_header X-DNS-Prefetch-Control off always;") || !widgetPolicy || !widget.includes("add_header X-DNS-Prefetch-Control off always;")) throw new Error("部署配置缺少内容安全策略。")
 const models = [site.defaultModel, "deepseek-chat"].map((id) => ({
   id,
   owned_by: "测试",
@@ -66,15 +69,17 @@ export async function useContainerPolicy(page: Page, baseURL: string) {
     const policy = headers.find(h => h.key === "Content-Security-Policy")!.value
     expect(config).toMatchObject(testConfig)
     expect(policy).toContain("frame-src 'self';")
-    expect(policy).toContain("script-src 'self';")
+    expect(policy).toContain("script-src 'self' 'wasm-unsafe-eval';")
     expect(policy).toContain("connect-src 'self' " + new URL(site.apiBase).origin)
     await page.route(baseURL + "/config.json", route => route.fulfill({ json: config }))
-    const widget = serve.headers.find((entry: { source: string }) => entry.source === "widget.html")
-    const widgetHeaders = Object.fromEntries(widget.headers.map(({ key, value }: { key: string; value: string }) => [key.toLowerCase(), value]))
-    await page.route(baseURL + "/widget.html", async route => {
-      const response = await route.fetch({ maxRedirects: 0 })
-      await route.fulfill({ response, headers: { ...response.headers(), ...widgetHeaders } })
-    })
+    for (const relay of ["widget.html", "runner.html"]) {
+      const rule = serve.headers.find((entry: { source: string }) => entry.source === relay)
+      const relayHeaders = Object.fromEntries(rule.headers.map(({ key, value }: { key: string; value: string }) => [key.toLowerCase(), value]))
+      await page.route(baseURL + "/" + relay, async route => {
+        const response = await route.fetch({ maxRedirects: 0 })
+        await route.fulfill({ response, headers: { ...response.headers(), ...relayHeaders } })
+      })
+    }
     await page.route(baseURL + "/", async route => {
       const response = await route.fetch({ maxRedirects: 0 })
       await route.fulfill({ response, headers: { ...response.headers(), "content-security-policy": policy } })
@@ -118,10 +123,11 @@ export const test = base.extend<{ api: MockApi; features: Record<string, boolean
         if (url.origin === baseURL && req.resourceType() !== "document") return route.continue()
         // 让本地预览与模拟的跨域内嵌页都执行待部署的 CSP。
         const response = await route.fetch({ url: baseURL + url.pathname + url.search, maxRedirects: 0 })
+        const relay = url.pathname === "/widget.html" ? widgetPolicy : url.pathname === "/runner.html" ? runnerPolicy : undefined
         return route.fulfill({
           response,
-          headers: { ...response.headers(), ...url.pathname === "/widget.html"
-            ? { "content-security-policy": widgetPolicy, "x-dns-prefetch-control": "off" }
+          headers: { ...response.headers(), ...relay
+            ? { "content-security-policy": relay, "x-dns-prefetch-control": "off" }
             : { "content-security-policy": policy } },
         })
       }

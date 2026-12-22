@@ -23,7 +23,7 @@ test("构建必须包含英文词表、任务、工作区、预览和各格式�
   expect(() => checkLazyModules(chunks, initial)).toThrow(/未找到.*jszip.*parse5.*en\.ts.*workspace.*presentation/)
 })
 
-test.each(required)("即使另有按需副本，首屏间接打入 %s 也会拒绝", source => {
+test.each([...required, "D:/app/node_modules/pyodide/pyodide.mjs"])("即使另有按需副本，首屏间接打入 %s 也会拒绝", source => {
   const duplicated = { ...chunks[2], moduleIds: [source.replaceAll("/", "\\") + "?commonjs-proxy"] }
   expect(() => checkLazyModules([lazy, ...chunks.slice(0, 2), duplicated], initial)).toThrow(/被打进首屏文件 shared.js/)
 })
@@ -34,9 +34,12 @@ test("部署保留可指定镜像的单服务和静态资源回退边界", () =>
   expect(services["new-chat"].image).toContain("${NEW_CHAT_IMAGE:-")
   const nginx = readFileSync("deploy/nginx.conf", "utf8")
   expect(nginx).toContain("frame-src 'self'")
-  expect(nginx).toContain("script-src 'self'")
+  expect(nginx).toContain("script-src 'self' 'wasm-unsafe-eval';")
+  expect(nginx).toMatch(/application\/wasm\s+wasm;/)
+  expect(nginx).toContain("worker-src 'self';")
+  expect(nginx).not.toContain("'unsafe-eval'")
   expect(nginx).not.toContain("proxy_pass")
-  for (const location of ["= /index.html", "= /config.json", "^~ /assets/"]) {
+  for (const location of ["= /index.html", "= /config.json", "^~ /assets/", "^~ /pyodide/"]) {
     expect(nginx.split("location " + location + " {")[1]?.split("}")[0].trim()).toBe("try_files $uri =404;")
   }
   expect(nginx).toContain("try_files $uri /index.html;")

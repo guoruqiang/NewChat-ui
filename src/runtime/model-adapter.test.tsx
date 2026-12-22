@@ -274,6 +274,24 @@ test("搜索回退只记在发起提问的账号与模型，忽略旧的账号�
   expect((await ask(site.defaultModel)).builtinSearch).toBe(true)
 })
 
+test("运行结果续问不重发旧图片或授予编辑权，联网和新图生成仍可用", async () => {
+  const session = await login()
+  modelCatalog(session).save([{ ...getModelInfo(site.defaultModel), enabled: true, tools: false }])
+  const chats = mockChat()
+  const thread = renderThread(site.defaultModel)
+  await act(async () => {
+    thread.composer.setText("介绍图片")
+    await thread.composer.addAttachment(photo)
+    thread.composer.send()
+  })
+  await waitFor(() => expect(thread.getState().messages.at(-1)?.status?.type).toBe("complete"))
+  expect(chats[0].body).toMatchObject({ tools: expect.arrayContaining([expect.objectContaining({ name: "edit_image" })]) })
+  act(() => thread.append({ role: "user", content: [{ type: "text", text: "计算结果" }], metadata: { custom: { runOutput: true } } }))
+  await waitFor(() => expect(chats).toHaveLength(2))
+  expect(JSON.stringify(chats[1].body)).not.toContain(image)
+  expect(chats[1].body).toMatchObject({ tools: [{ name: "web_run" }, { name: "generate_image" }] })
+})
+
 test("扫描 PDF 页仍随提问发送，编辑编号只分给普通图片", async () => {
   await login()
   const chats = mockChat()

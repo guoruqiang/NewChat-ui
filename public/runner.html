@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob: 'wasm-unsafe-eval'; worker-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="X-DNS-Prefetch-Control" content="off">
+<meta name="referrer" content="no-referrer">
+<script>
+  addEventListener("message", ({ source, origin, data, ports }) => {
+    if (parent === window || source !== parent || origin !== location.origin) return
+    // 不透明来源不能直接创建 blob 模块 Worker。地址只包含本站的固定启动脚本。
+    const worker = new Worker("data:text/javascript," + encodeURIComponent(data.script), { type: "module" })
+    const { port1, port2 } = new MessageChannel()
+    function finish(result) {
+      worker.terminate()
+      ports[0].postMessage(result)
+    }
+    addEventListener("pagehide", () => worker.terminate())
+    ports[0].onmessage = ({ data }) => {
+      if (!data) return worker.terminate()
+      worker.postMessage(data, [port2, ...data.buffers])
+    }
+    worker.onerror = () => finish(null)
+    // 不监听 worker.onmessage。运行的代码无法用全局 postMessage 提交结果。
+    port1.onmessage = event => finish(event.data)
+  }, { once: true })
+</script>

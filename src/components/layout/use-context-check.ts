@@ -39,8 +39,8 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
   const aui = useAui()
   const notify = useContext(ConfirmContext)
   const { effort, temporary } = useEffort()
-  return async (event: SyntheticEvent, { folder, review, signal, onSent }: {
-    folder?: Folder; review?: ThreadUserMessage; signal?: AbortSignal; onSent?(): void
+  return async (event: SyntheticEvent, { folder, review, output, signal, onSent }: {
+    folder?: Folder; review?: ThreadUserMessage; output?: { message: ThreadUserMessage; file?: boolean }; signal?: AbortSignal; onSent?(): void
   } = {}) => {
     event.preventDefault()
     const session = getSession()
@@ -54,18 +54,20 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
     const composer = action === "edit" ? aui.composer : aui.thread.composer()
     const draft = composer.getState()
     const last = messages.at(-1)
-    const draftResearch = (action === "send" || queue) && draft.runConfig.custom?.preset === "research"
-    const restored = !review && !folder && last?.role === "assistant" && last.id === draft.runConfig.custom?.restoredMessage &&
+    // 独立提交运行结果，保留输入框中的草稿、附件和单次工具选择。
+    const direct = output?.message ?? review
+    const draftResearch = !output && (action === "send" || queue) && draft.runConfig.custom?.preset === "research"
+    const restored = !direct && !folder && last?.role === "assistant" && last.id === draft.runConfig.custom?.restoredMessage &&
       !!draft.text && !draft.attachments.length && !draft.quote && draft.text === userText(messages)
     const target = queue ? undefined : action !== "send" ? aui.message.getState() : restored && capabilities.reload ? last : undefined
     if (target && isPartialRevision(messages, target.index)) return
     const reload = target?.role === "assistant" ? target : undefined
-    if (!review && !(reload ? capabilities.reload : draft.canSend)) return
+    if (!direct && !(reload ? capabilities.reload : draft.canSend)) return
     // 输入框原样发送只借用原问题和附件，按当前可见的选择运行。
     const previous = action === "send" ? undefined : reload ?? (target && messages[target.index + 1])
     const original = previous?.role === "assistant" ? previous.metadata.custom : undefined
     const level = modelEffort(info, typeof original?.effort === "string" ? original.effort : effort)
-    const code = (action === "send" || queue) && draft.runConfig.custom?.code === true && taskMode("code")
+    const code = (action === "send" || queue) && (draft.runConfig.custom?.code === true || output?.file && info?.tools !== false) && taskMode("code")
     const requested = code || (original?.mode
       ? taskMode(original.mode)
       : runMode(mode, info?.tools === false ? "" : level?.id ?? ""))
@@ -86,7 +88,7 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
       if (queue && !thread.messages.at(-1)?.content.some(part =>
         part.type === "data" && part.name === "task" && !(part.data as TaskState).ended)) return false
       const next = composer.getState()
-      return (review || reload || next.canSend) && sameDraft(draft, next)
+      return (direct || reload || next.canSend) && sameDraft(draft, next)
     }
     let project: Project | undefined
     let memories: Memory[] = []
@@ -109,7 +111,7 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
       if (!current()) return
     }
     const history: ThreadMessage[] = messages.slice(0, target?.index)
-    const question = review ?? draftMessage(draft)
+    const question = direct ?? draftMessage(draft)
     if (queue) history.push(...queuedQuestions(draft.queue))
     if (!reload) history.push(question)
     const recentOnly = action === "recent"
@@ -121,12 +123,12 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
       if (!current()) return
       // 编辑器会继承主输入框的配置。编辑、重试和重新生成都不能拿走新草稿的必用工具。
       const source = action === "send" ? draft.runConfig.custom : reload?.metadata.custom
-      const custom = review ? {} : reload || action === "edit"
+      const custom = direct ? {} : reload || action === "edit"
         ? { recentOnly, requiredTools: requiredTools(source) } : draft.runConfig.custom
       const runConfig = { custom: { ...custom, preset: research ? "research" : undefined, mode: selected, effort: level?.id } }
       rememberContext(runConfig, { settings, project, model, folder, queued: queue ? { question, limit } : undefined })
-      if (review) {
-        const { content, metadata, attachments } = review
+      if (direct) {
+        const { content, metadata, attachments } = direct
         aui.thread.append({ role: "user", content, metadata, attachments, runConfig })
         onSent?.()
       } else if (reload) {

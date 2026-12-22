@@ -1,6 +1,7 @@
 "use client"
 
 import { useFeature } from "@/lib/chat-options"
+import { unavailable } from "@/features/runner/fallback"
 import { useT } from "@/i18n"
 import "@assistant-ui/react-markdown/styles/dot.css"
 
@@ -76,11 +77,13 @@ const Mermaid = lazy<FC<SyntaxHighlighterProps>>(() =>
 
 const originalCode = () => ({ default: ({ children }: { children: React.ReactNode }) => <>{children}</> })
 const ChartBlock = lazy(() => import("./chart-block").catch(originalCode))
+const CodeRunner = lazy(() => import("./code-runner").catch(unavailable))
 const WidgetBlock = lazy(() => import("./widget-block").catch(originalCode))
 
 function CodeBlock(props: SyntaxHighlighterProps) {
   const interactive = useContext(Interactive)
   const [enabled] = useFeature("widgets")
+  const [runCode] = useFeature("runCode")
   const fallback = <PlainCode {...props} />
   const name = props.language.toLowerCase()
   if (name === "chart" || name === "html-widget") {
@@ -89,11 +92,13 @@ function CodeBlock(props: SyntaxHighlighterProps) {
     return <Suspense fallback={fallback}><Block code={props.code}>{fallback}</Block></Suspense>
   }
   if (!name || name === "text" || name === "plaintext") return fallback
-  return (
+  return <>
     <Suspense fallback={fallback}>
       {name === "mermaid" ? <Mermaid {...props} /> : <Shiki {...props} language={name} />}
     </Suspense>
-  )
+    {runCode && interactive && (name === "python" || name === "javascript" || name === "js") &&
+      <Suspense><CodeRunner key={name + props.code} language={name} code={props.code} /></Suspense>}
+  </>
 }
 
 function useMathPlugins() {
@@ -121,8 +126,12 @@ function useMathPlugins() {
   return hasMath ? plugins : undefined
 }
 
-const MarkdownTextImpl: FC<MarkdownTextProps> = ({ components, componentsByLanguage, imageOrigins, interactive = false }) => {
+const MarkdownTextImpl: FC<MarkdownTextProps> = ({ components, componentsByLanguage, imageOrigins, interactive: complete = false }) => {
   const math = useMathPlugins()
+  const interactive = useAuiState(s => {
+    const part = s.optional.part
+    return complete && part?.type === "text" && /html-widget|(?:`{3,}|~{3,})\s*(?:python|javascript|js)\b/i.test(part.text)
+  })
   // 错误提示出现时同步展示已收到的正文。defer 在同一渲染器挂载期间不能改变。
   const incomplete = useAuiState(s => s.optional.part?.status.type === "incomplete")
   const stableComponents = useShallowStable(components)

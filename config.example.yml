@@ -54,6 +54,7 @@ features:
   # Work mode, coding mode, sub-agents and office file export. Defaults: true.
   pages: true
   schedule: true
+  runCode: true
   widgets: true
   autoOpen: true
   # Allow on-demand summaries. Users opt in before generating one.

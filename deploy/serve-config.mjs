@@ -33,7 +33,7 @@ function allowedSources(...urls) {
 const ancestors = `frame-ancestors ${allowedSources(extraOrigin("CONSOLE_ORIGIN"))}`
 const policy = [
   "default-src 'none'",
-  "script-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval'",
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self'",
   "img-src 'self' data: blob: https:",
@@ -62,6 +62,10 @@ const config = {
     { source: "widget.html", headers: [
       { key: "X-DNS-Prefetch-Control", value: "off" },
       { key: "Content-Security-Policy", value: "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; sandbox allow-scripts; " + ancestors },
+    ] },
+    { source: "runner.html", headers: [
+      { key: "X-DNS-Prefetch-Control", value: "off" },
+      { key: "Content-Security-Policy", value: "default-src 'none'; script-src 'unsafe-inline' blob: 'wasm-unsafe-eval'; worker-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; sandbox allow-scripts; " + ancestors },
     ] },
     { source: "assets/**", headers: [
       { key: "Cache-Control", value: "public, max-age=31536000, immutable" },

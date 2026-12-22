@@ -44,3 +44,14 @@ BA 首轮修复后 18 项浏览器用例、112 项单测及末轮局部修订、
 BG 复核后 188 项单测、17 项 Chrome 专项通过。附加回归 17/18，修正等待最终存档的旧提醒测试后原失败项连跑 2 次通过。见 BG/fix-{unit,build,targeted,integration,attention-retry}.log 和 compare-0.png 到 compare-10.png。
 
 跨标签的项目归属和回答分支修复后，Vitest 46 项、Chrome 7 项及 2 项复测通过。最终首屏 JS gzip 425.39 kB，调度器连同会话接线单独转译压缩后 gzip 1708 字节，运行模块按需下载。见 BG/final-{unit,build,targeted,custom,size}.log。
+
+## 里程碑四　本地文件夹与浏览器内运行代码
+
+按负责人更新的流程使用模拟接口专项，完整检查在 BF 统一运行。同一用例的复测不累加。
+
+| 卡 | 已核对的行为 | 证据 |
+|---|---|---|
+| [BD](BD.md) | 目录授权与忽略、只读降级、冲突保护、逐文件审查和统一差异 | 末轮 194 项 Vitest、23 项 Chrome 专项，均通过且无跳过。另在本机 git apply --check 和实际应用核对 234 个混合样例，见 BD/patch-extended.log 及 BD 交接 |
+| [BE](BE.md) | 运行时冷启动、隔离、终止、手动续问和工作或编程主任务双协议回传 | 第一阶段 4 组探针通过，见 BE/feasibility-summary.log。首轮修复后 292 项 Vitest、28 项运行器 Chrome 和 13 项旧功能回归均通过且无跳过。见 BE/fix1-{unit,targeted,regression,assets}.log 与 BE/fix1-compare-0.png 至 7 |
+
+BE 第二轮复核后，22 文件 388 项单测、34 项运行器 Chrome 和 26 项旧功能回归通过，跳过 0。入口 JS gzip 427,144 字节，较 BD 多 103 字节。Pyodide 五个静态资源与 npm 包逐字节一致，不在首屏。详见 BE/fix2-{unit,unit-images,build,assets,targeted,regression}.log 与 [BE 交接](BE.md)。

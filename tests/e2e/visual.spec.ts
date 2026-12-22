@@ -29,7 +29,7 @@ for (const deployment of ["nginx", "docker"]) {
     })
     const main = page.waitForResponse(r => r.url() === baseURL + "/")
     await setup(page, deployment === "docker" ? 390 : 1280, deployment === "docker" ? "dark" : "light", "")
-    expect((await main).headers()["content-security-policy"]).toContain("script-src 'self';")
+    expect((await main).headers()["content-security-policy"]).toContain("script-src 'self' 'wasm-unsafe-eval';")
     await page.evaluate(() => {
       document.cookie = "private=only-parent"
       window.addEventListener("message", event => {

@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs"
 import { gzipSync } from "node:zlib"
 import { expect, test } from "vitest"
-import { checkInitialScripts, checkSourceModuleIds } from "./verify-build.ts"
+import { checkInitialScripts, checkSourceModuleIds, verifyBuild } from "./verify-build.ts"
 
 test("同一源码文件在构建中有大小写不同的路径时失败，精确重复或依赖包中的文件不受影响", () => {
   const src = "D:/app/src"
@@ -44,4 +45,33 @@ test("入口和静态依赖各自未超限，gzip 合计超过 450 kB 也会失�
     script("main.js", ["shared.js"], true, code),
     script("shared.js", [], false, code),
   ])).toThrow(/首屏 JS 超标.*450000.*main.js.*shared.js/)
+})
+
+test("本机开发只提供五个原版文件，固定启动脚本不引入页面依赖", async () => {
+  type Handler = (req: object, res: object, next: (error?: Error) => void) => void
+  const routes = new Map<string, Handler>()
+  const hook = verifyBuild.configureServer!
+  Reflect.apply(typeof hook === "function" ? hook : hook.handler, {}, [{
+    middlewares: { use: (path: string, handle: Handler) => routes.set(path, handle) },
+  }])
+  function get(route: string, url: string) {
+    return new Promise<{ type: string; body: Buffer | string } | undefined>((resolve, reject) => {
+      routes.get(route)!({ url }, {
+        writeHead: (status: number, headers: Record<string, string>) => {
+          expect(status).toBe(200)
+          return { end: (body: Buffer | string) => resolve({ type: headers["Content-Type"], body }) }
+        },
+      }, error => error ? reject(error) : resolve(undefined))
+    })
+  }
+  for (const name of ["pyodide.mjs", "pyodide.asm.mjs", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"]) {
+    const response = await get("/pyodide", "/" + name)
+    expect(readFileSync("node_modules/pyodide/" + name).equals(response!.body as Buffer)).toBe(true)
+    if (name.endsWith(".wasm")) expect(response!.type).toBe("application/wasm")
+  }
+  expect(await get("/pyodide", "/package.json")).toBeUndefined()
+  expect(await get("/pyodide", "/../package.json")).toBeUndefined()
+  const worker = await get("/runner-worker.js", "/")
+  expect(worker!.body).toContain("self.onmessage")
+  expect(worker!.body).not.toMatch(/@vite\/|__vite__injectQuery|import type|from "pyodide"/)
 })

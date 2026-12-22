@@ -11,7 +11,7 @@ type Hooks = {
   check(): Promise<void>
   report(delta: ChatDelta): void
   changed(call?: Invocation): void
-  openRound(input: object[]): void
+  openRound(input: object[], priorScope?: ReadonlySet<string>): void
   review(): Promise<boolean>
   instructions(): string[]
   allowed(name: string): boolean
@@ -82,6 +82,14 @@ export class Driver implements TaskDriver {
     if (this.state.outputBytes > limits.outputBytes) throw budgetError()
   }
 
+  // 补充或答复可能在同一批调用之间缩小范围。撤销后再次限定时重新划界。
+  private updateScope() {
+    if (this.child) return
+    if (!this.state.denied.includes("project")) this.priorScope = undefined
+    else if (!this.priorScope) this.priorScope = new Set(
+      this.calls.filter(c => ["list_files", "read_file", "wait_agent", "run_code"].includes(c.name)).map(c => c.id))
+  }
+
   async before(round: number, input: object[], tools: ToolRun) {
     this.stopTimer()
     await this.hooks.check()
@@ -98,12 +106,8 @@ export class Driver implements TaskDriver {
       this.signal.throwIfAborted()
     }
     if (!this.child) this.state.finalRound = this.final
-    // 撤销只用附件后，旧编号的结果重新可用。再次限定时按当时的调用重新划界。
-    if (!this.child && !state.denied.includes("project")) this.priorScope = undefined
-    else if (!this.child && !this.priorScope) {
-      this.priorScope = new Set(this.calls.filter(c => ["list_files", "read_file", "wait_agent"].includes(c.name)).map(c => c.id))
-    }
-    this.hooks.openRound(input)
+    this.updateScope()
+    this.hooks.openRound(input, this.priorScope)
     const additions = this.hooks.instructions()
     tools.blockSearch(!this.hooks.allowed("web_run"))
     if (this.final) additions.push("已接近任务上限。停止工具调用，汇总已核实的结果，逐项说明未完成内容。")
@@ -158,14 +162,20 @@ export class Driver implements TaskDriver {
       await this.hooks.check()
       this.signal.throwIfAborted()
       // 同一编号仍不重复执行，但缩小授权前的旧结果不得重新带入后续请求。
+      this.updateScope()
       if (this.priorScope?.has(id)) {
         results.push({ call_id: id, output: JSON.stringify({ call_id: id, ...invalid("资料范围已变化，请按当前范围重新核对。") }) })
+        continue
+      }
+      const allowed = this.hooks.allowed(name)
+      const cached = this.calls.find(c => c.id === id)
+      if (!allowed && cached) {
+        results.push({ call_id: id, output: JSON.stringify({ call_id: id, ...invalid("用户已禁止该操作，未执行。") }) })
         continue
       }
       if (entry.output === undefined) {
         // 研究可跨轮分派不同章节，由计划用唯一的成功调用号绑定各章。
         const stepId = this.research && name === "spawn_agent" ? undefined : this.state.steps.find(step => step.phase === "running")?.id
-        const cached = this.calls.find(c => c.id === id)
         if (cached) {
           if (cached.signature !== signature || cached.phase !== "completed" || name === "request_user_input") {
             throw new ApiError("server", "不同工具使用了同一调用编号，已停止。")
@@ -175,20 +185,24 @@ export class Driver implements TaskDriver {
           continue
         }
         const call: Invocation = { id, name, signature, stepId, phase: "running", started: Date.now() }
-        const reused = this.state.resumedFrom && this.calls.find(c => c.signature === signature &&
-          c.phase === "completed" && ["web_run", "generate_image", "edit_image", "calculate", "count_text", "write_file", "propose_change"].includes(name))
+        const reused = allowed && this.state.resumedFrom && this.calls.find(c => c.signature === signature && !this.priorScope?.has(c.id) &&
+          c.phase === "completed" && ["web_run", "generate_image", "edit_image", "calculate", "count_text", "write_file", "propose_change", "run_code"].includes(name))
         if (reused) call.reusedFrom = reused.id
         this.calls.push(call)
         this.hooks.changed(call)
-        const args = typeof original.arguments === "string" ? parse(original.arguments, text => clean(text, this.session)) : undefined
+        // 运行前由执行器检查原文，不能把密钥替换成占位符后执行另一段程序。
+        const args = typeof original.arguments === "string"
+          ? parse(original.arguments, name === "run_code" ? undefined : text => clean(text, this.session)) : undefined
         const custom = this.hooks.declarations.some(t => t.name === name)
-        const outcome = reused ? { ok: true, output: reused.output! } : !this.hooks.allowed(name) ? invalid("用户已禁止该操作，未执行。") : !args ? invalid() : custom
+        const outcome = !allowed ? invalid("用户已禁止该操作，未执行。") : reused ? { ok: true, output: reused.output! } : !args ? invalid() : custom
           ? await this.hooks.invoke(name, args, call)
           : await this.builtin(original, tools, id)
         this.signal.throwIfAborted()
         call.ended = Date.now()
         call.phase = outcome.ok ? "completed" : "failed"
-        call.output = clean(outcome.output, this.session).slice(0, 32_000)
+        // 运行器已分别限制两路输出。再按字符裁切会破坏 JSON 和退出状态。
+        const output = clean(outcome.output, this.session)
+        call.output = name === "run_code" ? output : output.slice(0, 32_000)
         entry.output = JSON.stringify({ call_id: id, ok: outcome.ok, output: call.output })
         this.hooks.changed(call)
       }

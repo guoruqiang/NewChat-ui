@@ -260,3 +260,17 @@ test("仅页面备份可以恢复，恶意块、无效图片和跨对话引用�
   }
   expect(JSON.parse(await exportConversations("pages-only"))).toMatchObject({ conversations: [], pages: [restored] })
 })
+
+test("运行结果续问往返只保留用户只读标记，不恢复运行参数、写权限或模式", async () => {
+  const custom = { runOutput: true, code: "console.log(1)", mode: "code" }
+  const messages = [
+    { parentId: null, message: { ...user, metadata: { custom } }, runConfig: { custom } },
+    { parentId: "q", message: { ...answer, id: "a", metadata: { custom } } },
+  ]
+  const backup = { format: "new-api-chat/1", conversations: [{ ...conversation, messages }] }
+  await importConversations("run-output", JSON.stringify(backup))
+  const stored = JSON.parse(await exportConversations("run-output")).conversations[0].messages
+  expect(stored[0].message.metadata.custom).toEqual({ runOutput: true })
+  expect(stored[0]).not.toHaveProperty("runConfig")
+  expect(stored[1].message.metadata.custom).toEqual({})
+})
