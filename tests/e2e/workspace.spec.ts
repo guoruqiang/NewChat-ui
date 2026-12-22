@@ -197,7 +197,10 @@ test("退出临时聊天恢复原对话和草稿，临时消息和附件未写�
   const picker = page.waitForEvent("filechooser")
   await (await openComposerMenu(page)).getByRole("menuitem", { name: "上传图片和文件" }).click()
   await (await picker).setFiles({ name: "私有文件.txt", mimeType: "text/plain", buffer: Buffer.from("不进入历史的资料") })
-  await ask(page, "这是临时问题")
+  // 附件处理完之前不能发送，等发送键可用再按回车。
+  await box.fill("这是临时问题")
+  await expect(page.getByRole("button", { name: "发送", exact: true })).toBeEnabled()
+  await box.press("Enter")
   await expect(page.getByText(reply)).toBeVisible()
   expect(api.chats[1]).toContain("不进入历史的资料")
   expect(api.chats[1]).not.toContain("日常消息")
