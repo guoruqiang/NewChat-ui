@@ -4,8 +4,8 @@ import { exportedArtifacts, importArtifacts } from "@/features/artifacts/backup"
 import { getSession } from "@/lib/api/session"
 import { readTask } from "./task-record"
 import { redactCredentials } from "@/runtime/tasks/redact"
-import { getMany, promisifyRequest } from "idb-keyval"
-import { chatStore, createChatStorage, memoryChanges, prefixFor } from "@/lib/storage"
+import { promisifyRequest } from "idb-keyval"
+import { createChatStorage, memoryChanges, prefixFor, readMessages } from "@/lib/storage"
 import { projectKey, readProjects, refreshProjects, type Project } from "@/lib/projects"
 import { checkSize, FileProblem, identify, listOriginals, readOriginal, storageError, withFiles, type Original } from "@/lib/files"
 import { fileOptions, originalIssue } from "./file-options"
@@ -181,9 +181,7 @@ export async function exportConversations(accountId: string, include = fileOptio
   const apiKey = session?.accountId === accountId ? session.apiKey : undefined
   const projects = await readProjects(accountId)
   const { threads } = await createChatStorage(accountId).list()
-  const repositories = await getMany<string>(
-    threads.map(thread => prefixFor(accountId) + "messages:" + thread.remoteId), chatStore,
-  )
+  const repositories = await readMessages(accountId, threads.map(thread => thread.remoteId))
   // 和项目、生成图片一样，来源只记录备份内的顺序。-1 表示原对话已删除。
   const memories = (await readMemories(accountId)).map(item => ({
     ...item, source: String(threads.findIndex(t => t.remoteId === item.source)),

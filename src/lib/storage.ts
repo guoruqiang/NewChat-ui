@@ -3,7 +3,7 @@ import {
   createSimpleTitleAdapter,
   type AsyncStorageLike,
 } from "@assistant-ui/core/react"
-import { createStore, del, get, promisifyRequest, set } from "idb-keyval"
+import { createStore, del, get, getMany, promisifyRequest, set } from "idb-keyval"
 import { quotedText } from "@/runtime/quoted-text"
 
 export const memoryChanges = new EventTarget()
@@ -22,10 +22,14 @@ export function onHistoryRemoval(account: string, thread: string | undefined, ca
 }
 
 async function write(key: string, value?: string) {
+  const match = /^new-api-chat:([^:]+):messages:(.+)$/.exec(key)
   try {
-    const match = /^new-api-chat:([^:]+):messages:(.+)$/.exec(key)
+    if (match && value === undefined) {
+      // 先停止生成中的存档，再删除会话和未合并的存档，避免删除后又被写回。
+      removals.dispatchEvent(new Event(key))
+      await del(replyDraftKey(match[1], match[2]), chatStore)
+    }
     if (match && (value === undefined || value.includes('"fileId":') || value.includes('"scanPages":'))) {
-      if (value === undefined) removals.dispatchEvent(new Event(key))
       const { writeMessages } = await import("./files")
       await writeMessages(match[1], match[2], value)
     } else if (value === undefined) await del(key, chatStore)
@@ -35,19 +39,55 @@ async function write(key: string, value?: string) {
     historyErrors.dispatchEvent(new Event("error"))
     throw error
   }
+  // 清理失败只会留下一份被会话覆盖的旧存档，不影响本次写入。
+  if (match && value !== undefined) await settleReplyDraft(match[1], match[2], value).catch(() => {})
 }
 
 export const storage: AsyncStorageLike = {
   async getItem(key) {
-    const raw = await get<string>(key, chatStore)
-    if (!raw?.includes('"scanPages":')) return raw ?? null
     const match = /^new-api-chat:([^:]+):messages:(.+)$/.exec(key)
-    if (!match) return raw
+    const [stored, draft] = match
+      ? await getMany<string | ReplyDraftRecord>([key, replyDraftKey(match[1], match[2])], chatStore)
+      : [await get<string>(key, chatStore)]
+    let raw = stored as string | undefined
+    if (raw && draft) raw = (await import("./reply-drafts")).withReplyDraft(raw, draft as ReplyDraftRecord)
+    if (!raw?.includes('"scanPages":') || !match) return raw ?? null
     const { loadScans } = await import("@/features/attachments/scans")
     return loadScans(match[1], match[2], raw)
   },
   setItem: write,
   removeItem: write,
+}
+
+// 生成中的回答单独存放，合并和清理见 reply-drafts.ts。写入时不读取会话记录，切到后台时能在页面冻结前完成。
+export type ReplyDraftRecord = { parentId: string; message: { id: string; metadata?: { custom?: Record<string, unknown> }; [field: string]: unknown } }
+export const replyDraftKey = (account: string, thread: string) => prefixFor(account) + "reply-draft:" + thread
+
+// 运行时写入同一编号的最终结果后删除存档。没有存档时不加载合并模块。
+async function settleReplyDraft(account: string, thread: string, value: string) {
+  const draft = await get<ReplyDraftRecord>(replyDraftKey(account, thread), chatStore)
+  if (draft) await (await import("./reply-drafts")).settleReplyDraft(account, thread, value, draft)
+}
+
+// 直接读取会话记录的地方用这个函数，与运行时看到的内容一致。
+export async function readMessages(account: string, threads: readonly string[]) {
+  const keys = threads.flatMap(thread => [prefixFor(account) + "messages:" + thread, replyDraftKey(account, thread)])
+  const values = await getMany<string | ReplyDraftRecord | undefined>(keys, chatStore)
+  const records = threads.map((_, index) => values[index * 2] as string | undefined)
+  const drafts = threads.map((_, index) => values[index * 2 + 1] as ReplyDraftRecord | undefined)
+  if (!drafts.some(Boolean)) return records
+  const { withReplyDraft } = await import("./reply-drafts")
+  return records.map((raw, index) => withReplyDraft(raw, drafts[index]))
+}
+
+// 单个请求，不读取，写完立即提交。页面隐藏时浏览器只给很短的时间。
+export function saveReplyDraft(account: string, thread: string, draft: ReplyDraftRecord) {
+  return chatStore("readwrite", store => {
+    store.put(draft, replyDraftKey(account, thread))
+    const done = promisifyRequest(store.transaction)
+    store.transaction.commit?.()
+    return done
+  })
 }
 
 // 沿用 idb-keyval 的默认库名，备份还原和现有对话共用同一个事务范围。

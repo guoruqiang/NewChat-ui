@@ -1,7 +1,6 @@
-import { getMany } from "idb-keyval"
 import { visibleText } from "@/components/assistant-ui/elements/citations"
 import { getSession } from "@/lib/api/session"
-import { chatStore, prefixFor } from "@/lib/storage"
+import { readMessages } from "@/lib/storage"
 import { quotedText } from "@/runtime/context"
 import { redactCredentials } from "@/runtime/tasks/redact"
 
@@ -78,5 +77,5 @@ export async function readBatch(account: string, ids: string[]) {
     if (window.requestIdleCallback) window.requestIdleCallback(() => done())
     else window.setTimeout(done, 0)
   })
-  return getMany<string>(ids.map(id => prefixFor(account) + "messages:" + id), chatStore)
+  return readMessages(account, ids)
 }

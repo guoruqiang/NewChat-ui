@@ -29,7 +29,7 @@ export async function migrateOAuthHistory(owner: string, keyIds: string[], signa
             if (!Array.isArray(old) || !Array.isArray(current)) throw new Error("无法读取本机记录")
             const merged = [...current, ...old]
             store.put(threads ? JSON.stringify(merged) : merged, target + suffix)
-          } else if (/^(messages|file|scans):/.test(suffix)) {
+          } else if (/^(messages|file|scans|reply-draft):/.test(suffix)) {
             store.add(value, target + suffix)
           }
         }

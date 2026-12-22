@@ -5,6 +5,7 @@ import { get, keys, set } from "idb-keyval"
 import { site } from "@/config/site"
 import { authStore } from "@/features/auth/auth-store"
 import { login } from "@/test/chat"
+import { storage } from "@/lib/storage"
 import App from "./App"
 
 // 回答分段到达，由测试决定何时继续、正常结束或断开。
@@ -43,9 +44,10 @@ async function messagesKey(accountId: string) {
   }
 }
 
+// 按运行时的读法合并生成中的存档。
 async function stored(accountId: string) {
   const key = await messagesKey(accountId)
-  return key ? JSON.parse((await get<string>(key)) ?? "{}") : undefined
+  return key ? JSON.parse((await storage.getItem(key)) ?? "{}") : undefined
 }
 
 async function ask(text: string) {
@@ -69,10 +71,13 @@ test("生成中页面被回收，重新打开后仍显示已收到的内容和�
   await waitFor(async () => expect(JSON.stringify(await stored(accountId))).toContain("从前有座山"), { timeout: 8000 })
   // 页面被回收时不会再执行任何代码。卸载会触发运行时收尾写入，之后还原为回收前磁盘上的内容。
   const key = (await messagesKey(accountId))!
-  const snapshot = await get<string>(key)
+  const draftKey = key.replace(":messages:", ":reply-draft:")
+  const [snapshot, draft] = [await get(key), await get(draftKey)]
+  expect(draft).toBeDefined()
   cleanup()
   await new Promise(resolve => setTimeout(resolve, 50))
   await set(key, snapshot)
+  await set(draftKey, draft)
 
   await authStore.bootstrap()
   const user = userEvent.setup()
@@ -102,6 +107,8 @@ test("中途存档后正常完成，记录只有一条完整回答", async () =>
     expect(repo.messages[1].message.status.type).toBe("complete")
     expect(repo.messages[1].message.content).toEqual([{ type: "text", text: "前半，后半。" }])
     expect(repo.headId).toBe(repo.messages[1].message.id)
+    // 最终结果写入后存档已删除。
+    expect(await get((await messagesKey(accountId))!.replace(":messages:", ":reply-draft:"))).toBeUndefined()
   }, { timeout: 8000 })
   expect(screen.queryByRole("button", { name: "重试" })).toBeNull()
 }, 20_000)

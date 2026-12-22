@@ -4,11 +4,11 @@ import type { DocumentInfo, DocumentMeta } from "@/features/attachments/limits"
 import { translate } from "@/i18n"
 import type { Artifact, ArtifactIndex } from "@/features/artifacts/types"
 import { limitMessage, type FileLimit } from "@/i18n/files"
-import { get, getMany, promisifyRequest } from "idb-keyval"
+import { get, promisifyRequest } from "idb-keyval"
 import { site } from "@/config/site"
 import { getAccountId } from "./api/session"
 import { loadScans, storeScans } from "@/features/attachments/scans"
-import { chatStore, createChatStorage, onHistoryRemoval, prefixFor } from "./storage"
+import { chatStore, createChatStorage, onHistoryRemoval, prefixFor, readMessages } from "./storage"
 
 export type Original = {
   name: string
@@ -115,7 +115,7 @@ export async function listFiles(account: string, projects: Project[]) {
   for (const project of projects) {
     for (const file of project.files) preview(file, translate("项目「{name}」", { name: project.name }))
   }
-  const records = await getMany<string>(threads.map(t => prefixFor(account) + "messages:" + t.remoteId), chatStore)
+  const records = await readMessages(account, threads.map(t => t.remoteId))
   for (const [index, record] of records.entries()) {
     if (!record) continue
     const source = translate("对话「{name}」", { name: threads[index].title || translate("未命名") })
