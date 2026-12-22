@@ -313,8 +313,8 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary, p
         {onTemporary && (
           <Button variant="ghost" aria-label={temporary ? t("退出临时聊天") : t("临时聊天")}
             title={busy ? t("请先结束当前操作") : temporary ? t("退出后清除临时消息") : t("临时聊天不写入本机历史")}
-            disabled={busy} onClick={onTemporary} className="h-9 rounded-full px-2">
-            <MessageSquareDashedIcon className="size-[18px]" />{temporary && t("退出临时聊天")}
+            disabled={busy} onClick={onTemporary} className={cn("h-9 rounded-full px-2", temporary && "max-md:bg-muted")}>
+            <MessageSquareDashedIcon className="size-[18px]" />{temporary && <span className="max-md:hidden">{t("退出临时聊天")}</span>}
           </Button>
         )}
         </div>

@@ -11,7 +11,7 @@ import { useModelCatalog } from "@/lib/model-catalog"
 import { getSession } from "@/lib/api/session"
 import type { ModelInfo, Session } from "@/lib/types"
 
-const trigger = "text-muted-foreground hover:bg-black/[0.07] hover:text-foreground h-9 min-w-0 max-w-36 gap-1 sm:max-w-56 rounded-full px-2.5 text-[15px] max-[420px]:px-0.5 max-[420px]:text-sm max-[420px]:[&>svg]:hidden dark:hover:bg-white/15"
+const trigger = "text-muted-foreground hover:bg-black/[0.07] hover:text-foreground h-9 min-w-0 max-w-56 gap-1 rounded-full px-2.5 text-[15px] max-md:px-2 dark:hover:bg-white/15"
 
 // 去掉 GPT- 前缀，和 ChatGPT 输入框里的「6.3 Astra」写法一致；支持的思考强度紧跟在后面。
 function PickerValue() {
@@ -21,14 +21,14 @@ function PickerValue() {
   const level = efforts?.find(item => item.id === effort)?.name
   const name = String(selectedModel.name).replace(/^gpt-(?=\d)/i, "")
   return (
-    <span className="flex min-w-0 items-center gap-1 max-[420px]:flex-col max-[420px]:gap-0 max-[420px]:text-xs">
-      <span className="max-w-full truncate">{name}</span>
-      {level && <span className="max-w-full truncate text-blue-600 dark:text-blue-400">{level}</span>}
+    <span className="flex min-w-0 items-center gap-1">
+      <span className="truncate">{name}</span>
+      {level && <span className="shrink-0 text-blue-600 dark:text-blue-400">{level}</span>}
     </span>
   )
 }
 
-function AvailableModels({ models }: { models: ModelInfo[] }) {
+function AvailableModels({ models, header }: { models: ModelInfo[]; header?: boolean }) {
   const t = useT()
   const { effort, setEffort } = useEffort()
   const { selected, remember } = useModelPreference(models)
@@ -53,8 +53,8 @@ function AvailableModels({ models }: { models: ModelInfo[] }) {
       variant="ghost"
       className={trigger}
       contentClassName="flex max-h-(--available-height) max-w-[calc(100vw-2rem)] flex-col [&_[data-slot=command-list]]:min-h-0 [&_[data-slot=command]]:min-h-0"
-      side="top"
-      align="end"
+      side={header ? "bottom" : "top"}
+      align={header ? "center" : "end"}
       trigger={<PickerValue />}
       searchable
     >
@@ -78,11 +78,11 @@ function AvailableModels({ models }: { models: ModelInfo[] }) {
   )
 }
 
-function AccountModels({ session }: { session: Session }) {
+function AccountModels({ session, header }: { session: Session; header?: boolean }) {
   const t = useT()
   const { models, visibleModels, unsupported, setFilters, error, refresh, loading } = useModelCatalog(session)
   const enabled = visibleModels.filter(model => model.enabled)
-  if (enabled.length) return <AvailableModels models={enabled} />
+  if (enabled.length) return <AvailableModels models={enabled} header={header} />
   if (models.some(model => model.enabled)) {
     return (
       <Button variant="ghost" size="sm" className="rounded-full px-2"
@@ -113,12 +113,12 @@ function GuestModels() {
   )
 }
 
-// 放在输入框右侧，模型和思考强度在同一个菜单里选择。
-export function ModelPicker({ signedIn = true }: { signedIn?: boolean }) {
+// 桌面放在输入框右侧，手机放在顶部中间，菜单随之向上或向下展开。模型和思考强度在同一个菜单里选择。
+export function ModelPicker({ signedIn = true, header }: { signedIn?: boolean; header?: boolean }) {
   const session = getSession()
   return (
     <div data-model-picker className="flex min-w-0 items-center">
-      {!signedIn ? <GuestModels /> : session ? <AccountModels key={session.keyId ?? session.accountId} session={session} /> : null}
+      {!signedIn ? <GuestModels /> : session ? <AccountModels key={session.keyId ?? session.accountId} session={session} header={header} /> : null}
     </div>
   )
 }

@@ -75,7 +75,11 @@ test("生成中页面被回收，重新打开后仍显示已收到的内容和�
   const [snapshot, draft] = [await get(key), await get(draftKey)]
   expect(draft).toBeDefined()
   cleanup()
-  await new Promise(resolve => setTimeout(resolve, 50))
+  // 收尾写入把状态记为已取消并删除存档。等它完成再还原，否则会覆盖还原的内容。
+  await waitFor(async () => {
+    expect((await stored(accountId)).messages[1].message.status.reason).toBe("cancelled")
+    expect(await get(draftKey)).toBeUndefined()
+  }, { timeout: 8000 })
   await set(key, snapshot)
   await set(draftKey, draft)
 

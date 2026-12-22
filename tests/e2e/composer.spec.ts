@@ -50,7 +50,7 @@ test("中文选字时两个触发符都不打开菜单、不提交，命令只�
   expect(api.chats[1]).not.toContain("propose_change")
 })
 
-test("窄屏用量环旁保留英文强度和模型版本，发送键与输入框维持原尺寸", async ({ page }) => {
+test("窄屏顶部完整显示英文强度和模型版本，发送键维持原尺寸，输入框占满余下宽度", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("new-api-chat:language", "en"))
   await setup(page, 390, "light", "")
   const picker = page.getByRole("combobox", { name: /Current model/ })
@@ -61,9 +61,9 @@ test("窄屏用量环旁保留英文强度和模型版本，发送键与输入�
   await expect(picker).toContainText("6.3")
   await expect(picker).toContainText("6.3 Astra")
   await expect(picker).toHaveAccessibleName("Current model GPT-6.3 Astra Extra High")
-  expect(await picker.locator(".truncate").evaluateAll(items => items.map(item => item.scrollWidth - item.clientWidth))).toEqual([0, 0])
+  expect(await picker.locator(".truncate").evaluateAll(items => items.map(item => item.scrollWidth - item.clientWidth))).toEqual([0])
   await expect(button(page, "Send")).toHaveCSS("width", "36px")
-  expect((await page.locator("[data-chat-input]").boundingBox())!.width).toBeGreaterThanOrEqual(112)
+  expect((await page.locator("[data-chat-input]").boundingBox())!.width).toBeGreaterThan(220)
   await shot(page, "AZ/english-390")
 })
 

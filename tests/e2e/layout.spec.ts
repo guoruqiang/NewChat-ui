@@ -146,7 +146,7 @@ for (const width of [1280, 768, 390]) {
     await expect(composer).toHaveCSS("height", "54px")
     await expect(composer).toHaveCSS("width", Math.min(768, width - sidebarWidth - 64) + "px")
     await expect(box).toHaveAttribute("placeholder", "输入问题")
-    await expect(composer.getByRole("combobox", { name: /当前模型/ })).toBeVisible()
+    await expect(composer.getByRole("combobox", { name: /当前模型/ })).toHaveCount(mobile ? 0 : 1)
     await expect(page.locator(".chat-starters")).toHaveCount(0)
     const plus = composer.getByRole("button", { name: "添加附件或设置对话" })
     const send = composer.getByRole("button", { name: "发送", exact: true })
@@ -159,11 +159,16 @@ for (const width of [1280, 768, 390]) {
     const modelRect = (await model.boundingBox())!
     expect(formRect.y - titleRect.y - titleRect.height).toBeCloseTo(24, 0)
     expect(formRect.x + formRect.width / 2).toBeCloseTo((width + sidebarWidth) / 2, 0)
-    // 模型选择在输入框内、发送键左侧，顶部不再单独放置。
-    expect(modelRect.y).toBeGreaterThan(formRect.y)
-    expect(modelRect.y + modelRect.height).toBeLessThan(formRect.y + formRect.height)
-    expect(modelRect.x).toBeGreaterThan((await box.boundingBox())!.x)
-    expect(modelRect.x + modelRect.width).toBeLessThanOrEqual((await send.boundingBox())!.x)
+    // 桌面的模型选择在输入框内、发送键左侧。手机放在顶部中间，把输入框的宽度让给文字。
+    if (mobile) {
+      expect(modelRect.y).toBeLessThan(16)
+      expect((await box.boundingBox())!.width).toBeGreaterThan(220)
+    } else {
+      expect(modelRect.y).toBeGreaterThan(formRect.y)
+      expect(modelRect.y + modelRect.height).toBeLessThan(formRect.y + formRect.height)
+      expect(modelRect.x).toBeGreaterThan((await box.boundingBox())!.x)
+      expect(modelRect.x + modelRect.width).toBeLessThanOrEqual((await send.boundingBox())!.x)
+    }
     expect((await plus.boundingBox())!.x).toBeLessThan((await box.boundingBox())!.x)
     expect((await send.boundingBox())!.x).toBeGreaterThan((await box.boundingBox())!.x)
     const rail = page.getByRole("complementary", { name: "侧栏" })
@@ -1899,8 +1904,8 @@ test("320 像素宽时输入区保留可输入的宽度，占位文字一行，�
   await page.goto(home)
   await expect(page.getByRole("combobox")).toBeVisible()
   const box = page.getByRole("textbox", { name: "输入问题" })
-  // 模型选择器让出空间：输入区不少于 7rem，高度是一行，占位文字不再一字一行竖排。
-  expect((await box.boundingBox())!.width).toBeGreaterThanOrEqual(112)
+  // 模型选择器移到顶部，输入框只剩加号和发送。
+  expect((await box.boundingBox())!.width).toBeGreaterThanOrEqual(150)
   await expect(box).toHaveCSS("height", "36px")
   await expect(page.locator(".chat-composer")).toHaveCSS("height", "54px")
   await checkWidth(page)
@@ -1912,6 +1917,43 @@ test("320 像素宽时输入区保留可输入的宽度，占位文字一行，�
     const offset = (title.y + composer.y + composer.height) / 2 - height / 2
     expect(Math.abs(offset + height * 0.08)).toBeLessThanOrEqual(2)
   }
+})
+
+for (const width of [390, 320]) test(`${width} 宽时顶部的模型选择与两侧按钮不重叠，菜单向下展开，切换宽度保留草稿`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 700 })
+  await page.goto(home)
+  const picker = page.getByRole("combobox", { name: /当前模型/ })
+  const box = page.getByRole("textbox", { name: "输入问题" })
+  const top = page.locator("[data-model-picker]").locator("..")
+  const check = async (right: string) => {
+    const usage = (await top.locator("[data-slot=context-display-trigger]").boundingBox())!
+    expect((await picker.boundingBox())!.x).toBeGreaterThanOrEqual(40)
+    expect(await picker.locator(".truncate").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+    expect(usage.x + usage.width).toBeLessThanOrEqual((await page.getByRole("button", { name: right, exact: true }).boundingBox())!.x)
+    await checkWidth(page)
+  }
+  await expect(picker).toBeVisible()
+  await check("临时聊天")
+  await picker.click()
+  const search = page.getByPlaceholder("搜索模型或厂商")
+  await expect(search).toBeVisible()
+  await expect.poll(async () => (await search.boundingBox())!.y).toBeGreaterThan((await picker.boundingBox())!.y + 30)
+  await page.screenshot({ path: `test-results/BI/menu-${width}.png`, animations: "disabled" })
+  await page.keyboard.press("Escape")
+  await box.fill("这个输入框现在可以在一行里放下更多的文字，不会再被模型名称挡住")
+  await page.screenshot({ path: `test-results/BI/draft-${width}.png`, animations: "disabled" })
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await expect(page.locator(".chat-composer").getByRole("combobox")).toBeVisible()
+  await expect(box).toHaveValue(/更多的文字/)
+  await page.setViewportSize({ width, height: 700 })
+  await box.press("Enter")
+  await expect(page.getByText(reply)).toBeVisible()
+  await check("右侧栏")
+  await page.screenshot({ path: `test-results/BI/chat-${width}.png`, animations: "disabled" })
+  await page.getByRole("button", { name: "临时聊天", exact: true }).click()
+  await expect(page.getByRole("button", { name: "退出临时聊天" })).toBeVisible()
+  await check("退出临时聊天")
+  await page.screenshot({ path: `test-results/BI/temporary-${width}.png`, animations: "disabled" })
 })
 
 test("390 宽滚动到首条提问操作时，复制和编辑不被右上角按钮遮挡", async ({ page, api }) => {

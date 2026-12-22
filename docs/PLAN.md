@@ -90,6 +90,7 @@ F 通用化（1 个 AI）  站点配置、独立部署、界面和文档
 | BE | 浏览器内运行代码 | BD | 总控 | 待合并 |
 | BF | 第三版联调与发布验收 | AW 至 BG | 总控 | 待合并 |
 | BH | 生成中断后保留回答、旧版浏览器兼容 | BF | Claude | 待合并 |
+| BI | 手机模型选择移到顶部 | BH | Claude | 待合并 |
 
 T0 到 Q 已合并进 `main`。
 
@@ -313,6 +314,12 @@ T0 到 Q 已合并进 `main`。
 - **独占路径**　`src/runtime/model-adapter.ts`、`src/runtime/reply-draft.ts`、`src/runtime/tasks/recovery.ts` 的 `saveProgress` 签名、`src/lib/compat.ts`、`URL.canParse` 与 `AbortSignal.any` 的调用处、`.oxlintrc.json`、相关测试、本任务卡和交接说明。
 - **目标**　普通对话生成中切后台、断网或页面被系统回收后，重新打开仍能看到已收到的内容和重试入口。iOS 16.4 和 Safari 17.3 以下不再因 `URL.canParse`、`AbortSignal.any` 导致联网搜索、生图、任务和登录失败。
 - **验收**　模拟冻结、隐藏、关闭和断流时本机记录保留部分回答；正常完成后不多出消息；卸载后重新挂载可见部分回答和重试；临时聊天不写入；删除会话后不写回。删除两个接口后搜索来源、生图链接、备份导入和信号合并仍可用。通过 `npm run check`。
+
+### BI 手机模型选择移到顶部
+
+- **独占路径**　`src/features/models/model-picker.tsx`、`src/components/assistant-ui/elements/thread.aui.tsx` 的输入框与顶部、`src/components/layout/clone-thread-shell.tsx` 的临时聊天按钮、相关浏览器测试、项目书对应条目、本任务卡和交接说明。
+- **目标**　宽度小于 768px 时，模型选择和用量环从输入框移到顶部中间，输入框只留加号和发送。桌面布局不变。负责人已同意手机端不再沿用 U 任务卡「去掉顶部模型按钮」的要求。
+- **验收**　390 和 320 像素下顶部各按钮不重叠、模型名不截断，菜单向下展开，切换宽度不丢草稿。通过 `npm run check` 和 `npm run test:browser`。
 
 ## 5. 发布前核对
 

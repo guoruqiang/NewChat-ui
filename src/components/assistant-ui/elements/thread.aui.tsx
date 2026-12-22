@@ -34,7 +34,7 @@ import {
   SquareIcon,
   Volume2,
 } from "lucide-react"
-import { lazy, Suspense, useContext, useRef, useState, type FC } from "react"
+import { lazy, Suspense, useContext, useRef, useState, type FC, type ReactNode } from "react"
 import { ContextConfirm } from "@/components/layout/context-confirm"
 import { useContextCheck } from "@/components/layout/use-context-check"
 import { ChatError, LoginExpired } from "@/components/layout/chat-error"
@@ -89,8 +89,16 @@ function ThreadContent({ signedIn, expired, temporary }: ThreadProps) {
   const locked = useAuiState(s => s.threads.threadItems.find(i => i.id === s.threads.mainThreadId)?.custom?.locked)
   const empty = useAuiState((s) => !s.thread.messages.length && (!s.thread.isLoading || s.threads.isLoading))
   const mobile = useMediaQuery("(max-width: 767px), (hover: none), (any-pointer: coarse)", {})
+  const narrow = useMediaQuery("(width < 48rem)", {})
+  const workspace = useFolder()
+  const usage = signedIn && <ContextUsage instructions={workspace.folder?.instructions} />
   return (
     <ThreadPrimitive.Root hidden={pages?.viewing} className="flex h-full flex-col items-stretch bg-white px-4 text-[#0d0d0d] dark:bg-black dark:text-[#ececec]">
+      {/* 窄屏的输入框只留加号和发送。两侧留出菜单按钮与右上角两个按钮的宽度。 */}
+      {narrow && <div className="absolute inset-x-23 top-2 z-10 flex h-9 items-center justify-center max-[374px]:left-12">
+        <ModelPicker signedIn={signedIn} header />
+        {usage}
+      </div>}
       {/* 欢迎页和历史页共用同一个输入框，切换时保留焦点、输入法和待提交的文字。 */}
       <ThreadPrimitive.Viewport
         className={empty
@@ -121,7 +129,9 @@ function ThreadContent({ signedIn, expired, temporary }: ThreadProps) {
         >
           {empty ? <EmptyState signedIn={signedIn} expired={expired} temporary={temporary} /> : <ThreadScrollToBottom />}
           <ComposerPrimitive.TriggerPopoverRoot>
-            <Composer signedIn={signedIn} />
+            <Composer signedIn={signedIn} workspace={workspace}>
+              {!narrow && <>{usage}<ModelPicker signedIn={signedIn} /></>}
+            </Composer>
           </ComposerPrimitive.TriggerPopoverRoot>
           {!empty && (
             <p className="text-center text-xs text-[#5d5d5d] dark:text-[#afafaf]">
@@ -151,10 +161,9 @@ function EmptyState({ signedIn, expired, temporary }: ThreadProps) {
   )
 }
 
-function Composer({ signedIn }: { signedIn: boolean }) {
+function Composer({ signedIn, workspace, children }: { signedIn: boolean; workspace: ReturnType<typeof useFolder>; children: ReactNode }) {
   const t = useT()
   const aui = useAui()
-  const workspace = useFolder()
   const check = useContextCheck("send")
   const enqueue = useContextCheck("queue")
   const [primary] = useSendWhileRunning()
@@ -248,8 +257,7 @@ function Composer({ signedIn }: { signedIn: boolean }) {
             className="max-h-52 min-h-9 min-w-28 flex-1 resize-none bg-transparent py-1.5 pr-2 pl-1 text-base text-[#0d0d0d] outline-none placeholder:text-[#8e8e8e] dark:text-[#ececec]"
           />
           <div className="flex min-w-0 shrink items-center gap-1 max-[420px]:gap-0">
-            {signedIn && <ContextUsage instructions={workspace.folder?.instructions} />}
-            <ModelPicker signedIn={signedIn} />
+            {children}
             <ComposerPrimaryAction signedIn={signedIn} modelReady={modelReady} beforeSend={beforeSend} />
           </div>
         </div>
