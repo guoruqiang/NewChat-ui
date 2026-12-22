@@ -251,6 +251,8 @@ export function useTaskMode() {
   }
   const once = useAuiState(s => s.composer.runConfig.custom?.code === true)
   const selected = runMode(once && code ? "code" : value, level?.id ?? "", model)
+  // 由思考强度自动进入的工作模式，模型菜单已显示档位，也可在那里切回轻度。
+  const automatic = unified && selected === "work" && runMode(undefined, level?.id ?? "", model) === "work"
   const preset = useAuiState(s => s.composer.runConfig.custom?.preset)
   const canResearch = work && !!model && model.tools !== false && toolOptions(model, disabled).web_search && selected !== "code"
   const research = canResearch && preset === "research"
@@ -276,5 +278,5 @@ export function useTaskMode() {
     if (value) choose()
   }
   return { canResearch, research, toggleResearch, searchLabel: agents ? "分工检索" as const : "分章检索" as const,
-    work, code, unified, selected, level, running, choose, clear, toggleCode, canToggleCode: code && model?.tools !== false && value !== "code" }
+    work, code, unified, selected, automatic, level, running, choose, clear, toggleCode, canToggleCode: code && model?.tools !== false && value !== "code" }
 }

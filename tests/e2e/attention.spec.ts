@@ -9,7 +9,7 @@ async function work(page: Page) {
   await page.getByRole("combobox").click()
   await page.getByRole("radio", { name: "中", exact: true }).click()
   await page.keyboard.press("Escape")
-  await expect(button(page, "返回聊天")).toHaveText("工作 · 中")
+  await expect(page.getByRole("combobox", { name: /当前模型.*中$/ })).toBeVisible()
 }
 
 async function savedTask(page: Page) {

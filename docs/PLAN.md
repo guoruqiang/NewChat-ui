@@ -93,6 +93,7 @@ F 通用化（1 个 AI）  站点配置、独立部署、界面和文档
 | BI | 手机模型选择移到顶部 | BH | Claude | 待合并 |
 | BJ | 新建文档、Safari 运行代码与键盘遮挡 | BI | Claude | 待合并 |
 | BK | 修复镜像构建的首屏体积超限 | BJ | Claude | 待合并 |
+| BL | 去掉输入框的工作模式标签 | BK | Claude | 待合并 |
 
 T0 到 Q 已合并进 `main`。
 
@@ -334,6 +335,12 @@ T0 到 Q 已合并进 `main`。
 - **独占路径**　`src/features/auth/` 的授权换码与密钥检查、`src/features/attachments/` 的文字解码与图片压缩、`scripts/verify-build.ts`、相关测试、本任务卡和交接说明。
 - **目标**　镜像使用的 Node 24 下首屏体积不超过 450 kB，不放宽上限，登录和附件行为不变。
 - **验收**　在 Node 24.24.0 下通过 `npm run check`，只用 `Dockerfile` 复制的文件可以构建并启动。
+
+### BL 去掉输入框的工作模式标签
+
+- **独占路径**　`src/lib/chat-options.tsx` 的 `useTaskMode`、`src/components/assistant-ui/elements/chat-tools.tsx` 的 `ComposerMode`、相关浏览器测试、项目书对应条目、本任务卡和交接说明。
+- **目标**　由思考强度自动进入工作模式时，输入框不再显示「工作 · 极高」标签和旁边的额度提示。工作模式的执行方式不变。
+- **验收**　中及以上强度不显示标签，在模型菜单选轻度可返回聊天。编程、深度研究、必用工具和旧会话的工作标签保留。通过 `npm run check` 和 `npm run test:browser`。
 
 ## 5. 发布前核对
 

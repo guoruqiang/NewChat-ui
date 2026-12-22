@@ -62,7 +62,7 @@ test("隐藏标签到期仍运行，保留原会话、草稿和档位，提醒�
   })
   await expect(page).toHaveTitle("(1) " + site.name)
   await expect(input(page)).toHaveValue("未发送的草稿")
-  await expect(button(page, "返回聊天")).toHaveText("工作 · 中")
+  await expect(page.getByRole("combobox", { name: /当前模型.*中$/ })).toBeVisible()
   await expect(page.locator("[data-role=assistant]")).toHaveCount(2)
   await button(page, "任务提醒").click()
   await expect(page.getByRole("menuitem", { name: /未读.*核对预算/ })).toBeVisible()

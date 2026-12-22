@@ -252,7 +252,6 @@ export default {
   "任务进度": "Task progress",
   "正在读取资料…": "Loading files…",
   "聊天与工作合并": "Combine chat and work",
-  "工作 · {level}": "Work · {level}",
   "选择强度": "Choose effort",
   "右侧栏": "Side panel",
   "关闭右侧栏": "Close side panel",

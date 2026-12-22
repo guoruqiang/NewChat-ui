@@ -229,7 +229,7 @@ test("退出编程后备份审查，恢复后用中强度重新生成仍只读�
   await page.getByRole("combobox", { name: /当前模型/ }).click()
   await page.getByRole("radio", { name: "中", exact: true }).click()
   await page.keyboard.press("Escape")
-  await expect(button(page, "返回聊天")).toHaveText("工作 · 中")
+  await expect(page.getByRole("combobox", { name: /当前模型.*中$/ })).toBeVisible()
   await button(page, "重新生成").click()
   await waitForSavedReply(page, "中强度复核")
   expect(calls).toHaveLength(2)

@@ -1,4 +1,4 @@
-import { localLabel, useT } from "@/i18n"
+import { useT } from "@/i18n"
 import { lazy, Suspense, useState } from "react"
 import { useAuiEvent } from "@assistant-ui/react"
 import { BookOpenIcon, CodeXmlIcon, BriefcaseBusinessIcon, MessageSquareIcon, CalculatorIcon, CheckIcon, GlobeIcon, ImageIcon, PencilIcon, XIcon } from "lucide-react"
@@ -77,7 +77,8 @@ export function ComposerMode() {
   const [editing, edit] = useState(false)
   const mode = useTaskMode()
   const [agents] = useFeature("agents")
-  if (!required.length && !current && !mode.selected && !mode.research) return null
+  const selected = mode.automatic ? undefined : mode.selected
+  if (!required.length && !current && !selected && !mode.research) return null
   return (
     <div className="flex flex-wrap items-center gap-2 px-2 py-1 text-sm">
       {current && <button type="button" className="bg-muted flex max-w-full items-center gap-1 rounded-full px-3 py-1"
@@ -89,12 +90,12 @@ export function ComposerMode() {
         className="flex items-center gap-1 rounded-full bg-blue-500/10 px-3 py-1 text-blue-600 dark:text-blue-300">
         <BookOpenIcon className="size-4" />{t("深度研究")} · {t(mode.searchLabel)}<XIcon className="size-3.5" />
       </button>}
-      {!mode.research && mode.selected && <button type="button" aria-label={mode.running ? t("请先停止当前回复再切换模式。") : t("返回聊天")}
+      {!mode.research && selected && <button type="button" aria-label={mode.running ? t("请先停止当前回复再切换模式。") : t("返回聊天")}
         title={mode.running ? t("请先停止当前回复再切换模式。") : t("返回聊天")} aria-disabled={mode.running}
         onClick={mode.clear}
         className="flex items-center gap-1 rounded-full bg-blue-500/10 px-3 py-1 text-blue-600 dark:text-blue-300">
-        {mode.selected === "code" ? <><CodeXmlIcon className="size-4" />{t("编程")}</> :
-          <><BriefcaseBusinessIcon className="size-4" />{mode.unified && mode.level ? t("工作 · {level}", { level: localLabel(mode.level.name) }) : t("工作")}</>}<XIcon className="size-3.5" />
+        {selected === "code" ? <><CodeXmlIcon className="size-4" />{t("编程")}</> :
+          <><BriefcaseBusinessIcon className="size-4" />{t("工作")}</>}<XIcon className="size-3.5" />
       </button>}
       {required.map(key => {
         const { icon: Icon, title } = modes[key]
@@ -104,7 +105,7 @@ export function ComposerMode() {
           <Icon className="size-4" />{t(title)}<XIcon className="size-3.5" />
         </button>
       })}
-      {(mode.research || mode.selected) && !mode.running && <span className="text-muted-foreground text-xs">
+      {(mode.research || selected) && !mode.running && <span className="text-muted-foreground text-xs">
         {agents ? t("分工会额外消耗额度") : t("多轮执行会额外消耗额度")}
       </span>}
       {editing && current && <Suspense><ProjectDialog project={current} onClose={() => edit(false)} /></Suspense>}
