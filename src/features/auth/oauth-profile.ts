@@ -1,6 +1,7 @@
 import { site } from "@/config/site"
 import type { OAuthProfile, Session } from "@/lib/types"
 import { isApiKey } from "./parse-hash"
+import { anySignal } from "@/lib/compat"
 
 type OAuth = NonNullable<typeof site.oauth>
 const profileKey = "new-api-chat:oauth:profile"
@@ -67,7 +68,7 @@ async function verifyProfile(jwt: string, oauth: OAuth, signal: AbortSignal) {
 
 export async function fetchOAuthProfile(oauth: OAuth, access: string, idToken: unknown, signal: AbortSignal) {
   try {
-    const timeout = AbortSignal.any([signal, AbortSignal.timeout(3500)])
+    const timeout = anySignal([signal, AbortSignal.timeout(3500)])
     if (idToken !== undefined) {
       if (typeof idToken !== "string") return
       return await verifyProfile(idToken, oauth, timeout)

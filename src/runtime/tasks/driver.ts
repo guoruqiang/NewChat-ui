@@ -3,6 +3,7 @@ import { replayCall, type FunctionCall, type Result, type TaskDriver, type ToolR
 import { invalid, parse, type Outcome, type Values } from "./plan"
 import { signatureOf } from "./recovery"
 import { budgetError, clean, limits, publicSource, type Invocation, type TaskState } from "./state"
+import { anySignal } from "@/lib/compat"
 
 type Declaration = { name: string; description: string; parameters: object }
 type Hooks = {
@@ -46,7 +47,7 @@ export class Driver implements TaskDriver {
     this.child = childCalls !== undefined
     this.calls = childCalls ?? state.calls
     this.rounds = this.child ? limits.childRounds : Math.max(1, limits.mainRounds - state.events.filter(e => e.kind === "request").length)
-    this.signal = AbortSignal.any([options.signal, this.timeout.signal])
+    this.signal = anySignal([options.signal, this.timeout.signal])
   }
 
   // 自带搜索在渠道完成，首轮即使没有函数结果也要继续到章节计划。

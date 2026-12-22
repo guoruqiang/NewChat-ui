@@ -11,6 +11,7 @@ import { checkSize, FileProblem, identify, listOriginals, readOriginal, storageE
 import { fileOptions, originalIssue } from "./file-options"
 import type { DocumentInfo } from "@/features/attachments/limits"
 import { loadScans, storeScans } from "@/features/attachments/scans"
+import { parseUrl } from "@/lib/compat"
 
 const format = "new-api-chat/1"
 
@@ -28,9 +29,9 @@ function parts(value: unknown, role: string) {
   return value.map((part: unknown) => {
     record(part)
     if (part.type === "source" && role === "assistant") {
-      check(typeof part.url === "string" && /^https?:\/\//i.test(part.url) && URL.canParse(part.url))
-      const url = new URL(part.url)
-      check(!url.username && !url.password)
+      check(typeof part.url === "string" && /^https?:\/\//i.test(part.url))
+      const url = parseUrl(part.url)
+      check(url && !url.username && !url.password)
       return { type: part.type, sourceType: "url", url: url.href, id: url.href,
         title: typeof part.title === "string" ? part.title : url.host }
     }

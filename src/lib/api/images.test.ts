@@ -4,6 +4,7 @@ import type { ThreadMessage } from "@assistant-ui/react"
 import { branchImage, requestImage } from "./images"
 import { parseSite } from "@/config/site"
 import { login, sse } from "@/test/chat"
+import { legacyBrowser } from "@/test/legacy"
 import type { ChatDelta, ChatRequest } from "@/lib/types"
 import { previewUrls, rememberPreview } from "./image-preview"
 import { streamChatCompletions } from "./chat-completions"
@@ -221,6 +222,18 @@ test("无效响应和不安全的地址不下载，交回错误后继续回答",
     expect(result.at(-1)).toEqual({ text: "继续回答" })
   }
   expect(fetchMock).not.toHaveBeenCalled()
+})
+
+test("缺少 URL.canParse 的旧版浏览器仍能下载接口返回的图片地址", async () => {
+  legacyBrowser()
+  const fetchMock = vi.fn(async () => new Response(Uint8Array.from(atob(png), c => c.charCodeAt(0)), {
+    headers: { "Content-Type": "image/png" },
+  }))
+  vi.stubGlobal("fetch", fetchMock)
+  const endpoints = { generate: async () => Response.json({ data: [{ url: "https://images.example.test/x.png" }] }), edit: vi.fn() }
+  const result = await requestImage({ prompt: "画落日" }, options(), endpoints)
+  expect(fetchMock).toHaveBeenCalledWith("https://images.example.test/x.png", expect.anything())
+  expect(result.image).toBe(image)
 })
 
 test("停止生成时不调用图像端点，下载中取消时不展示临时链接或发起续答", async () => {

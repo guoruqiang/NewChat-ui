@@ -7,6 +7,7 @@ import { isApiKey, parseHash } from "./parse-hash"
 import { authorizationUrl, authorizePreset, clearPendingOAuth, exchangeOAuthCode, setBalanceAccess, transferBalanceAccess, type BalanceAccess } from "./oauth"
 import { chooseOAuthKey, fingerprint, forgetOAuthKeys, HistoryMigrationError, restoreOAuthKeys, storeCredentials, verifyOAuthSwitch } from "./oauth-keys"
 import { restoreOAuthProfile, saveOAuthProfile } from "./oauth-profile"
+import { anySignal } from "@/lib/compat"
 
 const keyName = () => `new-api-chat:${site.apiBase}:apiKey`
 const draftName = () => `new-api-chat:${site.apiBase}:draft`
@@ -146,7 +147,7 @@ export async function switchOAuthKey(current: Session, index: number, signal: Ab
     throw new Error("登录状态已变更")
   }
   const version = beginLogin()
-  const next = await verifyOAuthSwitch(current, index, AbortSignal.any([signal, AbortSignal.timeout(15_000)]))
+  const next = await verifyOAuthSwitch(current, index, anySignal([signal, AbortSignal.timeout(15_000)]))
   signal.throwIfAborted()
   if (version !== loginVersion || session !== current || site !== currentSite ||
     localStorage.getItem(keyName()) !== current.apiKey) throw new Error("登录状态已变更")
@@ -187,7 +188,7 @@ async function tryPresetOAuth(version: number) {
   const attempt = new AbortController()
   presetAttempt = attempt
   try {
-    const signal = AbortSignal.any([attempt.signal, AbortSignal.timeout(5000)])
+    const signal = anySignal([attempt.signal, AbortSignal.timeout(5000)])
     const result = await authorizePreset(signal, current)
     if (!current()) return "superseded"
     if (!result.error) {

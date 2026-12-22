@@ -133,7 +133,10 @@ export function recoveryPrompt(state: TaskState, recovery: Recovery) {
     JSON.stringify(material)
 }
 
-export async function saveProgress(state: TaskState, message: object) {
+// 普通对话的生成中存档只有编号，任务检查点额外带续跑来源。
+type ProgressTarget = Pick<TaskState, "account" | "threadId" | "parentId" | "messageId"> & Partial<Pick<TaskState, "resumedFrom">>
+
+export async function saveProgress(state: ProgressTarget, message: object) {
   const key = prefixFor(state.account) + "messages:" + state.threadId
   return chatStore("readwrite", async store => {
     const done = promisifyRequest(store.transaction)

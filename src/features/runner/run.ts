@@ -5,6 +5,7 @@ import { getSession } from "@/lib/api/session"
 import { responseError } from "@/lib/api/errors"
 import { featureEnabled } from "@/lib/chat-options"
 import scriptURL from "./worker.ts?worker&url"
+import { anySignal } from "@/lib/compat"
 
 const files = ["pyodide.mjs", "pyodide.asm.mjs", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"]
 
@@ -24,7 +25,7 @@ export async function run(language: Language, code: string, { timeoutMs = 30_000
   frame.src = "/runner.html"
   const { port1, port2 } = new MessageChannel()
   const controller = new AbortController()
-  const stop = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
+  const stop = signal ? anySignal([signal, controller.signal]) : controller.signal
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
     const loaded = new Promise<void>(resolve => { frame.onload = () => resolve() })

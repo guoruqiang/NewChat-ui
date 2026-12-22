@@ -89,6 +89,7 @@ F 通用化（1 个 AI）  站点配置、独立部署、界面和文档
 | BD | 本地文件夹与补丁 | BG | 总控 | 待合并 |
 | BE | 浏览器内运行代码 | BD | 总控 | 待合并 |
 | BF | 第三版联调与发布验收 | AW 至 BG | 总控 | 待合并 |
+| BH | 生成中断后保留回答、旧版浏览器兼容 | BF | Claude | 待合并 |
 
 T0 到 Q 已合并进 `main`。
 
@@ -306,6 +307,12 @@ T0 到 Q 已合并进 `main`。
 ### AM 至 AV 第二版实现
 
 按 [v0.2.0 任务卡](PLAN-v0.2.0.md#任务卡) 顺序实施。各卡的交接说明写入 `docs/handoff/任务号.md`。
+
+### BH 生成中断后保留回答、旧版浏览器兼容
+
+- **独占路径**　`src/runtime/model-adapter.ts`、`src/runtime/reply-draft.ts`、`src/runtime/tasks/recovery.ts` 的 `saveProgress` 签名、`src/lib/compat.ts`、`URL.canParse` 与 `AbortSignal.any` 的调用处、`.oxlintrc.json`、相关测试、本任务卡和交接说明。
+- **目标**　普通对话生成中切后台、断网或页面被系统回收后，重新打开仍能看到已收到的内容和重试入口。iOS 16.4 和 Safari 17.3 以下不再因 `URL.canParse`、`AbortSignal.any` 导致联网搜索、生图、任务和登录失败。
+- **验收**　模拟冻结、隐藏、关闭和断流时本机记录保留部分回答；正常完成后不多出消息；卸载后重新挂载可见部分回答和重试；临时聊天不写入；删除会话后不写回。删除两个接口后搜索来源、生图链接、备份导入和信号合并仍可用。通过 `npm run check`。
 
 ## 5. 发布前核对
 

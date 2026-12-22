@@ -1,4 +1,5 @@
 import { ApiError, type ChatRequest } from "@/lib/types"
+import { parseUrl } from "@/lib/compat"
 import { emptyResultError, readToolPayload } from "./errors"
 import { credentialName, credentialUrl, redactCredentials } from "@/runtime/tasks/redact"
 
@@ -80,9 +81,9 @@ export function searchBody({ model, searchInput }: ChatRequest, id: string, comm
 }
 
 export function sourceLink(value: unknown, title?: unknown, key?: string) {
-  if (!nonblank(value) || !/^https?:\/\//i.test(value) || !URL.canParse(value)) return
-  const url = new URL(value)
-  if (url.username || url.password || credentialUrl(value, key) || [...url.searchParams.keys()].some(name => credentialName.test(name))) return
+  if (!nonblank(value) || !/^https?:\/\//i.test(value)) return
+  const url = parseUrl(value)
+  if (!url || url.username || url.password || credentialUrl(value, key) || [...url.searchParams.keys()].some(name => credentialName.test(name))) return
   return { url: url.href, title: nonblank(title) ? redactCredentials(title.trim(), key) : url.host }
 }
 

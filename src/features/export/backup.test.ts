@@ -1,4 +1,5 @@
 import { login } from "@/test/chat"
+import { legacyBrowser } from "@/test/legacy"
 import { get, keys, set } from "idb-keyval"
 import { expect, test, vi } from "vitest"
 import { createChatStorage, prefixFor } from "@/lib/storage"
@@ -121,6 +122,17 @@ test("项目和空项目随备份重建，来源、图片和工具结果保留�
   await expect(importConversations("reject", JSON.stringify(copy))).rejects.toThrow()
   expect(await get(projectKey("reject"))).toBeUndefined()
   expect(await readProjects("other")).toHaveLength(0)
+})
+
+test("缺少 URL.canParse 的旧版浏览器仍能导入带来源的备份，并拒绝无效地址", async () => {
+  legacyBrowser()
+  const message = (url: string) => ({ ...answer, id: "a", content: [{ type: "source", url, title: "材料" }] })
+  const data = (url: string) => JSON.stringify({ format: "new-api-chat/1", conversations: [{ ...conversation,
+    messages: [conversation.messages[0], { parentId: "q", message: message(url) }] }] })
+  await importConversations("legacy", data("https://example.test/a"))
+  const copy = JSON.parse(await exportConversations("legacy"))
+  expect(copy.conversations[0].messages[1].message.content[0]).toMatchObject({ url: "https://example.test/a" })
+  await expect(importConversations("legacy-bad", data("https://"))).rejects.toThrow()
 })
 
 test("含原件的备份保留生成来源，按新会话编号恢复引用", async () => {

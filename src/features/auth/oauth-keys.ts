@@ -4,6 +4,7 @@ import { site } from "@/config/site"
 import { verifyApiKey } from "@/lib/api/http"
 import { ApiError, type OAuthProfile, type Session } from "@/lib/types"
 import { isApiKey } from "./parse-hash"
+import { anySignal } from "@/lib/compat"
 
 type Entry = {
   apiKey: string
@@ -72,7 +73,7 @@ export async function chooseOAuthKey(
     check()
     const results = await Promise.allSettled(batch.map(async item => {
       const session = candidateFor(item, list, profile)
-      const timeout = entries.length === 1 ? signal : AbortSignal.any([signal, AbortSignal.timeout(3500)])
+      const timeout = entries.length === 1 ? signal : anySignal([signal, AbortSignal.timeout(3500)])
       return { session, rank: await inspect(item, session, timeout) }
     }))
     check()
@@ -189,7 +190,7 @@ export async function loadKeySummaries(session: Session, signal: AbortSignal, re
   const queue = list.entries.filter(item => !item.summary)
   while (queue.length && !signal.aborted) {
     await Promise.allSettled(queue.splice(0, 3).map(async item => {
-      const timeout = AbortSignal.any([signal, AbortSignal.timeout(5000)])
+      const timeout = anySignal([signal, AbortSignal.timeout(5000)])
       try {
         await inspect(item, candidateFor(item, list), timeout)
       } finally {

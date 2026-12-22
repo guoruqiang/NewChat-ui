@@ -5,6 +5,7 @@ import type { ChatDelta, ChatRequest, Session, TaskMode } from "@/lib/types"
 import type { Project } from "@/lib/projects"
 import type { ThreadMessage } from "@assistant-ui/react"
 import { ApiError } from "@/lib/types"
+import { parseUrl } from "@/lib/compat"
 import { credentialName, credentialUrl, redactCredentials } from "./redact"
 
 export const limits = {
@@ -78,9 +79,8 @@ export function clean(text: string, session: Session) {
 
 // 引用来自工具或上游的结构化字段，不经过正文脱敏。含凭据的链接直接舍弃，保留安全网址的正常查询参数。
 export function publicSource(source: NonNullable<ChatDelta["source"]>, session: Session) {
-  if (!URL.canParse(source.url)) return
-  const url = new URL(source.url)
-  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return
+  const url = parseUrl(source.url)
+  if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) return
   if ([...url.searchParams.keys()].some(name => credentialName.test(name))) return
   if (credentialUrl(source.url, session.apiKey)) return
   return { url: source.url, title: clean(source.title, session) }

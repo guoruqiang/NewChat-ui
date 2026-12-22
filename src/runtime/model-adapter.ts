@@ -22,6 +22,7 @@ import { ApiError, type ChatRequest, type Session } from "@/lib/types"
 import { previewNotice, rememberPreview } from "@/lib/api/image-preview"
 import type { TaskState } from "./tasks/state"
 import { contextHistory, contextSettings, reviewPrompt, takeContext } from "./context"
+import { ReplyDraft } from "./reply-draft"
 
 // 只取最近两个用户回合的可见文字，尊重上下文限制，不带系统提示、项目资料和附件。
 function recentText(messages: readonly ThreadMessage[], count = messages.length) {
@@ -64,7 +65,7 @@ export function modelForRun({ runConfig, context }: Pick<Parameters<ChatModelAda
 
 export function createModelAdapter(projectId?: () => unknown, getThreadId?: () => string, locked = () => false): ChatModelAdapter {
   const run: ChatModelAdapter["run"] = async function* ({
-    messages, abortSignal, context, runConfig, unstable_threadId, unstable_assistantMessageId,
+    messages, abortSignal, context, runConfig, unstable_threadId, unstable_assistantMessageId, unstable_parentId,
   }) {
     const model = modelForRun({ runConfig, context })
     const recovery = runConfig.custom?.resumeTask === true
@@ -85,6 +86,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
     const runOutput = messages.at(-1)?.metadata.custom.runOutput === true
     const preset = !reviewDiff && runConfig.custom?.preset === "research" && runConfig.custom.mode !== "code" ? "research" : undefined
     if (preset && !required.includes("web_search")) required.push("web_search")
+    let draft: ReplyDraft | undefined
     try {
       if (!model) throw new ApiError("model", "请先选择可用模型。")
       if (snapshot && snapshot.model !== model) throw new ApiError("model", "模型已切换，请确认后重试。")
@@ -151,6 +153,12 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
         return
       }
       const stream = apiClient.streamChat(request)
+      // 临时聊天没有 threadId，不写入本机。
+      if (threadId && unstable_parentId && unstable_assistantMessageId) {
+        draft = new ReplyDraft({ account: session.accountId, threadId, parentId: unstable_parentId, messageId: unstable_assistantMessageId })
+      }
+      // 与出错时写入的字段一致，重新打开后重试仍沿用原提问的必用工具和模式。
+      const draftCustom = { mode: "chat", effort: request.effort, requiredTools: required, preset: runConfig.custom?.preset }
       let text = ""
       let reasoning = ""
       let searching = ""
@@ -177,16 +185,15 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
         if (delta.image) extra.push({ type: "image", image: delta.image, filename: "生成的图像" })
         if (delta.activity) extra.push({ type: "data", name: "activity", data: delta.activity })
         // 每次传累计内容，收到正文前保留思考块的生成状态。
-        yield {
-          metadata: { custom: { mode: "chat", effort: request.effort } },
-          content: [
-            ...(reasoning ? [{ type: "reasoning" as const, text: reasoning }] : []),
-            ...(text ? [{ type: "text" as const, text }] : []),
-            ...extra, ...sources,
-            ...(drawing ? [{ type: "data" as const, name: "drawing", data: "" }] : []),
-            ...(searching ? [{ type: "data" as const, name: "searching", data: searching }] : []),
-          ],
-        }
+        const content: ThreadAssistantMessagePart[] = [
+          ...(reasoning ? [{ type: "reasoning" as const, text: reasoning }] : []),
+          ...(text ? [{ type: "text" as const, text }] : []),
+          ...extra, ...sources,
+          ...(drawing ? [{ type: "data" as const, name: "drawing", data: "" }] : []),
+          ...(searching ? [{ type: "data" as const, name: "searching", data: searching }] : []),
+        ]
+        draft?.update(content, draftCustom)
+        yield { metadata: { custom: { mode: "chat", effort: request.effort } }, content }
       }
       if (threadId && !abortSignal.aborted) report(session.accountId, threadId, "done")
     } catch (error) {
@@ -195,6 +202,8 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       // 界面层捕获 ApiError，负责恢复草稿并提供相应操作。
       throw error
     } finally {
+      // 必须先于运行时写入最终结果完成，否则旧存档会覆盖完整回答。
+      await draft?.close()
       if (threadId && (abortSignal.aborted || session !== getSession())) report(session.accountId, threadId)
       recovery?.release()
     }

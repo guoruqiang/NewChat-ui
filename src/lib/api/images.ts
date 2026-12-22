@@ -3,6 +3,7 @@ import { getSession } from "./session"
 import { parseUsage } from "@/features/usage/store"
 import { site } from "@/config/site"
 import { ApiError, type ChatRequest } from "@/lib/types"
+import { parseUrl } from "@/lib/compat"
 import { emptyResultError, isAbortError, readToolPayload } from "./errors"
 import type { FunctionCall, Post } from "./tools"
 
@@ -130,9 +131,10 @@ export async function requestImage(task: ImageTask, options: ChatRequest, endpoi
   try {
     if (typeof item?.b64_json === "string" && item.b64_json) return { image: localImage(item.b64_json), usage }
     if (typeof item?.url !== "string" || !item.url) throw new Error("图像接口没有返回图片。")
-    if (!URL.canParse(item.url) || key && (item.url.includes(key) || decodeURIComponent(item.url).includes(key)))
+    const parsed = parseUrl(item.url)
+    if (!parsed || key && (item.url.includes(key) || decodeURIComponent(item.url).includes(key)))
       throw new Error("图片地址无效。")
-    url = new URL(item.url)
+    url = parsed
     const local = url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
     if (url.username || url.password || (url.protocol !== "https:" && !local)) throw new Error("图片地址无效。")
   } catch (error) {

@@ -23,6 +23,7 @@ import {
   budgetError, clean, finishState, initialState, limits, publicError, publicSource,
   type Phase, type TaskEvent, type TaskInput, type TaskState,
 } from "./state"
+import { anySignal } from "@/lib/compat"
 
 export class Task {
   readonly input: TaskInput
@@ -42,7 +43,7 @@ export class Task {
     this.state = input.recovery ? restoreState(initialState(input), input.recovery) : initialState(input)
     if (input.recovery) this.extra.push(...input.recovery.content.filter(p => p.type === "image" || p.type === "source"))
     this.changed = changed
-    this.signal = AbortSignal.any([input.request.signal, this.controller.signal])
+    this.signal = anySignal([input.request.signal, this.controller.signal])
     this.scheduler = new Scheduler(input, this.state, {
       signal: this.signal, check: () => this.check(), changed, allowed: name => this.interaction.allowed(name),
       fatal: error => this.controller.abort(error),
