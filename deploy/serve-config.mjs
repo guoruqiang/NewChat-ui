@@ -65,7 +65,7 @@ const config = {
     ] },
     { source: "runner.html", headers: [
       { key: "X-DNS-Prefetch-Control", value: "off" },
-      { key: "Content-Security-Policy", value: "default-src 'none'; script-src 'unsafe-inline' blob: 'wasm-unsafe-eval'; worker-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; sandbox allow-scripts; " + ancestors },
+      { key: "Content-Security-Policy", value: "default-src 'none'; script-src 'unsafe-inline' data: 'wasm-unsafe-eval'; worker-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; sandbox allow-scripts; " + ancestors },
     ] },
     { source: "assets/**", headers: [
       { key: "Cache-Control", value: "public, max-age=31536000, immutable" },

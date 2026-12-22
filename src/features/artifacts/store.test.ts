@@ -102,6 +102,23 @@ test("同一账号其他项目不可读，未授权编号、上传原件和未�
   await expect(loadArtifact(scope, local.id)).rejects.toThrow(unavailable)
 })
 
+test.each(["responses", "chat"] as const)("%s 工具声明允许省略参数，新建时忽略空编号和版本 1，不放宽已有文件的授权", async protocol => {
+  const { input } = await init()
+  const save = call("write_file", "new", { name: "观测.md", file_id: "", base_version: 1, content: "# 观测\n降水 12 毫米" })
+  const bodies = mockTurns(protocol, [save], "已保存")
+  const { state } = await collectTask({ ...input, request: { ...input.request, protocol } })
+  expect(state.artifacts).toMatchObject([{ name: "观测.md", version: 1 }])
+  const tools: { name: string; strict?: boolean }[] = JSON.parse(bodies[0]).tools.map((tool: { function?: object }) => tool.function ?? tool)
+  expect(tools.find(tool => tool.name === "write_file")?.strict).toBe(false)
+  expect(tools.find(tool => tool.name === "read_file")?.strict).toBe(false)
+
+  const files = new TaskFiles(input, { ...state, artifacts: [] })
+  for (const args of [
+    { file_id: "", base_version: 2, name: "a.md" }, { file_id: "", base_version: 1 }, { base_version: 1, name: "a.md" },
+    { file_id: " ", base_version: 1, name: "a.md" }, { file_id: "F1", base_version: 1, name: "a.md" },
+  ]) expect((await files.invoke("write_file", { ...args, content: "越权" })).ok).toBe(false)
+})
+
 test("任务写入代码保留引号和换行，重复调用只写一份，临时文件不写入本机", async () => {
   const { input, scope } = await init()
   const text = '.task-header { mask-image: none; }\nspan::after { content: "中文"; }'

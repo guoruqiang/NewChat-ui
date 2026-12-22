@@ -41,7 +41,7 @@
 
 - `src/components/layout/settings-context.ts` 的 `useSettings()` 为已登录入口提供 `open({ category, customPrompt?, finalFocus })` 及共用的余额状态。访客仍走登录入口。
 - `ModelManager` 和 `AssistantPicker` 是设置内容区内的面板。`useModelPreference` 让模型列表和选择器使用相同的选择、回退和记忆规则。
-- `useVisualViewport()` 在移动端同步可见高度和顶部偏移，收起键盘后恢复 `100dvh`。版本常量 `__APP_VERSION__` 在 Vite 构建时注入，仅用于关于页。
+- `useVisualViewport()`（BJ 起改为 `src/app/visual-viewport.ts`，随页面加载）在移动端同步可见高度和顶部偏移，收起键盘后恢复 `100dvh`。版本常量 `__APP_VERSION__` 在 Vite 构建时注入，仅用于关于页。
 
 ## 和任务卡不一致的地方，以及原因
 

@@ -15,11 +15,9 @@ export function stream() {
   }
 }
 
-async function loadModule(source: BlobPart) {
-  const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }))
-  try { return await import(/* @vite-ignore */ url) }
-  finally { URL.revokeObjectURL(url) }
-}
+// Safari 拒绝在不透明来源的 Worker 中导入 blob: 模块，data: 模块在各浏览器均可用。
+const moduleURL = (source: string) => "data:text/javascript;charset=utf-8," + encodeURIComponent(source)
+const loadModule = (source: ArrayBuffer) => import(/* @vite-ignore */ moduleURL(new TextDecoder().decode(source)))
 
 function offline(): never { throw new Error("Network access is disabled") }
 
@@ -29,9 +27,11 @@ self.onmessage = async ({ data, ports }: MessageEvent<{ code: string; buffers: A
   const stdout = stream(), stderr = stream()
   const encoder = new TextEncoder()
   const log = (target: typeof stdout) => (...args: unknown[]) => {
-    if (!target.truncated) target.write(encoder.encode(args.map(String).join(" ") + "\n"))
+    // 错误堆栈里的模块地址就是整段代码，换成短名。
+    if (!target.truncated) target.write(encoder.encode(args.map(String).join(" ").replaceAll(program, "main.js") + "\n"))
   }
   const { code, buffers } = data
+  const program = moduleURL(code)
   let exitCode = 0
   let ready = false
   try {
@@ -82,7 +82,7 @@ async def _main():
     return 0
 await _main()`)
     } else {
-      await loadModule(code)
+      await import(/* @vite-ignore */ program)
     }
   } catch (error) {
     if (!ready) return send(null)

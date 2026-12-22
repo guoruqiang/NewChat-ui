@@ -157,7 +157,8 @@ export class TaskFiles {
       }
       if (this.input.reviewDiff || state.mode === "code" || name !== "write_file" || typeof content !== "string" ||
           Object.keys(args).some(k => !["file_id", "name", "base_version", "content"].includes(k))) return invalid()
-      if (id === undefined ? typeof args.name !== "string" || !args.name || base !== undefined
+      // 有的渠道忽略 strict: false，新建时仍会带上空编号和版本 1。
+      if (id === undefined || id === "" ? typeof args.name !== "string" || !args.name || base !== undefined && (id !== "" || base !== 1)
         : !file || file.version !== base || args.name !== undefined && args.name !== file.name) return invalid(unavailable)
       const text = this.input.revision && file
         ? replaceRange(versionOf(await loadArtifact(state, file.id), file.version).text, this.input.revision, content)

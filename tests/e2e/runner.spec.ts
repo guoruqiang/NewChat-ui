@@ -34,6 +34,8 @@ for (const [deployment, width, color, en] of [
     await button(runners(page).first(), run).click()
     const policy = (await relay).headers()["content-security-policy"]
     expect(policy).toContain("worker-src data:")
+    // Safari 拒绝在不透明来源的 Worker 中导入 blob: 模块。
+    expect(policy).toContain("script-src 'unsafe-inline' data: 'wasm-unsafe-eval'")
     expect(policy).toContain("connect-src 'none'")
     expect(policy).toContain("sandbox allow-scripts")
     expect(policy).not.toMatch(/allow-same-origin|'unsafe-eval'/)
@@ -58,6 +60,17 @@ for (const [deployment, width, color, en] of [
     expect(api.chats[1]).not.toContain("已有草稿")
   })
 }
+
+test("JS 错误堆栈用短文件名代替整段代码的地址，字符与顶层 await 原样执行", async ({ page, api }) => {
+  await setup(page, 1280, "light", "")
+  api.reply = block("js", 'const text = await Promise.resolve("100% #小麦 🌾")\nconsole.log(text)\nconsole.error(new Error("失败").stack)')
+  await ask(page, "核对堆栈")
+  await button(runners(page), "运行").click()
+  await expect(terminal(page).getByRole("group", { name: "标准输出" })).toHaveText("100% #小麦 🌾")
+  const stderr = terminal(page).getByRole("group", { name: "标准错误" })
+  await expect(stderr).toContainText("main.js:3")
+  await expect(stderr).not.toContainText("data:text")
+})
 
 test("Python 死循环 30 秒后强制终止并可运行下一段", async ({ page, api }) => {
   test.setTimeout(55_000)

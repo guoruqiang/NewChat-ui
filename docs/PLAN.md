@@ -91,6 +91,7 @@ F 通用化（1 个 AI）  站点配置、独立部署、界面和文档
 | BF | 第三版联调与发布验收 | AW 至 BG | 总控 | 待合并 |
 | BH | 生成中断后保留回答、旧版浏览器兼容 | BF | Claude | 待合并 |
 | BI | 手机模型选择移到顶部 | BH | Claude | 待合并 |
+| BJ | 新建文档、Safari 运行代码与键盘遮挡 | BI | Claude | 待合并 |
 
 T0 到 Q 已合并进 `main`。
 
@@ -320,6 +321,12 @@ T0 到 Q 已合并进 `main`。
 - **独占路径**　`src/features/models/model-picker.tsx`、`src/components/assistant-ui/elements/thread.aui.tsx` 的输入框与顶部、`src/components/layout/clone-thread-shell.tsx` 的临时聊天按钮、相关浏览器测试、项目书对应条目、本任务卡和交接说明。
 - **目标**　宽度小于 768px 时，模型选择和用量环从输入框移到顶部中间，输入框只留加号和发送。桌面布局不变。负责人已同意手机端不再沿用 U 任务卡「去掉顶部模型按钮」的要求。
 - **验收**　390 和 320 像素下顶部各按钮不重叠、模型名不截断，菜单向下展开，切换宽度不丢草稿。通过 `npm run check` 和 `npm run test:browser`。
+
+### BJ 新建文档、Safari 运行代码与键盘遮挡
+
+- **独占路径**　`src/runtime/tasks/agent-tools.ts`、`src/runtime/tasks/files.ts` 的新建分支、`src/features/runner/worker.ts`、`public/runner.html` 及两处部署策略、`src/app/visual-viewport.ts` 及其接线、相关测试、部署指南对应条目、本任务卡和交接说明。
+- **目标**　修复 `5bc1ee1` 实测报告中的三项问题：真实模型新建文档被拒绝、Safari 不能运行 Python 和 JavaScript、切回前台后键盘工具条盖住发送按钮。
+- **验收**　真实模型用两种协议均能新建文档。iPhone 模拟器的 Safari 能运行两种语言，联网与本机存储仍不可用。键盘展开时切后台再返回，草稿保留，再次输入时发送按钮不被遮挡。通过 `npm run check` 和 `npm run test:browser`。
 
 ## 5. 发布前核对
 

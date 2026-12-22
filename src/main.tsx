@@ -59,4 +59,5 @@ async function init() {
   })
 }
 
+void import("./app/visual-viewport")
 void init()

@@ -19,7 +19,6 @@ import { site } from "@/config/site"
 import { createAttachmentAdapter } from "@/features/attachments/adapter"
 import { authStore, expireSession, getOAuthDraft, isSessionExpired } from "@/features/auth/auth-store"
 import { RestoreDraft } from "@/features/auth/restore-draft"
-import { useVisualViewport } from "@/hooks/use-visual-viewport"
 import { ProjectContext, useProjectDirectory } from "@/lib/projects"
 import { createChatStorage } from "@/lib/storage"
 import { savedEffort, savePreference, Options, useFeature } from "@/lib/chat-options"
@@ -218,7 +217,6 @@ function Welcome({ expiredDraft }: { expiredDraft?: string }) {
 }
 
 export default function App() {
-  useVisualViewport()
   const session = useSyncExternalStore(authStore.subscribe, authStore.getSession)
   const [expiredDraft, setExpiredDraft] = useState<string>()
   // 过期草稿只属于这一次提示。新登录结果不能沿用过期状态。

@@ -3,8 +3,9 @@ import { partFor, type Agent, type Invocation } from "./state"
 
 const str = { type: "string" }
 const ids = { type: "array", items: str }
+// 不写 strict 时，部分服务按严格模式把可选参数也当作必填，模型会编造空编号。各工具自行校验参数。
 export function defineTool(name: string, description: string, properties: Record<string, object>, required = Object.keys(properties)) {
-  return { name, description, parameters: { type: "object", additionalProperties: false, required, properties } }
+  return { name, description, strict: false, parameters: { type: "object", additionalProperties: false, required, properties } }
 }
 
 export const agentTools = [

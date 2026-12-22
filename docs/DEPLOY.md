@@ -279,7 +279,7 @@ sudo nginx -t && sudo nginx -s reload
 
 交互小工具通过 `/widget.html` 展示。中继页和内部小工具均使用无同源权限的 `sandbox="allow-scripts"`。小工具使用 `default-src 'none'` 限制预取等资源请求，只允许内联脚本、样式和 data 图片。中继页与内层文档通过 `X-DNS-Prefetch-Control: off` 请求关闭 DNS 预解析，内层还在运行模型代码前禁用当前窗口的 `RTCPeerConnection` 和 `webkitRTCPeerConnection`。
 
-运行器使用 `/runner.html`，另设 `script-src 'unsafe-inline' blob: 'wasm-unsafe-eval'` 和 `worker-src data:`。代码片段在独立 Worker 内执行，默认时限 30 秒，标准输出和错误输出各限 64 KiB。代码预览不会自动运行片段，片段成功也不代表项目测试通过。
+运行器使用 `/runner.html`，另设 `script-src 'unsafe-inline' data: 'wasm-unsafe-eval'` 和 `worker-src data:`。代码片段在独立 Worker 内执行，默认时限 30 秒，标准输出和错误输出各限 64 KiB。代码预览不会自动运行片段，片段成功也不代表项目测试通过。
 
 Chrome 模拟检查覆盖父页面、存储、fetch、图片、预取、框架导航和上述两个 WebRTC 入口。DNS 预解析检查限于响应头和文档策略，未做网络抓包。浏览器对预解析控制的支持有差异。对不可信的回答，可在站点关闭 `features.widgets`。
 
