@@ -175,6 +175,6 @@ export default function TaskActivity({ data }: { data: unknown }) {
       task.mode === "code" && (ran || !attempted && !!task.ended) && <p className="text-muted-foreground text-xs">
         {t(ran ? "已运行代码片段，未验证整个项目。" : "本次任务中，代码和测试均未运行。")}
       </p>}
-    {!!task.artifacts?.length && <ArtifactCards files={task.artifacts} code={task.mode === "code"} temporary={task.temporary} />}
+    {!!task.artifacts?.length && <ArtifactCards files={task.artifacts} code={calls.some(c => c.name === "propose_change")} temporary={task.temporary} />}
   </RunActivity>
 }

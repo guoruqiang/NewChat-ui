@@ -43,7 +43,8 @@ test("只选最后一问的完整代码，编号与分工一致，保留原文�
   const nested = '<attachment name="x">\n正文\n</attachment>\r\n'
   expect(selectedSources([asUser(), asUser([{ ...sources[0], name: "备注.txt" }, { ...sources[1], text: nested }])]))
     .toEqual([{ ...sources[1], text: nested }])
-  expect(() => selectedSources([asUser(), asUser([])])).toThrow(missing)
+  expect(selectedSources([asUser(), asUser([])])).toBeUndefined()
+  expect(selectedSources([asUser([])], [])).toEqual([])
   expect(() => selectedSources([asUser(sources, true)])).toThrow(partial)
   expect(() => selectedSources([asUser([...sources, { ...sources[0], name: "SRC/Index.HTML" }])])).toThrow(nameTaken)
   for (const name of ["../index.html", "src/../a.ts", "C:/x.ts", "//x.ts", "src\\x.ts", "%2E%2E/b.ts", "目录/\u202ecss.ts"]) {
@@ -51,14 +52,37 @@ test("只选最后一问的完整代码，编号与分工一致，保留原文�
   }
 })
 
-test("无附件或已截取的代码在请求前拦截，不创建副本", async () => {
+test.each(["responses", "chat"] as const)("%s 编程模式没有代码附件时可直接回答或新建代码文件，不进入审查", async protocol => {
+  const { input, scope } = await init()
+  const note = asUser([{ id: "F1", name: "需求.txt", text: "输出乘法表" }])
+  for (const [message, reply] of [[asUser([]), "```python\nprint(1)\n```"], [note, "按需求写好了"]] as const) {
+    const bodies = mockTurns(protocol, reply)
+    const { state, error } = await collectTask({ ...input, request: { ...input.request, protocol }, messages: [message] })
+    expect(error).toBeUndefined()
+    expect(state).toMatchObject({ mode: "code", phase: "completed" })
+    expect(bodies).toHaveLength(1)
+    expect(bodies[0]).toContain("write_file")
+    expect(bodies[0]).not.toContain("propose_change")
+  }
+  const save = call("write_file", "save", { name: "table.py", content: "print(81)" })
+  const illegal = call("propose_change", "edit", { file_id: "F1", base_version: 1, content: "越权" })
+  mockTurns(protocol, [save], "已保存")
+  const { state } = await collectTask({ ...input, request: { ...input.request, protocol }, messages: [asUser([])] })
+  expect(state.phase).toBe("completed")
+  expect(state.artifacts).toMatchObject([{ name: "table.py", kind: "code", version: 1 }])
+  const [file] = await forThread(scope)
+  expect(file.group).toBeUndefined()
+  mockTurns(protocol, [illegal], "不应执行")
+  expect((await collectTask({ ...input, request: { ...input.request, protocol }, messages: [asUser([])] })).state.phase).toBe("failed")
+  expect(await forThread(scope)).toHaveLength(1)
+})
+
+test("已截取的代码在请求前拦截，不创建副本", async () => {
   const { input, scope } = await init()
   const bodies = mockTurns("responses")
-  for (const [message, error] of [[asUser([]), missing], [asUser(sources, true), partial]] as const) {
-    const result = await collectTask({ ...input, messages: [message] })
-    expect(result.state.phase).toBe("failed")
-    expect(result.state.events.at(-1)?.text).toContain(error)
-  }
+  const result = await collectTask({ ...input, messages: [asUser(sources, true)] })
+  expect(result.state.phase).toBe("failed")
+  expect(result.state.events.at(-1)?.text).toContain(partial)
   expect(bodies).toHaveLength(0)
   expect(await forThread(scope)).toHaveLength(0)
 })

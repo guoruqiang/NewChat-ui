@@ -94,6 +94,7 @@ F 通用化（1 个 AI）  站点配置、独立部署、界面和文档
 | BJ | 新建文档、Safari 运行代码与键盘遮挡 | BI | Claude | 待合并 |
 | BK | 修复镜像构建的首屏体积超限 | BJ | Claude | 待合并 |
 | BL | 去掉输入框的工作模式标签 | BK | Claude | 待合并 |
+| BM | 编程模式可直接写新代码及遗留问题 | BL | Claude | 待合并 |
 
 T0 到 Q 已合并进 `main`。
 
@@ -341,6 +342,12 @@ T0 到 Q 已合并进 `main`。
 - **独占路径**　`src/lib/chat-options.tsx` 的 `useTaskMode`、`src/components/assistant-ui/elements/chat-tools.tsx` 的 `ComposerMode`、相关浏览器测试、项目书对应条目、本任务卡和交接说明。
 - **目标**　由思考强度自动进入工作模式时，输入框不再显示「工作 · 极高」标签和旁边的额度提示。工作模式的执行方式不变。
 - **验收**　中及以上强度不显示标签，在模型菜单选轻度可返回聊天。编程、深度研究、必用工具和旧会话的工作标签保留。通过 `npm run check` 和 `npm run test:browser`。
+
+### BM 编程模式可直接写新代码及遗留问题
+
+- **独占路径**　`src/features/artifacts/code/changes.ts` 的 `selectedSources`、`src/runtime/tasks/files.ts`、`src/runtime/tasks/engine.ts` 的询问范围、任务卡片、外壳的 `closeFile`、附件提示、相关测试、项目书对应条目、本任务卡和交接说明。
+- **目标**　编程模式没有代码附件时不再报错，可直接写代码、运行和新建文件。修复关闭工作区后焦点被移走、同批附件的超限提示被覆盖。
+- **验收**　两种协议下无附件可写代码和建文件，不开放修改建议。有附件或文件夹时仍逐份审查，已截取的代码仍在请求前拦截。通过 `npm run check` 和 `npm run test:browser`。
 
 ## 5. 发布前核对
 

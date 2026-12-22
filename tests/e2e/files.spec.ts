@@ -204,6 +204,12 @@ test("超限提示写明文件名，切换对话或改选文件后不再残留",
   await upload(page, file("同批甲.txt", 600), big, file("同批乙.txt", 600))
   await expect(page.locator(".aui-attachment-root").filter({ hasText: "同批" })).toHaveCount(2)
   await expect(alert).toContainText("整本扫描教材.pdf：单个文件上限")
+  // 同批另一份文件没有文字时，两条提示都保留。等处理全部结束后再核对。
+  await page.getByRole("button", { name: "新对话" }).click()
+  await upload(page, { name: "空白.txt", mimeType: "text/plain", buffer: Buffer.alloc(600, 0x0c) }, big)
+  await expect(alert).toContainText("空白.txt  没有提取到文字")
+  await expect(page.locator(".aui-attachment-root")).toHaveCount(1)
+  await expect(alert).toContainText("整本扫描教材.pdf：单个文件上限")
 })
 
 test("并行多选按本次提问的原始大小合计，未配置 app 时隐藏链接", async ({ page }) => {

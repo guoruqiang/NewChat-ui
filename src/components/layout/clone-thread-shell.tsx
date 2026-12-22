@@ -166,6 +166,8 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary, p
   function closeFile() {
     setTarget(undefined)
     requestAnimationFrame(() => {
+      // 用户可能已经点进输入框。此时移走焦点会让回车重新打开文件，提问没有发出。
+      if (document.activeElement !== document.body) return
       const button = origin.current
       if (button?.isConnected) button.focus({ preventScroll: true })
       else document.querySelector<HTMLElement>("[data-chat-input]")?.focus({ preventScroll: true })

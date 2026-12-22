@@ -26,6 +26,37 @@ const diff = (page: Page) => panel(page).locator("[data-slot=reviewable-diff]")
 const item = (page: Page, name: string) => panel(page).getByRole("group", { name: "文件树" }).getByRole("button").filter({ hasText: name })
 const frame = (page: Page) => page.frameLocator("iframe[title=静态预览]")
 
+for (const [protocol, width] of [["responses", 1280], ["chat", 390]] as const) {
+  test("编程模式没有附件也能写代码和运行，追问可新建文件，附上文件后仍逐份审查 " + protocol, async ({ page }) => {
+    const bodies: string[] = []
+    const script = "for i in range(1, 10): print(i * 9)"
+    const replies = ["```python\n" + script + "\n```", [call("write_file", "save", { name: "table.py", content: script })], "已存成文件",
+      [propose("F1", fixed)], done]
+    await page.route(protocol === "chat" ? completions : responses, route => {
+      bodies.push(route.request().postData()!)
+      return route.fulfill(turn(protocol, replies[bodies.length - 1]))
+    })
+    await setup(page, width, "light", "编程")
+    if (protocol === "chat") await useCompletions(page)
+    await ask(page, "写一个99乘法表的python代码")
+    const runner = page.locator("[data-slot=code-runner]")
+    await button(runner, "运行").click()
+    await expect(runner).toContainText("81", { timeout: 15_000 })
+    await expect(page.getByRole("alert")).toHaveCount(0)
+    await ask(page, "存成文件")
+    await waitForSavedReply(page, "已存成文件")
+    await expect(page.getByText("代码 · 版本 1")).toBeVisible()
+    await shot(page, "BM/create-" + protocol)
+    expect(bodies[1]).toContain("write_file")
+    expect(bodies[1]).not.toContain("propose_change")
+    await pick(page, ["layout.css", css])
+    await ask(page, prompt)
+    await waitForSavedReply(page, done)
+    expect(bodies[3]).toContain("propose_change")
+    await expect(page.getByText("查看文件修改")).toBeVisible()
+  })
+}
+
 for (const width of [1280, 390]) for (const color of ["light", "dark"] as const) {
   const protocol = color === "light" ? "responses" : "chat"
   test("编程示例 · HTML 保持不变、只接受 CSS、预览、下载和刷新 " + protocol + width, async ({ page }) => {
