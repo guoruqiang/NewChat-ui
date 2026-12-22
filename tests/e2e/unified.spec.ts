@@ -137,7 +137,25 @@ test("运行中改变强度只影响下一问，普通回车不排队、不打�
   expect(requests[2]).toContain("update_plan")
 })
 
-test("旧工作备份保留模式，通用设置可恢复三项单选", async ({ page, api }) => {
+test("无模式的旧格式备份只还原正文，不从文字授权工作或编程", async ({ page, api }) => {
+  await page.goto(home)
+  const dialog = await settings(page, "数据")
+  await restoreAll(page, { format: "new-api-chat/1", conversations: [
+    { title: "旧工作记录", status: "regular", headId: "old", messages: [{ parentId: null, message: {
+      id: "old", role: "user", createdAt: "2026-01-01T00:00:00.000Z", content: [{ type: "text", text: "编程和工作模式" }],
+    } }] },
+  ] })
+  await button(dialog, "关闭").click()
+  await page.getByText("旧工作记录", { exact: true }).click()
+  await expect(page.getByText("编程和工作模式", { exact: true })).toBeVisible()
+  await expect(button(page, "返回聊天")).toHaveCount(0)
+  await ask(page, "继续讨论")
+  await waitForSavedReply(page, api.reply)
+  expect(api.chats).toHaveLength(1)
+  expect(api.chats[0]).not.toMatch(/update_plan|propose_change|run_code/)
+})
+
+test("显式保存工作模式的备份保留模式，通用设置可恢复三项单选", async ({ page, api }) => {
   await page.goto(home)
   const dialog = await settings(page, "数据")
   await restoreAll(page, { format: "new-api-chat/1", conversations: [
@@ -181,4 +199,24 @@ test("工作中排入轻度与高强度，按入队时的设置依次发送，�
   await waitForSavedReply(page, "本次结果3")
   expect(requests.map(raw => JSON.parse(raw).reasoning.effort)).toEqual(["medium", "low", "high"])
   expect(requests.map(raw => raw.includes("update_plan"))).toEqual([true, false, true])
+})
+
+test("旧会话显式工作遇到仅中高档模型仍按工作发送，不擅自升级强度", async ({ page, api }) => {
+  await page.goto(home)
+  const dialog = await settings(page, "数据")
+  await restoreAll(page, { format: "new-api-chat/1", conversations: [
+    { title: "历史工作", status: "regular", custom: { mode: "work" }, messages: [] },
+  ] })
+  await selectCategory(page, "模型")
+  await button(dialog, "编辑模型 " + site.defaultModel).click()
+  for (const name of ["轻度", "极高"]) await dialog.getByRole("checkbox", { name, exact: true }).uncheck()
+  await button(dialog, "保存模型").click()
+  await button(dialog, "关闭").click()
+  await page.getByText("历史工作", { exact: true }).click()
+  await expect(button(page, "返回聊天")).toBeVisible()
+  await ask(page, "沿用工作")
+  await waitForSavedReply(page, api.reply)
+  expect(api.chats).toHaveLength(1)
+  expect(api.chats[0]).toContain("update_plan")
+  expect(JSON.parse(api.chats[0])).not.toHaveProperty("reasoning.effort")
 })

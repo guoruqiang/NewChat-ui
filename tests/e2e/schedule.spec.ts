@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test"
-import { home, reply, site, test, waitForSavedReply } from "./mock-api"
-import { ask, latch, responses, setup, shot, turn } from "./task-fixtures"
+import { home, reply, site, storage, test, waitForSavedReply } from "./mock-api"
+import { ask, completions, latch, responses, setup, shot, turn, useCompletions } from "./task-fixtures"
 import { button, exportAll } from "./artifact-fixtures"
 import { openComposerMenu, selectCategory } from "./controls"
 
@@ -441,4 +441,72 @@ test("移出项目后定时请求不带旧资料，保留手动选中的回答�
   await button(page.getByRole("navigation"), "项目甲").click()
   await expect(page.getByRole("heading", { name: "项目甲" })).toBeVisible()
   await expect(row(page)).toHaveCount(0)
+})
+
+test("归档后到期可提醒，点击铃铛和系统通知时保留归档", async ({ page, api }) => {
+  await page.clock.install({ time: start })
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "Notification", { value: class {
+      static permission = "granted"
+      constructor() { Object.assign(window, { latestNotice: this }) }
+    } })
+  })
+  await setup(page, 1280, "light", "")
+  await ask(page, title)
+  await waitForSavedReply(page, reply)
+  await button(await create(page), "保存").click()
+  await row(page).hover()
+  await button(row(page), "更多操作").click()
+  await page.getByRole("menuitem", { name: "归档", exact: true }).click()
+  await expect(button(page, "已归档 (1)")).toBeVisible()
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" })
+    document.dispatchEvent(new Event("visibilitychange"))
+  })
+  api.reply = "归档检查结果"
+  await page.clock.fastForward(15 * minute + 1000)
+  await waitForSavedReply(page, api.reply)
+  expect(api.chats).toHaveLength(2)
+  await expect(page).toHaveTitle("(1) " + site.name)
+  await button(page, "任务提醒").click()
+  await page.getByRole("menuitem", { name: /未读.*核对预算/ }).click()
+  await expect(page.getByText(api.reply)).toBeVisible()
+  await expect(button(page, "已归档 (1)")).toBeVisible()
+  await button(page, "新对话").click()
+  await page.evaluate(() => (window as typeof window & { latestNotice: { onclick(): void } }).latestNotice.onclick())
+  await expect(page.getByText(api.reply)).toBeVisible()
+  await expect(button(page, "已归档 (1)")).toBeVisible()
+  expect((await storage(page, "threads"))[0].status).toBe("archived")
+})
+
+test("定时检查、记忆与追问建议只用保存的模型及其协议", async ({ page }) => {
+  await page.clock.install({ time: start })
+  await setup(page, 1280, "light", "")
+  await useCompletions(page)
+  await page.route(completions, route => route.fulfill(turn("chat", reply)), { times: 1 })
+  await ask(page, title)
+  await waitForSavedReply(page, reply)
+  await button(await create(page), "保存").click()
+  await page.getByRole("combobox").click()
+  await page.getByRole("option", { name: /DeepSeek Chat/ }).click()
+  await (await openComposerMenu(page)).getByRole("menuitem", { name: "对话设置" }).click()
+  const settings = await selectCategory(page, "通用")
+  for (const name of ["记忆", "追问建议"]) {
+    await button(settings, name + "，停用").click()
+    await page.getByRole("menuitemradio", { name: "开启" }).click()
+  }
+  await button(settings, "关闭").click()
+  const sent: { model: string; chat: boolean; stream: boolean }[] = []
+  for (const [protocol, endpoint] of [["chat", completions], ["responses", responses]] as const) {
+    await page.route(endpoint, route => {
+      const { model, stream } = route.request().postDataJSON()
+      sent.push({ model, chat: protocol === "chat", stream: !!stream })
+      return route.fulfill(turn(protocol, stream ? "定时检查结束" : "[]"))
+    })
+  }
+  await page.clock.fastForward(15 * minute + 1000)
+  await waitForSavedReply(page, "定时检查结束")
+  await expect.poll(() => sent.length).toBe(3)
+  expect(sent).toEqual([true, false, false].map(stream => ({ model: site.defaultModel, chat: true, stream })))
+  await expect(page.getByRole("combobox")).toHaveAccessibleName(/DeepSeek Chat/)
 })

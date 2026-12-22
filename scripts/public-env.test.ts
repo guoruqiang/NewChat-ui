@@ -106,7 +106,7 @@ test("容器启动时只导出公开设置，授权、接口和嵌入源分别�
     CHAT_LOGIN_LABEL: " 使用校园账号登录 ",
     CHAT_OAUTH_ENABLED: "true", CHAT_OAUTH_ON_PRESET: "true", CHAT_OAUTH_CLIENT_ID: "web",
     CHAT_OAUTH_BASE: "https://auth.example.test/account", CHAT_API_KEY: "sk-local",
-    CHAT_OAUTH_CLIENT_SECRET: "never-publish", CHAT_DICTATION: "true", CHAT_RUN_CODE: "false", CHAT_WIDGETS: "false", CHAT_MAX_FILE_MB: "32",
+    CHAT_OAUTH_CLIENT_SECRET: "never-publish", CHAT_DICTATION: "true", CHAT_RUN_CODE: "false", CHAT_WIDGETS: "false", CHAT_STATUS_ASK: "false", CHAT_MAX_FILE_MB: "32",
     CHAT_PDF_MODELS: "a, b", CONSOLE_ORIGIN: "https://console.example.test",
     API_ORIGIN: "https://extra.example.test",
   })
@@ -114,7 +114,7 @@ test("容器启动时只导出公开设置，授权、接口和嵌入源分别�
     siteName: "站点 A", oauthEnabled: true, oauthOnPreset: true, oauthClientId: "web",
     loginLabel: "使用校园账号登录",
     oauthBase: "https://auth.example.test/account", apiBase: "https://api.example.test/gateway",
-    features: { dictation: true, readAloud: true, runCode: false, widgets: false }, maxFileMB: 32, pdfModels: ["a", "b"],
+    features: { dictation: true, readAloud: true, runCode: false, widgets: false, statusAsk: false }, maxFileMB: 32, pdfModels: ["a", "b"],
   })
   expect(JSON.stringify(config)).not.toMatch(/sk-local|never-publish/)
   expect(config.csp).toContain("connect-src 'self' https://api.example.test https://auth.example.test https://extra.example.test;")

@@ -4,6 +4,7 @@ import { forThread, generation, listen, loadArtifact } from "@/features/artifact
 import { diff } from "@/features/artifacts/code/diff"
 import { refOf, type ArtifactIndex, type ArtifactRef, type FileScope } from "@/features/artifacts/types"
 import { sourceLink } from "@/lib/api/search"
+import { getSession } from "@/lib/api/session"
 import type { TaskState } from "@/runtime/tasks/state"
 
 export function summarize(messages: readonly ThreadMessage[], files: ArtifactIndex[] = []) {
@@ -13,7 +14,7 @@ export function summarize(messages: readonly ThreadMessage[], files: ArtifactInd
   const sources = new Map<string, { url: string; title: string; messageId: string }>()
   const attachments = []
   function addSource(url: string, title: string | undefined, messageId: string) {
-    const source = sourceLink(url, title)
+    const source = sourceLink(url, title, getSession()?.apiKey)
     if (source && !sources.has(source.url)) sources.set(source.url, { ...source, messageId })
   }
   for (const message of messages) {

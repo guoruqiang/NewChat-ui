@@ -24,7 +24,6 @@ import { TooltipIconButton } from "@/components/assistant-ui/elements/tooltip-ic
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
 import { AccountMenu } from "@/features/account/account-menu"
-import { LoginDialog } from "@/features/auth/api-key-dialog"
 import { site } from "@/config/site"
 import { cn } from "@/lib/utils"
 import { LoginContext } from "./login-context"
@@ -40,6 +39,7 @@ type CloneThreadShellProps = {
   showPage?(id?: string): void
 }
 
+const LoginDialog = lazy(() => import("@/features/auth/api-key-dialog").then(m => ({ default: m.LoginDialog })))
 const Pages = lazy(() => import("@/features/pages"))
 const UnlockDialog = lazy(() => import("@/features/lock/pin").then(m => ({ default: m.UnlockDialog })))
 const CommandPalette = lazy(() => import("./command-palette"))
@@ -140,7 +140,9 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary, p
   function closePanel() {
     if (!mobile) localStorage.setItem(panelKey, "closed")
     setPanel(undefined)
-    requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-panel-toggle]")?.focus())
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) document.querySelector<HTMLElement>("[data-panel-toggle]")?.focus()
+    })
   }
   const origin = useRef<HTMLElement | null>(null)
   const [drafts] = useState(() => new Map<string, { version: number; text: string }>())
@@ -347,7 +349,7 @@ export function CloneThreadShell({ children, signedIn, temporary, onTemporary, p
           library={() => showLibrary(true)} />
       </Suspense>}
       {library && <Suspense><Library panel="资料库" onClose={() => showLibrary(false)} /></Suspense>}
-      {loginOpen && <LoginDialog draft={aui.composer.getState().text} onClose={() => setLoginOpen(false)} />}
+      {loginOpen && <Suspense><LoginDialog draft={aui.composer.getState().text} onClose={() => setLoginOpen(false)} /></Suspense>}
     </div>
     </PageContext.Provider>
     </ArtifactContext.Provider>

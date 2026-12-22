@@ -25,6 +25,7 @@
     "widgets": true,
     "autoOpen": true,
     "summary": true,
+    "statusAsk": true,
     "memory": true,
     "suggestions": true,
     "notify": true,

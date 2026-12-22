@@ -52,6 +52,7 @@ function parseFeatures(value: unknown = {}) {
     widgets: flag("widgets", true),
     autoOpen: flag("autoOpen", true),
     summary: flag("summary", true),
+    statusAsk: flag("statusAsk", true),
     memory: flag("memory", true),
     suggestions: flag("suggestions", true),
     notify: flag("notify", true),

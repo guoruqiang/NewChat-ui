@@ -15,7 +15,7 @@ import { localLabel, useT } from "@/i18n"
 import { generation, listen, loadArtifact, saveArtifact, type Change } from "./store"
 import { grantRevision } from "./grant"
 import { selectRange, type Revision } from "./selection"
-import { downloadDraft } from "./download"
+import { codeCredential, downloadDraft } from "./download"
 import { refOf, versionOf, type Artifact, type ArtifactRef, type FileScope } from "./types"
 
 const Review = lazy(() => import("./code/review"))
@@ -161,7 +161,7 @@ function Editor({ scope, file, drafts, preview: initialPreview, close, onSave }:
   }
   async function download() {
     try { await downloadDraft(file, draft.text); setError(undefined) }
-    catch { setError(new Error("下载失败，请重试。")) }
+    catch (error) { setError(error instanceof Error && error.message === codeCredential ? error : new Error("下载失败，请重试。")) }
   }
   async function pdf() {
     setError(undefined)

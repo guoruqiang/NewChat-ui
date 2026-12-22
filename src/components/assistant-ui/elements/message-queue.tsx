@@ -2,6 +2,7 @@ import { useContext, useState } from "react"
 import { useAui, useAuiState, type QueueItemState } from "@assistant-ui/react"
 import { ArrowUpIcon, XIcon } from "lucide-react"
 import { useT } from "@/i18n"
+import { countCharacters } from "@/features/attachments/limits"
 import type { Memory } from "@/lib/memories"
 import type { TaskState } from "@/runtime/tasks/state"
 import { ConfirmContext, useContextMemories } from "@/components/layout/use-context-check"
@@ -23,10 +24,8 @@ function QueueEntry({ item, index, memories }: { item: QueueItemState; index: nu
   const label = text || details?.question.attachments?.map(file => file.name).join(" ") || t("下一问")
   function save() {
     if (!details || editing === undefined) return
-    const { thread, runConfig, settings, project, limit } = details
+    const { thread, runConfig } = details
     const question = { ...details.question, content: [{ type: "text" as const, text: editing }] }
-    const history = [...thread.getState().messages, ...queuedQuestions(queue.slice(0, index)), question]
-    const count = contextCharacters(contextHistory(history, settings, project, taskMode(runConfig.custom?.mode), memories))
     const send = () => {
       const current = thread.composer.getState().queue
       const position = current.indexOf(item)
@@ -39,8 +38,23 @@ function QueueEntry({ item, index, memories }: { item: QueueItemState; index: nu
       queueDetails.set(next, { ...details, question })
       thread.composer.moveQueueItem(next.id, { lane: "queue", insertBefore: current[position + 1]?.id ?? null })
     }
-    if (count <= limit) send()
-    else notify({ count, limit, send })
+    const history = [...thread.getState().messages, ...queuedQuestions(queue)]
+    const start = history.indexOf(details.question)
+    history[start] = question
+    // 改长前项也可能使后面的提问超限，沿用各自入队时的设置，只提示一次。
+    const longer = countCharacters(quotedText(editing)) > countCharacters(quotedText(text))
+    for (const entry of queue.slice(index)) {
+      if (entry !== item && !longer) break
+      const snapshot = queueDetails.get(entry)
+      if (!snapshot) continue
+      const { settings, project, limit } = snapshot
+      const end = entry === item ? start : history.indexOf(snapshot.question)
+      if (settings.contextCount && end - start >= settings.contextCount) continue
+      const count = contextCharacters(contextHistory(history.slice(0, end + 1), settings, project,
+        taskMode(snapshot.runConfig.custom?.mode), memories))
+      if (count > limit) return notify({ count, limit, send })
+    }
+    send()
   }
   return <li className={cn(field, "flex items-center gap-2.5 rounded-2xl py-1 pr-2 pl-3")}>
     <span className={cn(mono, "text-muted-foreground w-3 shrink-0 tabular-nums")}>{index + 1}</span>

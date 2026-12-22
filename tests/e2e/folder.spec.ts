@@ -1,76 +1,11 @@
-import { expect, type Page } from "@playwright/test"
+import { expect } from "@playwright/test"
 import { site, test, waitForSavedReply } from "./mock-api"
 import { openComposerMenu, selectCategory } from "./controls"
 import { ask, call, completions, responses, setup, shot, turn, useCompletions } from "./task-fixtures"
-import { action, button, closeFile, download, exportAll, openFile, panel, pick, restoreAll } from "./artifact-fixtures"
-
-declare global {
-  interface Window {
-    folderMock: { text: Record<string, string>; reads: string[]; writes: string[]; permissions: string[]
-      choice: "granted" | "denied"; root: number; picked: string[] }
-  }
-}
+import { action, button, closeFile, directory, proposed, download, exportAll, openFile, panel, pick, restoreAll } from "./artifact-fixtures"
 
 const prompt = "请检查项目入口"
 const done = "已准备文件修改。"
-const proposed = (id: string, content: string) => call("propose_change", "edit-" + id, { file_id: id, base_version: 1, content })
-
-async function directory(page: Page) {
-  await page.addInitScript(() => {
-    const mock: Window["folderMock"] = {
-      text: { ".gitignore": "*.tmp.ts\n", "AGENTS.md": "请使用项目约定的单位。", "src/a.ts": "before-a\n",
-        "src/b.ts": "before-b", "src/c.ts": "before-c", "src/ignored.tmp.ts": "ignored-data", "dist/main.ts": "generated-data" },
-      reads: [], writes: [], permissions: [], root: 1, choice: "granted", picked: [],
-    }
-    window.folderMock = mock
-    class Handle {
-      id: number
-      path: string
-      kind: string
-      name: string
-      constructor(path: string, id: number) {
-        this.id = id
-        this.path = path
-        this.kind = path in mock.text ? "file" : "directory"
-        this.name = path.split("/").at(-1) || "demo"
-      }
-      async *entries() {
-        const prefix = this.path ? this.path + "/" : ""
-        const children = new Set(Object.keys(mock.text).filter(p => p.startsWith(prefix)).map(p => p.slice(prefix.length).split("/")[0]))
-        for (const child of children) yield [child, new Handle(prefix + child, this.id)]
-      }
-      async requestPermission(options: { mode: string }) { mock.permissions.push(options.mode); return mock.choice }
-      async getDirectoryHandle(name: string) { return new Handle(this.path ? this.path + "/" + name : name, this.id) }
-      async getFileHandle(name: string) { return this.getDirectoryHandle(name) }
-      async isSameEntry(original: Handle) { return original.path === this.path && original.id === this.id }
-      async getFile() {
-        mock.reads.push(this.path)
-        return new File([mock.text[this.path]], this.name)
-      }
-      async createWritable() {
-        let value = ""
-        return {
-          write: async (data: string) => { value = data },
-          close: async () => { mock.writes.push(this.id + "/" + this.path); mock.text[this.path] = value },
-        }
-      }
-    }
-    // 真实句柄由浏览器结构化克隆。内存模拟对象在 IndexedDB 往返后补回原型。
-    const get = IDBObjectStore.prototype.get
-    IDBObjectStore.prototype.get = function (key) {
-      const request = get.call(this, key)
-      if (String(key).includes(":folder:")) request.addEventListener("success", () => {
-        if (request.result?.root) Object.setPrototypeOf(request.result.root, Handle.prototype)
-      })
-      return request
-    }
-    Object.defineProperty(window, "showDirectoryPicker", { configurable: true, value: async (options: { mode: string }) => {
-      mock.picked.push(options.mode)
-      return new Handle("", mock.root)
-    } })
-  })
-}
-
 test.use({ features: { autoOpen: false } })
 
 for (const protocol of ["responses", "chat"] as const) {
@@ -538,4 +473,33 @@ test("大目录文件树可滚动，旧代码附件的密钥不会随补丁下�
   await expect(panel(page).getByRole("alert")).toContainText("补丁包含密钥，已取消下载。")
   expect(downloads).toBe(0)
   await shot(page, "BD/fix1-tree")
+})
+
+test("退出编程后导入旧审查，轻度重新生成不携带旧附件或获取任务权限", async ({ page, api }) => {
+  await setup(page, 1280, "light", "")
+  await pick(page, ["早先资料.txt", "不得重发旧附件正文"])
+  api.reply = "原问答"
+  await ask(page, "此前问题")
+  await waitForSavedReply(page, api.reply)
+  await (await openComposerMenu(page)).getByRole("menuitemcheckbox", { name: "编程" }).click()
+  await (await openComposerMenu(page)).getByText("审查改动").click()
+  const dialog = page.getByRole("dialog", { name: "审查改动" })
+  await dialog.getByRole("textbox").fill("--- a/main.ts\n+++ b/main.ts\n@@ -1 +1 @@\n-old\n+new\n")
+  api.reply = "复核第一次"
+  await button(dialog, "开始审查").click()
+  await waitForSavedReply(page, api.reply)
+  await button(page, "返回聊天").click()
+  const backup = await exportAll(page)
+  await restoreAll(page, backup)
+  await page.reload()
+  await page.getByRole("navigation").getByRole("button", { name: /此前问题/ }).first().click()
+  await expect(page.getByText("这是导入的只读记录。")).toBeVisible()
+  api.reply = "复核第二次"
+  await button(page, "重新生成").last().click()
+  await waitForSavedReply(page, api.reply)
+  expect(api.chats).toHaveLength(3)
+  const request = api.chats[2]
+  expect(request).not.toMatch(/不得重发旧附件正文|早先资料|propose_change|write_file|run_code|edit_image|list_files/)
+  expect(request).toContain("仅审查附件中的差异")
+  expect(request).toContain("changes.patch")
 })

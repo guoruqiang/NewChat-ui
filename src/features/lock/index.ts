@@ -1,3 +1,4 @@
+import type { ThreadListRuntime } from "@assistant-ui/react"
 import { createContext, useSyncExternalStore } from "react"
 import { getAccountId } from "@/lib/api/session"
 import { prefixFor } from "@/lib/storage"
@@ -19,6 +20,30 @@ export function useUnlocked() {
 export function lockNow() {
   unlocked = ""
   changes.dispatchEvent(new Event("change"))
+}
+
+// 使用运行时的写入完成信号，同一批只通知一次，部分失败也同步已保存的变化。
+export async function setThreadLocks(threads: ThreadListRuntime, ids: string[], locked: boolean) {
+  const account = getAccountId()!
+  const changed = new Set<string>()
+  try {
+    for (const id of ids) {
+      const item = threads.getItemById(id)
+      const { remoteId, custom } = item.getState()
+      if (!remoteId || !!custom?.locked === locked) continue
+      const next = { ...custom }
+      if (locked) next.locked = true
+      else delete next.locked
+      await item.updateCustom(next)
+      changed.add(remoteId)
+    }
+  } finally {
+    if (changed.size && typeof BroadcastChannel !== "undefined") {
+      const channel = new BroadcastChannel(pinKey(account))
+      channel.postMessage({ changed, locked })
+      channel.close()
+    }
+  }
 }
 
 export function watchLock(account: string) {

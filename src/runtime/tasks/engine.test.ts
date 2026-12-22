@@ -227,3 +227,86 @@ test.each([
     expect(JSON.stringify(state)).not.toContain("sk-hidden")
   }
 })
+
+test.each(["responses", "chat"] as const)("%s 一次检索加计算不能标成两个章节已经检索", async protocol => {
+  const input = await taskInput(protocol, { requiredTools: ["web_search"] })
+  const search = call("web_run", "web", { search_query: [{ q: "主题" }] })
+  const first = { id: "s1", title: "地理", status: "completed", resultCallId: "web" }
+  const second = { id: "s2", title: "天气", status: "in_progress", resultCallId: "" }
+  const plan = call("update_plan", "begin", { steps: [first, second] })
+  const fake = call("update_plan", "done", { steps: [first, { ...second, status: "completed", resultCallId: "a" }] })
+  const write = call("write_file", "save", { name: "双章报告.md", content: report })
+  const requests = mockTurns(protocol, [search], Response.json({ output: "资料", results: [{ url: source }] }),
+    [plan, add], [fake, write], "声称已完成")
+  const { state } = await collectTask({ ...input, threadId: protocol, temporary: true, preset: "research" })
+  expect(requests).toHaveLength(5)
+  expect(state.phase).toBe("failed")
+  expect(state.steps.map(s => s.phase)).toEqual(["completed", "failed"])
+})
+
+function hostedSearch(id: string, url: string, stream = false, status = "completed") {
+  const output = [
+    { type: "web_search_call", id, status },
+    { type: "message", role: "assistant", content: [{ type: "output_text", text: "资料", annotations: [
+      { type: "url_citation", url, title: "来源" },
+    ] }] },
+  ]
+  return stream ? new Response(sse([{ type: "response.completed", response: { output } }])) : Response.json({ output })
+}
+
+test("独立搜索 404 转自带搜索后，单章核算使用实际完成的检索", async () => {
+  const input = await taskInput("responses", { requiredTools: ["web_search"] })
+  const search = call("web_run", "independent", { search_query: [{ q: "主题" }] })
+  const write = call("write_file", "save", { name: "报告.md", content: report })
+  const requests = mockTurns("responses", [search], Response.json({ error: { message: "unsupported" } }, { status: 404 }),
+    hostedSearch("ws_A", source), [start, add], [end, write], "完成")
+  const { state, error } = await collectTask({ ...input, temporary: true, preset: "research" })
+  expect(requests).toHaveLength(6)
+  expect(JSON.parse(requests[2]).tool_choice).toEqual({ type: "web_search" })
+  expect(error).toBeUndefined()
+  expect(state).toMatchObject({ phase: "completed", steps: [{ resultCallId: "ws_A" }] })
+  expect(state.calls.filter(c => c.name === "web_run").map(c => c.phase)).toEqual(["failed", "completed"])
+})
+
+test.each([
+  ["新证据", "ws_B", source + "-2", "completed", true],
+  ["旧编号", "ws_A", source + "-2", "completed", false],
+  ["旧来源", "ws_B", source, "completed", false],
+  ["未完成", "ws_B", source + "-2", "in_progress", false],
+  ["无效来源", "ws_B", source + "?token=secret", "completed", false],
+] as const)("自带搜索关闭分工后按章交付，第二章%s", async (_, id, url, status, success) => {
+  const input = await taskInput("responses", { builtinSearch: true, requiredTools: ["web_search"] })
+  localStorage.setItem("new-api-chat:" + input.session.accountId + ":feature:agents", "off")
+  const first = { id: "A", title: "第一章", status: "completed", resultCallId: "ws_A" }
+  const second = { id: "B", title: "第二章", status: "in_progress", resultCallId: "" }
+  const plan = call("update_plan", "p1", { steps: [first, second] })
+  const done = call("update_plan", "p2", { steps: [first, { ...second, status: "completed", resultCallId: id }] })
+  const write = call("write_file", "save", { name: "分章报告.md", content: report + "\n第二章[2]\n[2] " + source + "-2" })
+  const requests = mockTurns("responses", hostedSearch("ws_A", source), [plan],
+    hostedSearch(id, url, true, status), [done, write], "完成")
+  const { state, error } = await collectTask({ ...input, temporary: true, preset: "research" })
+  expect(requests[0]).not.toContain("spawn_agent")
+  expect(requests[1]).toContain("ws_A")
+  expect(state.calls.filter(c => c.name === "web_run" && c.phase === "completed")).toHaveLength(success ? 2 : 1)
+  if (!success) {
+    expect(state.phase).toBe("failed")
+    expect(requests).toHaveLength(3)
+    return
+  }
+  expect(requests).toHaveLength(5)
+  expect(requests[3]).toContain("ws_B")
+  expect(error).toBeUndefined()
+  expect(state).toMatchObject({ phase: "completed", steps: [{ resultCallId: "ws_A" }, { resultCallId: "ws_B" }] })
+})
+
+test("无调用号的已完成自带搜索可用于单章，报告交付后附新检索的答复不再触发请求", async () => {
+  const input = await taskInput("responses", { builtinSearch: true, requiredTools: ["web_search"] })
+  const write = call("write_file", "save", { name: "结项.md", content: report })
+  const requests = mockTurns("responses", hostedSearch("", source), [start, add], [end, write],
+    hostedSearch("ws_extra", source + "-extra"))
+  const { state, error } = await collectTask({ ...input, temporary: true, preset: "research" })
+  expect(requests).toHaveLength(4)
+  expect(error).toBeUndefined()
+  expect(state.phase).toBe("completed")
+  expect(requests[1]).toContain(state.steps[0].resultCallId)
+})

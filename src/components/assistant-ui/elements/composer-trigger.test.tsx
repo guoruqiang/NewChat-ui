@@ -14,7 +14,7 @@ async function renderTriggers(mention: boolean) {
   render(<AssistantRuntimeProvider runtime={result.current}>
     <ComposerPrimitive.TriggerPopoverRoot>
       <ComposerPrimitive.Root>
-        <ComposerTriggers mention={mention} loading={false} onLoading={vi.fn()} />
+        <ComposerTriggers composing={false} mention={mention} loading={false} onLoading={vi.fn()} />
         <ComposerPrimitive.Input data-chat-input />
       </ComposerPrimitive.Root>
     </ComposerPrimitive.TriggerPopoverRoot>

@@ -29,6 +29,11 @@ export async function changeMemories(session: Session, update: (list: Memory[]) 
     await promisifyRequest(store.transaction)
     const removed = current.filter(item => !next.includes(item)).map(item => item.text.trim())
     memoryChanges.dispatchEvent(new CustomEvent(session.accountId, { detail: removed }))
+    if (typeof BroadcastChannel !== "undefined") {
+      const channel = new BroadcastChannel(key)
+      channel.postMessage(removed)
+      channel.close()
+    }
   })
 }
 
@@ -47,6 +52,11 @@ export async function extract(run: TextRequest & { threadId: string }, messages:
     if (event instanceof CustomEvent) for (const text of event.detail) excluded.add(text)
   }
   memoryChanges.addEventListener(session.accountId, exclude)
+  // 与其他页面只在本次提取期间共享已移除的脱敏文本，不另存一份记忆。
+  const channel = typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel(prefixFor(session.accountId) + "memories")
+  if (channel) channel.onmessage = event => {
+    for (const text of event.data) excluded.add(text)
+  }
   const allowed = () => !removed && !signal.aborted && getSession() === session && featureEnabled("memory") && !locked()
   try {
     if (!allowed()) return
@@ -83,6 +93,7 @@ export async function extract(run: TextRequest & { threadId: string }, messages:
     notices.set(last.metadata, error instanceof ApiError ? redactCredentials(serverDetail(error) || localLabel(error.message), session.apiKey) : "")
   } finally {
     stop()
+    channel?.close()
     memoryChanges.removeEventListener(session.accountId, exclude)
   }
   noticeChanges.dispatchEvent(new Event(last.id))

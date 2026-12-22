@@ -5,7 +5,7 @@ import type { ChatDelta, ChatRequest, Session, TaskMode } from "@/lib/types"
 import type { Project } from "@/lib/projects"
 import type { ThreadMessage } from "@assistant-ui/react"
 import { ApiError } from "@/lib/types"
-import { credentialName, redactCredentials } from "./redact"
+import { credentialName, credentialUrl, redactCredentials } from "./redact"
 
 export const limits = {
   mainRounds: 24, requests: 60, parallel: 3, agents: 8, childRounds: 8, callsPerRound: 8,
@@ -46,7 +46,7 @@ export type TaskState = {
   parentId: string; projectId?: string; files: string[]; model: string; effort?: string; protocol: "chat" | "responses"
   enabled: NonNullable<ChatRequest["enabledTools"]>; required: NonNullable<ChatRequest["requiredTools"]>
   started: number; ended?: number; phase: Phase; requests: number; outputBytes: number
-  target?: ArtifactRef; artifacts?: ArtifactRef[]; partial?: boolean
+  target?: ArtifactRef; artifacts?: ArtifactRef[]; restrictedFrom?: number; partial?: boolean
   temporary?: boolean; storageFailed?: boolean; readOnly?: boolean; resumedFrom?: string; scope?: string; uncertain?: string[]
   // limits 是 denied 中由补充内容识别出的部分，界面显示并可撤销。
   question?: import("./interaction").Decision; denied: string[]; limits?: string[]; inFlight: number; finalRound?: boolean
@@ -82,10 +82,7 @@ export function publicSource(source: NonNullable<ChatDelta["source"]>, session: 
   const url = new URL(source.url)
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return
   if ([...url.searchParams.keys()].some(name => credentialName.test(name))) return
-  try {
-    const decoded = decodeURIComponent(source.url)
-    if (clean(decoded, session) !== decoded || clean(source.url, session) !== source.url) return
-  } catch { return }
+  if (credentialUrl(source.url, session.apiKey)) return
   return { url: source.url, title: clean(source.title, session) }
 }
 

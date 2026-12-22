@@ -248,6 +248,7 @@ function trackSearch(tools: ReturnType<typeof createToolRun>) {
   const calls = new Map<string | number, ApiError | "progress" | "completed">()
   const ids = new Map<number, string>()
   const citationsByUrl = new Map<string, unknown>()
+  let freshSource: ChatDelta["source"]
   let hadFailure = false
   const untyped = new Map<string | number, Event>()
 
@@ -318,7 +319,10 @@ function trackSearch(tools: ReturnType<typeof createToolRun>) {
       if (!link) continue
       citationsByUrl.set(link.url, entry)
       const source = tools.source(link)
-      if (source) yield { source }
+      if (source) {
+        freshSource ??= source
+        yield { source }
+      }
     }
   }
 
@@ -335,6 +339,14 @@ function trackSearch(tools: ReturnType<typeof createToolRun>) {
     return failure
   }
 
+  // 同一轮的引用没有逐条关联到搜索调用，最多作为一章的检索依据。
+  function evidence(round: number) {
+    if (!freshSource) return
+    for (const [id, status] of calls) {
+      if (status === "completed") return { id: typeof id === "string" && id || "hosted-" + round, source: freshSource }
+    }
+  }
+
   function replay(text: string) {
     return { type: "message", role: "assistant", content: [
       { type: "output_text", text, annotations: [...citationsByUrl.values()] },
@@ -344,7 +356,7 @@ function trackSearch(tools: ReturnType<typeof createToolRun>) {
     const state = calls.get(id ?? ids.get(index) ?? index)
     return state instanceof ApiError || hadFailure && state === "progress"
   }
-  return { isSearchEvent, defer, record, citations, confirmed, error, finish, replay, failed }
+  return { isSearchEvent, defer, record, citations, confirmed, error, finish, evidence, replay, failed }
 }
 
 export async function* streamResponses(options: ChatRequest, post: Post, search?: Post, images?: ImageEndpoints,
@@ -529,10 +541,12 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
         if (!hasAnswer && !calls.length) continue
       } else if (searchError) yield tools.failHosted(searchError)
     }
-    // 自带搜索没有本机函数结果。只有本轮专门要求联网且已处理完搜索时，
-    // 才给其余必用工具单独一轮，并给最终答复保留一轮。
+    // 自带搜索没有本机函数结果。只为待完成章节或其余必用工具续答，给最终答复留一轮。
     if (task?.final && calls.length) throw new ApiError("server", "已达到任务上限，有步骤尚未完成。")
-    const resume = !calls.length && (round + 1 < maxRounds && tools.pendingAfterSearch || task && !task.final && await task.review())
+    const evidence = offeredSearch && task?.research && searchRound.evidence(round)
+    const hosted = evidence && task.hostedSearch(evidence.id, evidence.source)
+    const resume = !calls.length && (round + 1 < maxRounds && (tools.pendingAfterSearch || hosted) ||
+      task && !task.final && await task.review())
     if (!calls.length && !resume || round === maxRounds && hasAnswer) {
       tools.finish(calls)
       if (!hasAnswer && !tools.hasImage) throw new ApiError("server", "模型未返回可显示的内容，请重试。", res.status)
@@ -550,5 +564,6 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
     }
     if (resume && hasAnswer) base.input.push(searchRound.replay(answer))
     for (const result of results) base.input.push({ type: "function_call_output", ...result })
+    if (hosted) base.input.push({ role: "user", content: "本轮自带搜索已完成，resultCallId 为 " + evidence.id })
   }
 }

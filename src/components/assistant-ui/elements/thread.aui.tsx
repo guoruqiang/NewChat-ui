@@ -95,7 +95,7 @@ function ThreadContent({ signedIn, expired, temporary }: ThreadProps) {
       <ThreadPrimitive.Viewport
         className={empty
           ? "chat-empty flex grow flex-col items-center justify-center px-4"
-          : "chat-viewport flex grow flex-col gap-8 overflow-y-scroll pt-16"}
+          : "chat-viewport flex grow flex-col gap-8 overflow-y-scroll pt-16 max-md:mt-12 max-md:pt-4"}
       >
         {!empty && (
           <>
@@ -209,8 +209,8 @@ function Composer({ signedIn }: { signedIn: boolean }) {
         onSubmit={beforeSend}
         className="chat-composer group/composer relative flex w-full flex-col rounded-[28px] border border-[#e5e5e5] bg-white px-2 py-2 focus-within:border-[#d0d0d0] data-[dragging=true]:border-dashed data-[dragging=true]:border-foreground/60 dark:border-transparent dark:bg-[#212121] dark:focus-within:border-transparent"
       >
-        {signedIn && !composing && (mention || command || adding) && <Suspense>
-          <ComposerTriggers key={thread} review={workspace.review} mention={mention} loading={adding} onLoading={setAdding} />
+        {signedIn && (adding || !composing && (mention || command)) && <Suspense>
+          <ComposerTriggers key={thread} review={workspace.review} composing={composing} mention={mention} loading={adding} onLoading={setAdding} />
         </Suspense>}
         {(task || queued) && <Suspense><MessageQueue task={task} disabled={!modelReady} primary={primary} /></Suspense>}
         <ComposerQuote />

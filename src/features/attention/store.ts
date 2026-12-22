@@ -1,8 +1,9 @@
 import { useSyncExternalStore } from "react"
-import { useAuiState } from "@assistant-ui/react"
+import { useAuiState, type ThreadMessage } from "@assistant-ui/react"
+import type { TaskState } from "@/runtime/tasks/state"
 import { getAccountId } from "@/lib/api/session"
 import { preference, savePreference } from "@/lib/chat-options"
-import { prefixFor } from "@/lib/storage"
+import { historyErrors, prefixFor, storage } from "@/lib/storage"
 
 type Result = "failed" | "done"
 export type Attention = "running" | "input" | Result
@@ -54,7 +55,22 @@ export function startAttention(account: string) {
   entries.clear()
   for (const [threadId, state] of readUnread()) entries.set(threadId, { threadId, state, unread: true })
   publish()
+  const sync = (event: StorageEvent) => {
+    if (event.key !== prefixFor(account) + "unread") return
+    const saved = readUnread()
+    for (const entry of entries.values()) if (entry.unread && !saved.has(entry.threadId)) {
+      if (entry.state === "done") entries.delete(entry.threadId)
+      else entries.set(entry.threadId, { ...entry, unread: false })
+    }
+    for (const [threadId, result] of saved) {
+      const state = entries.get(threadId)?.state
+      entries.set(threadId, { threadId, state: state === "running" || state === "input" ? state : result, unread: true })
+    }
+    publish()
+  }
+  window.addEventListener("storage", sync)
   return () => {
+    window.removeEventListener("storage", sync)
     owner = visible = ""
     entries.clear()
     publish()
@@ -86,9 +102,30 @@ export function forgetThread(account: string, threadId: string) {
   publish()
 }
 
-export function viewThread(threadId: string) {
+export function viewThread(threadId: string, message?: ThreadMessage) {
   visible = threadId
-  if (threadId) markRead(owner, threadId)
+  if (!threadId) return
+  const account = owner
+  const entry = entries.get(threadId)
+  if (!message || !entry?.unread || entry.state === "running" || entry.state === "input") return markRead(account, threadId)
+  // 同一个对话可能在另一标签页追加了回答，旧快照不能替用户读掉这条提醒。
+  void storage.getItem(prefixFor(account) + "messages:" + threadId).then(raw => {
+    if (!raw || visible !== threadId || entries.get(threadId) !== entry) return
+    const saved = JSON.parse(raw)
+    if (saved.headId !== message.id) return
+    // 中间检查点和最终断流结果可能同为 interrupted，只核对当前任务和可见正文。
+    const task = message.content.find(part => part.type === "data" && part.name === "task")
+    if (task?.type === "data") {
+      const current = saved.messages.find((row: { message: ThreadMessage }) => row.message.id === message.id)?.message as ThreadMessage | undefined
+      const result = current?.content.find(part => part.type === "data" && part.name === "task")
+      if (!current || result?.type !== "data") return
+      const shown = task.data as TaskState
+      const latest = result.data as TaskState
+      if (latest.phase !== shown.phase || latest.ended !== shown.ended || latest.requests !== shown.requests ||
+          current.content.find(p => p.type === "text")?.text !== message.content.find(p => p.type === "text")?.text) return
+    }
+    markRead(account, threadId)
+  }).catch(() => historyErrors.dispatchEvent(new Event("error")))
 }
 
 export function report(account: string, threadId: string, state?: Attention) {
@@ -146,7 +183,7 @@ export function useInbox() {
   const list = useAttentionList()
   const items = useAuiState(s => s.threads.threadItems)
   const rows = list.flatMap(entry => {
-    const item = items.find(i => i.remoteId === entry.threadId && i.status === "regular" && !i.custom?.locked)
+    const item = items.find(i => i.remoteId === entry.threadId && !i.custom?.locked)
     return item ? [{ ...entry, title: item.title, id: item.id }] : []
   })
   return { list, rows, count: rows.filter(e => e.unread || e.state === "input").length }

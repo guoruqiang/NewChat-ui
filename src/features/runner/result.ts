@@ -6,18 +6,11 @@ export type RunResult = {
   stdout: string; stderr: string; exitCode: number | null; ms: number; truncated: boolean; reason?: "timeout"
 }
 
-// 直接查找敏感字段，不让外层字符串吞掉内嵌的 JSON。值可能在结束引号前被截断。
-export function maskCredentials(text: string, key?: string) {
-  return redactCredentials(text, key).replace(
-    /((?<![\w-])(?:api[-_]?key|(?:access|refresh|id)[-_]?token|token|authorization|password)["']?\s*[:=]\s*)(["'`])(?:\\.|(?!\2)[^\\\r\n])+/gi,
-    "$1$2[已隐藏]")
-}
-
 export function cleanResult(result: RunResult, key?: string) {
   // 脱敏占位符和无效字节的替换字符都可能让解码后的文本变长。
   let { truncated } = result
   function clean(text: string) {
-    const safe = maskCredentials(text, key)
+    const safe = redactCredentials(text, key)
     const bytes = new TextEncoder().encode(safe)
     if (bytes.length <= 65536) return safe
     truncated = true

@@ -1,3 +1,4 @@
+import { login } from "@/test/chat"
 import { get, keys, set } from "idb-keyval"
 import { expect, test, vi } from "vitest"
 import { createChatStorage, prefixFor } from "@/lib/storage"
@@ -273,4 +274,63 @@ test("运行结果续问往返只保留用户只读标记，不恢复运行参�
   expect(stored[0].message.metadata.custom).toEqual({ runOutput: true })
   expect(stored[0]).not.toHaveProperty("runConfig")
   expect(stored[1].message.metadata.custom).toEqual({})
+})
+
+test("选中原始文件时在 Base64 编码前拦下含当前密钥的原件，取消勾选仍可脱敏导出", async () => {
+  const { accountId, apiKey } = await login("sk-synthetic-backup-key")
+  const { remoteId } = await createChatStorage(accountId).initialize("first")
+  const fileId = crypto.randomUUID()
+  const raw = "字段 " + apiKey
+  const first = { ...user, attachments: [{ ...user.attachments[1], fileId, content: [{ type: "text", text: raw }] }] }
+  await set(prefixFor(accountId) + "messages:" + remoteId, JSON.stringify({ ...conversation,
+    messages: [{ parentId: null, message: first }, ...conversation.messages.slice(1)] }))
+  const original = await files.identify(new Blob([raw], { type: "text/plain" }), "补充.txt")
+  vi.spyOn(files, "listOriginals").mockResolvedValue([{ ...original, id: fileId, threads: [remoteId], projects: [] }])
+  const read = vi.spyOn(files, "readOriginal").mockResolvedValue(original.blob)
+  await expect(exportConversations(accountId, true)).rejects.toThrow("原件包含当前密钥")
+  const safe = await exportConversations(accountId, false)
+  expect(safe).toContain("字段 [已隐藏]")
+  expect(safe).not.toContain(apiKey)
+  expect(JSON.parse(safe).originals).toBeUndefined()
+  expect(read).toHaveBeenCalledExactlyOnceWith(accountId, fileId)
+})
+
+test("换密钥后原件名和纯文本中的旧凭据仍阻止导出，普通二进制不误报", async () => {
+  const { accountId } = await login("sk-new-key")
+  const { remoteId } = await createChatStorage(accountId).initialize("first")
+  const fileId = crypto.randomUUID()
+  const first = { ...user, attachments: [{ ...user.attachments[1], fileId }] }
+  await set(prefixFor(accountId) + "messages:" + remoteId, JSON.stringify({ ...conversation,
+    messages: [{ parentId: null, message: first }, ...conversation.messages.slice(1)] }))
+  const list = vi.spyOn(files, "listOriginals")
+  const read = vi.spyOn(files, "readOriginal")
+  for (const [name, text] of [["sk-original.txt", "内容"], ["安全.txt", "Bearer old-secret"],
+    ["替代字符.txt", "合法文本 \uFFFD Bearer synthetic-old"],
+    ["旧记录.txt", "https://a.test/?access_token=old"], ["字典.txt", '{"password":"old"}']]) {
+    const original = await files.identify(new Blob([text], { type: "text/plain" }), name)
+    list.mockResolvedValue([{ ...original, id: fileId, threads: [remoteId], projects: [] }])
+    read.mockResolvedValue(original.blob)
+    await expect(exportConversations(accountId, true)).rejects.toThrow("凭据")
+    expect(await original.blob.text()).toBe(text)
+  }
+  const binary = new Blob(["\x00sk-123456\x00"], { type: "application/octet-stream" })
+  const original = await files.identify(binary, "记录.bin")
+  list.mockResolvedValue([{ ...original, id: fileId, threads: [remoteId], projects: [] }])
+  read.mockResolvedValue(original.blob)
+  const { originals } = JSON.parse(await exportConversations(accountId, true))
+  expect(originals[0].sha256).toBe(original.sha256)
+  expect(originals[0].data).toContain(btoa(await binary.text()))
+
+  const raw = new Blob([new Uint8Array([0xff]), "Bearer random"], { type: "application/octet-stream" })
+  const opaque = await files.identify(raw, "数据.bin")
+  list.mockResolvedValue([{ ...opaque, id: fileId, threads: [remoteId], projects: [] }])
+  read.mockResolvedValue(raw)
+  const backup = JSON.parse(await exportConversations(accountId, true))
+  expect(backup.originals[0].data).toContain(btoa("\xffBearer random"))
+  expect(backup.originals[0].sha256).toBe(opaque.sha256)
+  const secret = new Blob(["\x00sk-new-key\x00"], { type: "application/octet-stream" })
+  const privateFile = await files.identify(secret, "数据.bin")
+  list.mockResolvedValue([{ ...privateFile, id: fileId, threads: [remoteId], projects: [] }])
+  read.mockResolvedValue(secret)
+  await expect(exportConversations(accountId, true)).rejects.toThrow("原件包含当前密钥")
 })

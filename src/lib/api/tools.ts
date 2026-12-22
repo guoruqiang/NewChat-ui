@@ -99,6 +99,7 @@ export interface TaskDriver {
   rounds: number
   final: boolean
   before(round: number, input: object[], builtins: ToolRun): Promise<{ tools?: object[] }>
+  hostedSearch(id: string, source: NonNullable<ChatDelta["source"]>): boolean
   execute(calls: FunctionCall[], builtins: ToolRun): Promise<Result[]>
   received(bytes: number): void
   clearIdleTimer(): void

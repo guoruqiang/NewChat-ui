@@ -21,7 +21,7 @@ import { validPageImage } from "@/features/pages/store"
 type Content = string | { message: ThreadMessage; body: string }[]
 
 const css = katexCSS.replace(/@font-face\s*\{[^}]+}/g, "") + `
-body{max-width:48rem;margin:2rem auto;padding:0 1rem;font:16px/1.65 system-ui,sans-serif;color:#191919;overflow-wrap:anywhere}
+body{max-width:48rem;margin:2rem auto;padding:0 1rem;font:16px/1.65 system-ui,sans-serif;background:#fff;color:#191919;overflow-wrap:anywhere}
 header{margin-bottom:2rem;border-bottom:1px solid #ddd}header p{font-size:.875rem;color:#555}h1,h2,h3{line-height:1.3}
 article{margin:2rem 0}article>h2{font-size:1rem}pre{background:#f6f7f8;padding:1rem;border-radius:12px;white-space:pre-wrap}
 code{font-size:.9em}img{max-width:100%}table{border-collapse:collapse;max-width:100%;display:block;overflow:auto}

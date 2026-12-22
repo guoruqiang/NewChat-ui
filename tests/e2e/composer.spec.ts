@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test"
-import { button, pick, restoreAll } from "./artifact-fixtures"
+import { button, pick, restoreAll, selectAnswer } from "./artifact-fixtures"
 import { checkWidth, openComposerMenu, selectCategory } from "./controls"
 import { reply, site, test, waitForSavedReply } from "./mock-api"
 import { ask, calculate, completions, latch, plan, responses, setup, shot, turn, useCompletions } from "./task-fixtures"
@@ -7,16 +7,6 @@ import { ask, calculate, completions, latch, plan, responses, setup, shot, turn,
 async function general(page: Page) {
   await (await openComposerMenu(page)).getByRole("menuitem", { name: "对话设置" }).click()
   return selectCategory(page, "通用")
-}
-
-async function selectAnswer(page: Page, text: string) {
-  await page.getByText(text, { exact: true }).last().evaluate(node => {
-    const range = document.createRange()
-    range.selectNodeContents(node)
-    const selection = getSelection()!
-    selection.removeAllRanges()
-    selection.addRange(range)
-  })
 }
 
 test("中文选字时两个触发符都不打开菜单、不提交，命令只设置本轮", async ({ page, api }) => {
@@ -199,15 +189,15 @@ test("同名备份按正文去重并标明来源，选中后不重复推荐同�
   expect(api.chats[0].split("乙的材料")).toHaveLength(2)
 })
 
-for (const reset of [false, true]) {
-  test(reset ? "资料读取时重置同一空会话，新草稿不带旧附件" :
+for (const reset of [false, true, "compose"] as const) {
+  test(reset === "compose" ? "资料读取时开始选字，保留已选附件、不弹菜单和不误发" : reset ? "资料读取时重置同一空会话，新草稿不带旧附件" :
     "资料读取时切换不写入另一会话，也不在原草稿留下未附上的标签", async ({ page, api }) => {
     await setup(page, 1280, "light", "")
     await pick(page, ["慢读.txt", "特殊材料"])
     await ask(page, "此前对话")
     await waitForSavedReply(page, reply)
     const input = page.locator("[data-chat-input]")
-    if (reset) {
+    if (reset === true) {
       await button(page, "新对话").click()
       await expect(page.getByRole("heading", { name: "我们从哪里开始？" })).toBeVisible()
     }
@@ -233,6 +223,20 @@ for (const reset of [false, true]) {
     })
     await option.click()
     await expect(page.locator("body")).toHaveAttribute("data-original", "pending")
+    if (reset === "compose") {
+      await input.dispatchEvent("compositionstart")
+      await page.keyboard.insertText("中")
+      await page.evaluate(() => window.dispatchEvent(new Event("resumeOriginal")))
+      await expect(page.locator(".chat-composer .aui-attachment-root")).toHaveCount(1)
+      await expect(page.getByRole("listbox")).toHaveCount(0)
+      await input.dispatchEvent("compositionend", { data: "中" })
+      await expect(input).toHaveValue("已有草稿 @中")
+      expect(api.chats).toHaveLength(1)
+      await ask(page, "核对材料")
+      await expect.poll(() => api.chats.length).toBe(2)
+      expect(JSON.parse(api.chats[1]).input.at(-1).content).toContain("特殊材料")
+      return
+    }
     await button(page, "新对话").click()
     await expect(page.getByRole("heading", { name: "我们从哪里开始？" })).toBeVisible()
     await expect(input).toHaveValue("")
@@ -292,16 +296,28 @@ test("资料库按原件取回，项目资料和当前附件只引用一次", as
   await checkWidth(page)
 })
 
-test("手机靠近视口左上角的引文仍可点击", async ({ page, api }) => {
+for (const relative of [false, true]) test(relative ? "手机靠近可见内容区左上角的引文仍可点击" : "手机靠近视口左上角的引文仍可点击", async ({ page, api }) => {
   await setup(page, 390, "light", "")
   api.reply = "水稻育种材料。".repeat(90)
   await ask(page, "阅读")
   await waitForSavedReply(page, api.reply)
   const answer = page.locator("[data-answer] p").first()
-  await answer.evaluate(node => {
-    node.closest(".chat-viewport")!.scrollTop += node.getBoundingClientRect().top - 4
+  const top = await answer.evaluate(async (node, relative) => {
+    const viewport = node.closest(".chat-viewport")!
+    const top = relative ? viewport.getBoundingClientRect().top : 0
+    // 上游在收到 scroll 时清空选择工具栏，等真实滚动结束再选字。
+    const moved = new Promise(resolve => viewport.addEventListener("scrollend", resolve, { once: true }))
+    viewport.scrollTop += node.getBoundingClientRect().top - top - 4
+    await moved
+    return top
+  }, relative)
+  const position = await answer.evaluate(node => {
+    const { x, y } = node.getBoundingClientRect()
+    return { y, hit: node.contains(document.elementFromPoint(x + 4, y + 4)) }
   })
-  await expect.poll(() => answer.evaluate(node => node.getBoundingClientRect().top)).toBeLessThan(12)
+  expect(position.y - top).toBeLessThan(12)
+  expect(Math.abs(position.y - top - 4)).toBeLessThan(1)
+  expect(position.hit).toBe(relative)
   await answer.evaluate(node => {
     const range = document.createRange()
     range.setStart(node.firstChild!, 0)
@@ -745,5 +761,143 @@ test.describe("站点停用", () => {
     await ask(page, "测试")
     await waitForSavedReply(page, reply)
     expect(api.chats).toHaveLength(1)
+  })
+})
+
+for (const sample of [2, 3, "表情"] as const) {
+  test("排队预检按已知字符和未完成问答占用的条数计算，条数 " + sample, async ({ page }) => {
+    const emoji = sample === "表情"
+    const count = emoji ? 3 : sample
+    const first = emoji ? "😀😀" : "前项"
+    const size = emoji ? 119998 : 60000
+    const gate = latch()
+    await page.route(responses, async route => {
+      await gate.ready
+      await route.fulfill(turn("responses", "任务已完成"))
+    })
+    await setup(page, 1280, "light", "")
+    await (await openComposerMenu(page)).getByRole("menuitem", { name: "对话设置" }).click()
+    await page.getByRole("spinbutton", { name: "上下文条数" }).fill(String(count))
+    await button(page, "保存").click()
+    await page.getByRole("combobox").click()
+    await page.getByRole("radio", { name: "中", exact: true }).click()
+    await page.keyboard.press("Escape")
+    await ask(page, "开始工作")
+    const progress = page.getByRole("group", { name: "任务进度" })
+    await expect(progress).toBeVisible()
+    const input = page.locator("[data-chat-input]")
+    await input.fill(first)
+    await input.press("Control+Enter")
+    await input.fill("乙".repeat(size))
+    await expect(page.locator("[data-slot=context-display-trigger]")).toHaveAccessibleName("约 " + (count === 2 ? size : size + 2) + " / 120000 字符")
+    await input.press("Control+Enter")
+    const queue = page.locator("[data-slot=message-queue] li")
+    await expect(queue).toHaveCount(2)
+    await button(page, "编辑“" + first + "”").click()
+    await page.getByRole("textbox", { name: "编辑排队消息" }).fill(emoji ? "四个汉字" : "甲".repeat(70000))
+    await button(queue.first(), "保存").click()
+    const warning = page.getByRole("alertdialog", { name: "上下文过长" })
+    if (count === 3) {
+      await expect(warning).toContainText(emoji ? "120002" : "130000")
+      await button(warning, "取消").click()
+      await button(queue.first(), "取消").click()
+      await expect(queue.first()).toContainText(first)
+    } else {
+      await expect(warning).toHaveCount(0)
+      await expect(queue.first()).toContainText("甲".repeat(70000))
+    }
+    await button(progress, "停止").click()
+    gate.release()
+  })
+}
+
+for (const protocol of ["responses", "chat"] as const) {
+  test("进度询问默认关闭，只按点击发送状态，失败不影响任务或队列 " + protocol, async ({ page }) => {
+    const gate = latch()
+    const first = latch()
+    const inquiries: string[] = []
+    const calls: string[] = []
+    await page.route(protocol === "chat" ? completions : responses, async route => {
+      const raw = route.request().postData()!
+      if (!JSON.parse(raw).stream) {
+        inquiries.push(raw)
+        if (inquiries.length === 1) return route.fulfill(turn(protocol, "正在核对 sk-browser-test"))
+        return route.fulfill({ status: 503, json: { error: { message: "进度服务离线 sk-browser-test" } } })
+      }
+      calls.push(raw)
+      if (calls.length === 1) await first.ready
+      if (calls.length === 2) return route.fulfill(turn(protocol, [plan(), calculate]))
+      if (calls.length === 3) await gate.ready
+      return route.fulfill(turn(protocol, "常规答复" + calls.length))
+    })
+    await setup(page, protocol === "chat" ? 390 : 1280, "light", "")
+    if (protocol === "chat") await useCompletions(page)
+    await page.getByRole("combobox").click()
+    await page.getByRole("radio", { name: "中", exact: true }).click()
+    await page.keyboard.press("Escape")
+    await ask(page, "原文只发给主任务")
+    await expect(button(page, "暂停任务")).toBeVisible()
+    const askStatus = button(page, "询问进度")
+    await expect(askStatus).toHaveCount(0)
+    first.release()
+    await waitForSavedReply(page, "常规答复1")
+    const settings = await general(page)
+    await button(settings, "进度询问，停用").click()
+    await page.getByRole("menuitemradio", { name: "开启" }).click()
+    await expect(settings).toContainText("每次询问进度会额外调用一次模型，消耗额度。")
+    await button(settings, "关闭").click()
+    expect(await page.evaluate(() => Object.entries(localStorage).find(([key]) => key.endsWith(":feature:statusAsk"))?.[1])).toBe("on")
+    await ask(page, "不公开的任务原文")
+    await expect.poll(() => calls.length).toBe(3)
+    await expect(askStatus).toBeVisible()
+    const pending = page.locator("[data-chat-input]")
+    await pending.fill("下一条排队")
+    await button(page, "排队作为下一问").click()
+    await expect(button(page, "编辑“下一条排队”")).toBeVisible()
+    expect(inquiries).toEqual([])
+    await askStatus.click()
+    await expect(page.getByText("正在核对 [已隐藏]", { exact: true })).toBeVisible()
+    expect(inquiries).toHaveLength(1)
+    const prompt = "只根据以下状态简述任务进度，不推测结果。\n" +
+      JSON.stringify({ phase: "running", steps: ["running"], agents: [], calls: 2 })
+    expect(JSON.parse(inquiries[0])).toEqual({ model: site.defaultModel, stream: false, store: false,
+      [protocol === "chat" ? "messages" : "input"]: [{ role: "user", content: prompt }] })
+    await askStatus.click()
+    await expect(page.getByRole("alert").filter({ hasText: "进度服务离线" })).toHaveText("HTTP 503 进度服务离线 [已隐藏]")
+    await shot(page, "BF/status-" + protocol)
+    expect(calls).toHaveLength(3)
+    gate.release()
+    await waitForSavedReply(page, "常规答复4")
+    await expect(askStatus).toHaveCount(0)
+    await expect(page.getByText(/进度服务离线/)).toHaveCount(0)
+    expect(calls[3]).toContain("下一条排队")
+    expect(calls.join("")).not.toMatch(/进度服务离线|正在核对 /)
+    expect(inquiries).toHaveLength(2)
+  })
+}
+
+test.describe("站点禁用进度询问", () => {
+  test.use({ features: { statusAsk: false } })
+  test("通用设置不显示开关，任务没有入口或额外请求", async ({ page }) => {
+    await setup(page, 1280, "light", "")
+    const settings = await general(page)
+    await expect(settings).not.toContainText("进度询问")
+    await button(settings, "关闭").click()
+    const gate = latch()
+    let requests = 0
+    await page.route(responses, async route => {
+      requests++
+      await gate.ready
+      await route.fulfill(turn("responses", "仍可完成"))
+    })
+    await page.getByRole("combobox").click()
+    await page.getByRole("radio", { name: "中", exact: true }).click()
+    await page.keyboard.press("Escape")
+    await ask(page, "不额外询问")
+    await expect(button(page, "暂停任务")).toBeVisible()
+    await expect(button(page, "询问进度")).toHaveCount(0)
+    gate.release()
+    await waitForSavedReply(page, "仍可完成")
+    expect(requests).toBe(1)
   })
 })

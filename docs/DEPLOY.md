@@ -12,7 +12,7 @@ npm run check
 npm run test:browser
 ```
 
-自动化测试只使用模拟接口。Windows 默认使用本机 Chrome，其他系统首次运行前可执行 `npx playwright install chromium`。构建会检查首屏 JS 的 gzip 体积和大型依赖的加载时机。单独运行 `npm run test:ui` 或 `npm run test:content` 前需先执行 `npm run build`。
+自动化测试只使用模拟接口。Windows 默认使用本机 Chrome，其他系统首次运行前可执行 `npx playwright install chromium`。已有 Chrome 时可设置 `PW_CHANNEL=chrome`。构建检查首屏 JS 和调度器及其启动接线的 gzip 体积，上限分别为 450,000 和 2,000 字节，并核验大型依赖的加载时机和 Pyodide 文件。单独运行 `npm run test:ui` 或 `npm run test:content` 前需先执行 `npm run build`。
 
 ### 本机开发
 
@@ -53,7 +53,7 @@ docker compose up -d
 docker compose ps
 ```
 
-打开 [http://localhost:3000](http://localhost:3000)。`NEW_CHAT_PORT` 指定宿主机端口，容器内固定为 3000。如需固定版本，可设置 `NEW_CHAT_IMAGE=ag471782517/new-chat:v0.2.0`。若服务器安装的是 `docker-compose`，上述命令使用同名的连字符形式即可。
+打开 [http://localhost:3000](http://localhost:3000)。`NEW_CHAT_PORT` 指定宿主机端口，容器内固定为 3000。v0.3.0 镜像发布后，如需固定该版本，可设置 `NEW_CHAT_IMAGE=ag471782517/new-chat:v0.3.0`。若服务器安装的是 `docker-compose`，上述命令使用同名的连字符形式即可。
 
 - **从旧模板迁移**。替换 Compose 文件，或删除原有的 `build`、`pull_policy: build` 和 `./public/config.json:/app/dist/config.json:ro` 挂载。曾通过挂载配置的站点应先把自定义设置转入部署变量。若旧 `.env` 中有 `NEW_CHAT_IMAGE=new-chat:latest`，删除这行或换成带仓库名的镜像地址。执行 `docker compose pull` 后运行 `docker compose up -d --force-recreate`。旧挂载报 `not a directory` 时也可按此方法恢复，无需删除宿主机目录。
 - 只改变量后运行 `docker compose up -d`。更新镜像时先运行 `docker compose pull`。需要自行构建时，在源码目录执行 `docker build -t new-chat:local .`，再用 `NEW_CHAT_IMAGE=new-chat:local docker compose up -d --pull never` 启动。
@@ -89,10 +89,12 @@ docker compose ps
 | `features.readAloud` | `false` | 开启助手回答朗读，Docker 变量为 `CHAT_READ_ALOUD` |
 | `features.pages` | `true` | 允许使用本机页面编辑器，用户可在通用设置关闭。页面随 JSON 备份导出。Docker 变量为 `CHAT_PAGES` |
 | `features.schedule` | `true` | 允许用户为对话设置定时检查，仅在页面打开时运行，需浏览器支持 Web Locks。退出登录暂停自动运行并保留配置。删除对话或清空本机记录时移除相应检查，定时配置不随备份导出。Docker 变量为 `CHAT_SCHEDULE` |
+| `features.runCode` | `true` | 允许在浏览器中隔离运行 JavaScript、Python 片段。Docker 变量为 `CHAT_RUN_CODE` |
 | `features.widgets` | `true` | 显示结构化图表，在隔离框架中运行回答里的交互小工具。用户可在「设置 → 通用」关闭，关闭后只显示代码。Docker 变量为 `CHAT_WIDGETS` |
 | `features.autoOpen` | `true` | 桌面上当前会话的任务成功完成后，自动打开第一个成果。用户可在「设置 → 通用」关闭。Docker 变量为 `CHAT_AUTO_OPEN` |
 | `features.memory` | `true` | 允许用户在「设置 → 通用」或「设置 → 个性化」开启记忆。用户默认关闭。开启后每轮成功的非临时、非锁定对话会额外调用一次模型，记忆保存到本机并随后续提问发送。Docker 变量为 `CHAT_MEMORY` |
 | `features.summary` | `true` | 允许用户在「设置 → 通用」开启对话摘要。用户默认关闭，每次点击「生成摘要」或「刷新」额外调用一次当前模型。Docker 变量为 `CHAT_SUMMARY` |
+| `features.statusAsk` | `true` | 允许在「设置 → 通用」开启进度询问，用户默认关闭。任务进行中每次点击「询问进度」额外请求一次模型，仅发送阶段、步骤状态和数量。Docker 变量为 `CHAT_STATUS_ASK` |
 | `features.suggestions` | `true` | 允许用户在「设置 → 通用」开启追问建议。用户默认关闭，开启后每轮成功回答会额外调用一次模型。Docker 变量为 `CHAT_SUGGESTIONS` |
 | `features.notify` | `true` | 允许浏览器通知，用户在通用设置中授权后才会弹出，Docker 变量为 `CHAT_NOTIFY` |
 | `features.unified` | `true` | 聊天与工作合并。关闭后用加号手动切换，Docker 变量为 `CHAT_UNIFIED` |
@@ -110,6 +112,8 @@ docker compose ps
 | `maxPdfPages` | `50` | 单份 PDF 直读的页数上限，正整数。Docker 变量为 `CHAT_MAX_PDF_PAGES` |
 | `maxScanPages` | `10` | 无文字层的 PDF 从首页起转为图片的页数上限，正整数。Docker 变量为 `CHAT_MAX_SCAN_PAGES` |
 | `maxDocumentChars` | `400000` | 每个文件提取文字的上限（字符数），超过才截取，正整数。Docker 变量为 `CHAT_MAX_DOCUMENT_CHARS` |
+
+上表的 `features` 是站点许可。静态站点修改发布目录的 `config.json`，Docker 用对应公开环境变量覆盖，本机开发配置参照 [config.example.yml](../config.example.yml)。设为 `false` 后用户不能自行启用。站点允许追问建议、对话摘要、记忆或进度询问时，用户仍需分别开启，额外调用会消耗额度。
 
 地址字段接受 HTTPS 完整地址或本站绝对路径。本机调试还可使用回环地址的 HTTP 服务。不要包含用户名、密码、查询串或片段。配置加载或校验失败时，页面停止登录并提示检查配置。
 
@@ -161,13 +165,13 @@ docker compose ps
 打开「设置 → 账户」，填写可信的接口根地址和对应的 API 密钥，点击「验证并更换」。根地址应为完整的 HTTPS 地址，本机开发可使用 HTTP 回环地址。末尾不要加 `/v1`。旧 API 密钥不会自动发送到新地址，验证失败时原会话仍可用。「恢复默认」会填入站点地址，验证通过才切换。聊天预设和 OAuth 登录始终使用部署配置里的 `apiBase`。若部署设置了 CSP，请将可信接口的源加入 `connect-src` 并确认接口允许跨域访问。自定义接口沿用站点的额度换算参数，隐藏原站充值链接。
 
 - **对话接口**默认为 `POST /v1/responses`。请确认反向代理支持该路径、流式输出和跨域请求。仅提供旧接口的模型可在「设置 → 模型 → 编辑模型 → 对话接口」中选 `/v1/chat/completions`。前端不会自动切换并重发。
-- **模型能力**可逐个设置。「思考」默认自动，不指定强度。选定档位后，Responses 请求携带 `reasoning.effort` 并请求摘要，兼容接口使用 `reasoning_effort`。两种对话接口都可自动调用网页搜索、图像生成与编辑、本机工具，也可从加号菜单指定本次必用的工具。实际支持的档位、摘要和工具由渠道决定。搜索、生图和多轮工具调用可能额外计费。本机工具只处理计算和字数统计，结果会回传给模型。
+- **模型能力**可逐个设置。思考强度依次为轻度、中、高、极高和 Ultra，旧值 `auto` 按默认轻度处理。Ultra 需要逐模型勾选。模型具备相应能力时，Responses 请求携带 `reasoning.effort` 并请求摘要，兼容接口使用 `reasoning_effort`，流式请求带 `stream_options.include_usage`。本机按请求使用的文本或图像模型分别统计用量。接口未返回用量时只记请求次数，计费以 New API 控制台为准。两种对话接口都可自动调用网页搜索、图像生成与编辑、本机工具，也可从加号菜单指定本次必用的工具。实际支持的档位、摘要和工具由渠道决定。搜索、生图和多轮工具调用可能额外计费。本机工具只处理计算和字数统计，结果会回传给模型。
 - **图像接口**使用当前密钥直接向 `apiBase` 下的 `/v1/images/generations` 发送 JSON，向 `/v1/images/edits` 发送含单个 `image` 文件的表单。请为该密钥开放图像模型和以上路径，并确认对话渠道支持函数调用。账户可在「设置 → 模型 → 工具」中覆盖图像模型，留空恢复站点默认值。关闭「图像生成」会同时停用生成和编辑。
 - **图片保存**优先读取 `data[0].b64_json`。若渠道只返回 HTTPS 地址，浏览器会单独下载，不携带密钥。请让图片服务器允许本站跨域读取，并把可信的图片来源加入 CSP 的 `connect-src` 和 `img-src`。下载失败时只在本次登录的当前页面预览，刷新后仅保留未保存提示。
-- **数据留存**由部署方核对 New API 和上游的日志与存储设置。前端请求携带 `store: false`，每次从本机组装上下文。临时聊天只在页面内存中使用，关闭后不进入本机历史或备份。项目指令和文件正文随该项目内的每次提问发送，会占用上下文和额度。删除项目会保留原对话。
+- **数据留存**由部署方核对 New API 和上游的日志与存储设置。前端请求携带 `store: false`，每次从本机组装上下文。临时聊天只在页面内存中使用，关闭后不进入本机历史或备份。本轮获准使用的项目指令和文件正文会占用上下文和额度，锁定对话不附带项目资料和记忆。删除项目会保留原对话。
 - **模型列表**按接口和 API 密钥隔离保存在 `localStorage`。首次获取或验证 API 密钥后保存，刷新页面优先使用本机列表。「设置 → 模型」显示本机列表和默认模型。「刷新模型列表」重新请求接口。可按厂商或单个模型添加与移除，修改名称和图片能力，或点加号手动输入模型 ID。列表为空或请求失败时请检查 API 密钥和分组。取回空列表或请求失败不会覆盖原缓存，401 仍会结束当前登录。
 - **模型过滤**在「设置 → 模型」中调整。GPT 最低版本默认为 6.0，旧版保存的默认值 5.6 会自动升级为 6.0，可选列表中的其他版本或「不限」。关闭「隐藏审核和预留模型」可显示 `codex-auto-review`、`gpt-reserve` 及其变体。规则也适用于已缓存和重新获取的模型，修改后立即生效，不影响逐个添加、移除和编辑的结果。
-- 在**设置 → 数据**中可以把当前对话导出为 Markdown，或把当前账号的项目和对话导出为 JSON。备份含项目指令、分支、思考摘要、处理后的图片和提取的文档正文，请妥善保管。导入本站 JSON 备份会追加项目和对话，重复导入会产生副本。请先核对并保存导入的项目，再使用其中的指令和文件。清空本机对话记录需再次确认，仅删除当前账号的项目、对话和附件，保留模型和偏好。
+- 在**设置 → 数据**中可以把当前对话导出为 Markdown，或把当前账号的项目和对话导出为 JSON。备份含项目指令、分支、思考摘要、处理后的图片和提取的文档正文，请妥善保管。导入本站 JSON 备份会追加项目和对话，重复导入会产生副本。请先核对并保存导入的项目，再使用其中的指令和文件。清空本机对话记录需再次确认。确认后会删除当前账号在此浏览器中的全部对话、页面、定时检查、项目、附件、记忆和用量记录，保留模型和偏好。
 
 ### 可选的 OAuth 授权登录
 
@@ -234,15 +238,20 @@ CHAT_OAUTH_CLIENT_ID=your-public-client-id
 
 ## 3. 发布静态文件
 
-1. 将 `dist/` 的全部内容发布到站点根目录，包括 `index.html`、`config.json` 和完整的 `assets/` 子目录。保留 PDF 工作线程、字符映射和公式字体的文件名与目录结构。
+1. 将 `dist/` 的全部内容发布到站点根目录，包括 `index.html`、`config.json`、`widget.html`、`runner.html`、`assets/` 和 `pyodide/`。保留 PDF 工作线程、字符映射和公式字体的文件名与目录结构。
 2. 使用 HTTPS。若聊天页和 New API 同源，请确保服务器将接口请求交给已有的 New API 服务，避免这些请求落到静态页面的 SPA 回退规则。跨域时，由 New API 允许聊天页的源、`GET`、`POST`、预检请求，以及 `Authorization` 和 `Content-Type` 请求头。
 3. 使用 [Nginx 模板](../deploy/nginx.conf) 时，将 `<CHAT_HOST>`、`<CERTIFICATE>`、`<PRIVATE_KEY>` 和 `<WEB_ROOT>` 分别换成站点主机名、证书链路径、私钥路径和发布目录。将模板放在 `http` 块中。若已有站点配置，可合入对应的响应头和静态资源规则。
-4. 模板的 CSP 默认只允许同源接口和同源嵌入。跨域时，在 `connect-src 'self'` 后加上聊天 API 的源，启用 OAuth 时还要加上授权服务器的源。开启预设授权时，在 `frame-src 'self'` 后加上授权服务器的源。控制台需要嵌入聊天页时，在主页面和 `/widget.html` 两处 `frame-ancestors 'self'` 后都加上控制台的源。只填写协议、主机和必要的端口。保留 `worker-src 'self'` 供 PDF 解析使用。
+4. 模板的 CSP 默认只允许同源接口和同源嵌入。跨域时，在 `connect-src 'self'` 后加上聊天 API 的源，启用 OAuth 时还要加上授权服务器的源。开启预设授权时，在 `frame-src 'self'` 后加上授权服务器的源。控制台需要嵌入聊天页时，在主页面、`/widget.html` 和 `/runner.html` 三处 `frame-ancestors 'self'` 后都加上控制台的源。只填写协议、主机和必要的端口。保留 `worker-src 'self'` 供 PDF 解析使用。两个沙箱入口的策略见下文，不能套用主页面的响应头。
 5. 检查配置并重载 Nginx。后续发布请保留上一版文件，回退时一并恢复静态资源、站点配置和控制台预设。
 
 ```sh
 sudo nginx -t && sudo nginx -s reload
 ```
+
+### 同站文件与缓存
+
+- 构建从 npm 安装的 Pyodide 314.0.8 复制 `pyodide.mjs`、`pyodide.asm.mjs`、`pyodide.asm.wasm`、`python_stdlib.zip` 和 `pyodide-lock.json` 至 `/pyodide/`，合计 13,530,536 字节（未压缩）。仅运行 Python 时按需从本站加载。这五个文件与页面一起发布，不接入外站脚本或 CDN。确认 `.mjs` 返回 JavaScript 类型，`.wasm` 返回 `application/wasm`。
+- 静态模板和容器对首页、公开配置、两个沙箱入口、`/pyodide/` 和 `/serviceWorker.js` 使用 `no-store`。带哈希的 `/assets/` 可缓存一年。更新时保留仍被旧页面引用的资源。缺失脚本和静态文件必须返回 404，不能回落到首页。
 
 ## 4. 验收
 
@@ -255,15 +264,22 @@ sudo nginx -t && sudo nginx -s reload
 | 记录 | 重载后可以打开历史。手动换密钥或 API 地址后记录隔离。同一已验证 OAuth 账号切换密钥仍可阅读旧记录，恢复任务需用原密钥。退出时可清除本机记录 |
 | 界面 | 在桌面和手机测试主题、侧栏、输入法和附件预览。启用嵌入时，再从控制台内检查一次 |
 | 工作与编程 | 两种协议分别检查工具兼容性、分工、暂停与停止、真实渠道额度变化、断流后确认恢复，以及只接受一个文件的下载结果 |
-| 文件 | 按[验收报告](handoff/ACCEPTANCE-v0.2.0.md)打开导出样例，核对打印分页、表格日期与空值、图片和演示稿字体 |
+| 本机功能 | 核对多标签页锁定、搜索、记忆、页面导出、定时检查、离线文件及代码隔离。选择可丢弃的测试目录核实冲突文件不会覆盖 |
+| 文件 | 按[第三版验收报告](handoff/ACCEPTANCE-v0.3.0.md)打开导出样例，核对打印分页、表格日期与空值、图片和演示稿字体 |
 
 ## 5. 任务运行条件
 
-工作和编程共用已有的对话接口。发布静态目录或现有单个聊天容器即可，任务只在浏览器页面存活时执行。部分渠道不支持自定义工具调用，出现报错时请保留 HTTP 状态和脱敏原因，核对所选模型、渠道及接口。用户可从加号菜单回到普通聊天，不自动切换密钥或协议。每个子任务独立请求模型，计入同一密钥用量。
+工作和编程共用已有的对话接口。发布静态目录或现有单个聊天容器即可，任务只在浏览器页面存活时执行。部分渠道不支持自定义工具调用，出现报错时请保留 HTTP 状态和脱敏原因，核对所选模型、渠道及接口。合并时轻度为普通聊天，支持推理和工具的模型从中档起进入工作，Ultra 允许主动分工。明确选择的编程模式优先。关闭「聊天与工作合并」可恢复手动切换，不自动切换密钥或协议。每个子任务独立请求模型，计入同一密钥用量。
 
 保持 HTTPS 和原有响应头。确认浏览器支持 IndexedDB 和 Web Locks。持久化不可用时请保留当前页并下载重要成果。缺少 Web Locks 时仍可查看记录，但无法排他恢复。页面冻结、断网或关闭可能丢失最后尚未写入的内容，恢复需要用户确认并可能再次消耗额度。临时聊天关闭后无法恢复。
 
-交互小工具需要连同其他静态文件一起发布 `/widget.html`，仅该路径使用模板里的专用 CSP。主页面保持 `script-src 'self'`，不允许执行内联脚本。中继页和内部小工具均使用无同源权限的 `sandbox="allow-scripts"`。小工具使用 `default-src 'none'` 限制预取等资源请求，只允许内联脚本、样式和 data 图片。中继页与内层文档通过 `X-DNS-Prefetch-Control: off` 请求关闭 DNS 预解析，内层还在运行模型代码前禁用当前窗口的 `RTCPeerConnection` 和 `webkitRTCPeerConnection`。容器自动沿用配置的 `CONSOLE_ORIGIN`。
+定时检查只在页面开着、登录可用且支持 Web Locks 时执行。多页按账号协调，错过的检查只计数，不补发。锁定对话排除在自动执行之外。定时运行会消耗额度，关闭页面或切到后台时不能保证准时执行。
+
+主页面保留 `script-src 'self' 'wasm-unsafe-eval'`、`worker-src 'self'` 和 `frame-src 'self'`，不必开放普通 `'unsafe-eval'` 或内联脚本。静态 Nginx 和 Docker 均为 `/widget.html` 和 `/runner.html` 设置独立 CSP。两页使用 `default-src 'none'`、`connect-src 'none'`、`frame-src 'none'` 和 `sandbox allow-scripts`，都不授予 `allow-same-origin`。启用控制台嵌入时，Docker 根据 `CONSOLE_ORIGIN` 设置允许的父页面。
+
+交互小工具通过 `/widget.html` 展示。中继页和内部小工具均使用无同源权限的 `sandbox="allow-scripts"`。小工具使用 `default-src 'none'` 限制预取等资源请求，只允许内联脚本、样式和 data 图片。中继页与内层文档通过 `X-DNS-Prefetch-Control: off` 请求关闭 DNS 预解析，内层还在运行模型代码前禁用当前窗口的 `RTCPeerConnection` 和 `webkitRTCPeerConnection`。
+
+运行器使用 `/runner.html`，另设 `script-src 'unsafe-inline' blob: 'wasm-unsafe-eval'` 和 `worker-src data:`。代码片段在独立 Worker 内执行，默认时限 30 秒，标准输出和错误输出各限 64 KiB。代码预览不会自动运行片段，片段成功也不代表项目测试通过。
 
 Chrome 模拟检查覆盖父页面、存储、fetch、图片、预取、框架导航和上述两个 WebRTC 入口。DNS 预解析检查限于响应头和文档策略，未做网络抓包。浏览器对预解析控制的支持有差异。对不可信的回答，可在站点关闭 `features.widgets`。
 
@@ -271,10 +287,10 @@ Chrome 模拟检查覆盖父页面、存储、fetch、图片、预取、框架�
 
 ## 6. 停用、备份与回退
 
-1. **先保存工作。** 通知在线用户等待任务结束或主动停止。下载重要的文件与原稿，在「设置 → 数据」导出全部对话。需要原件时勾选「包含原始文件」。备份含对话和文件内容，请妥善保管。临时聊天先手动下载文件。
-2. **优先在当前版本停用。** 在「设置 → 通用」可分别关闭工作模式、编程模式、子智能体和办公文件导出。开关保存在浏览器中，对后续使用生效。确认加号菜单中已无停用模式，发送普通问题只有原对话请求，历史成果可打开、复制和下载。这是用户端操作，只影响当前浏览器。需要全站关停时，把站点配置的 `features.work`、`features.code`、`features.agents` 或 `features.office` 设为 `false`，Docker 中对应设置 `CHAT_WORK_MODE=false` 等变量后重启容器。关闭后入口和设置项均不再显示，已保存的成果仍可打开和下载。
+1. **先保存工作。** 通知在线用户等待任务结束或主动停止。下载重要的文件与原稿，在「设置 → 数据」导出全部对话。需要原件时勾选「包含原始文件」。备份含已锁定对话、文件、页面和记忆，不含 PIN、用量和定时检查，请妥善保管。资料库下载和含原件的备份会检查文件名和原件内容。若发现当前密钥，或在文件名、纯文本中发现疑似旧密钥、授权头或敏感参数，会停止导出并保留原件。可取消勾选原件再备份。二进制、压缩或其他编码内容需自行核对。临时聊天先手动下载文件。
+2. **优先在当前版本停用。** 关闭合并可恢复手动切换。按上表停用第三版新增功能时，保留原有工作、编程、子智能体和办公导出开关即可继续使用相应功能。在「设置 → 通用」可分别关闭工作模式、编程模式、子智能体和办公文件导出。开关保存在浏览器中，对后续使用生效。确认加号菜单中已无停用模式，发送普通问题只有原对话请求，历史成果可打开、复制和下载。这是用户端操作，只影响当前浏览器。需要全站关停时，把站点配置的 `features.work`、`features.code`、`features.agents` 或 `features.office` 设为 `false`，Docker 中对应设置 `CHAT_WORK_MODE=false` 等变量后重启容器。关闭后入口和设置项均不再显示，已保存的成果仍可打开和下载。
 3. **静态站点回退。** 发布前保留上一版完整静态目录、相应公开配置和 Nginx 配置。回退时切回上一版完整目录，恢复原 `config.json`、站点响应头与控制台预设。执行 `nginx -t` 后重载。保留仍有旧页面引用的哈希资源，避免新旧入口与文件不配套。核对首页、配置、OAuth 回调、缺失资源 404 和普通流式问答。
 4. **Docker 回退。** 更新前记录正在运行的镜像摘要、端口、回调与公开配置。保留可用旧镜像。将 `NEW_CHAT_IMAGE` 改回已验证的固定版本或镜像摘要并恢复对应公开设置。使用已有镜像时执行 `docker compose up -d --pull never --force-recreate new-chat`，用 `docker compose ps` 核对健康状态、`/config.json` 和普通聊天。只写 `latest` 不能保证取到原镜像。
-5. **保留浏览器数据。** 维持原站点和接口身份，回退期间不要清空站点数据。旧版不能保证识别新增的任务、文件版本或审查决定，避免直接用旧版覆盖新记录。需要这些数据时在支持它们的版本重开或追加导入备份。导入不会恢复执行权限，重复导入会产生多份记录。旧版缓存清理脚本不会迁移历史数据。
+5. **保留浏览器数据。** 回退期间不要清空站点数据。使用原浏览器存储、同源站点、原 API 和原账号时，普通对话仍可读取。v0.2 不识别 v0.3 的 PIN 锁定、记忆、页面和定时设置。PIN 只遮挡内容，回退后已锁定对话可能直接可见。避免在旧版覆盖新记录。旧版可能显示选区修订或文件夹任务的恢复入口，这两类任务不能在旧版继续执行。需要这些数据时在支持它们的版本重开或追加导入备份。导入只恢复备份中明确保存的会话模式。v0.2 导出的旧格式没有模式字段，无法据此恢复工作或编程模式。导入不会恢复执行权限，重复导入会产生多份记录。旧版缓存清理脚本不会迁移历史数据。
 
-发布前由负责人在目标站点与容器各演练一次回退，并用实际设备模拟退到后台、断网和刷新。自动化验证范围见[验收报告](handoff/ACCEPTANCE-v0.2.0.md)。
+发布前由负责人在目标站点与容器各演练一次回退，并用实际设备模拟退到后台、断网和刷新。自动化使用模拟接口和模拟目录授权，覆盖范围见[第三版验收报告](handoff/ACCEPTANCE-v0.3.0.md)。真实渠道、目标容器、实体设备和实际目录写回须另行核验。

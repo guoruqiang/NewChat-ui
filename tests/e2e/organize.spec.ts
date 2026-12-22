@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test"
 import { button, exportAll, restoreAll } from "./artifact-fixtures"
 import { openComposerMenu, selectCategory } from "./controls"
-import { test, waitForSavedReply } from "./mock-api"
+import { storage, test, waitForSavedReply } from "./mock-api"
 import { ask, calculate, completions, latch, question, responses, setup, shot, turn, useCompletions } from "./task-fixtures"
 
 const nav = (page: Page) => page.getByRole("navigation", { name: "对话列表" })
@@ -30,25 +30,6 @@ async function memory(page: Page, enable: boolean) {
   await button(dialog, enable ? "记忆，停用" : "记忆，开启").click()
   await page.getByRole("menuitemradio", { name: enable ? "开启" : "停用", exact: true }).click()
   await close(page)
-}
-
-async function storage(page: Page, suffix: string) {
-  return page.evaluate(async suffix => {
-    function read<T>(request: IDBRequest<T>) {
-      return new Promise<T>((resolve, reject) => {
-        request.onsuccess = () => resolve(request.result)
-        request.onerror = () => reject(request.error)
-      })
-    }
-    const db = await read(indexedDB.open("keyval-store"))
-    try {
-      const store = db.transaction("keyval").objectStore("keyval")
-      const key = (await read(store.getAllKeys())).find(k => String(k).endsWith(":" + suffix))
-      if (!key) return
-      const raw = await read(store.get(key))
-      return typeof raw === "string" ? JSON.parse(raw) : raw
-    } finally { db.close() }
-  }, suffix)
 }
 
 test("会话按置顶时间倒序，归档可打开与明确恢复，命令和检索保留草稿", async ({ page, api }) => {
@@ -582,4 +563,145 @@ test("发送预检分别报告项目与记忆读取失败，保留草稿，不�
   await input(page).press("Enter")
   await expect(page.getByRole("alertdialog", { name: "Can’t read saved memories" })).toBeVisible()
   expect(api.chats).toHaveLength(0)
+})
+
+test("两个标签同时提取同一条偏好，删除后另一页迟到的响应不恢复", async ({ page, context }) => {
+  await setup(page, 1280, "light", "")
+  await memory(page, true)
+  const other = await context.newPage()
+  await other.goto("/")
+  await expect(input(other)).toBeVisible()
+  const hold = latch()
+  const requests: string[] = []
+  await context.route(responses, async route => {
+    const body = route.request().postDataJSON()
+    requests.push(route.request().postData()!)
+    if (!body.stream && route.request().frame().page() === other && requests.length < 5) await hold.ready
+    await route.fulfill(turn("responses", body.stream ? "已记录" : requests.length < 5 ? '["用户偏好中文"]' : "[]"))
+  })
+  await ask(other, "记住我的偏好")
+  await expect.poll(() => requests.length).toBe(2)
+  await ask(page, "我喜欢中文")
+  await button(page, "已更新记忆").click()
+  await open(other, "个性化")
+  await expect(settings(other)).toContainText("用户偏好中文")
+  const usage = other.locator("[data-slot=context-display-trigger]")
+  await expect(usage).toHaveText("约 23 / 120000 字符")
+  await button(settings(page), "删除").click()
+  await expect(settings(other)).toContainText("暂无记忆")
+  await expect(usage).toHaveText("约 9 / 120000 字符")
+  await close(other)
+  await expect(settings(page)).toContainText("暂无记忆")
+  hold.release()
+  await expect.poll(async () => (await storage(page, "usage")).reduce((n: number, row: { requests: number }) => n + row.requests, 0)).toBe(4)
+  await open(other, "个性化")
+  await expect(settings(other)).toContainText("暂无记忆")
+  await close(other)
+  await ask(other, "继续核对")
+  await expect.poll(() => requests.length).toBe(6)
+  expect(requests[4]).not.toContain("用户偏好中文")
+  expect(await storage(page, "memories")).toEqual([])
+  await other.close()
+})
+
+test("另一页锁定后，已打开的正文和搜索都隐藏，解锁仍保留未发草稿", async ({ page, context, api }) => {
+  await setup(page, 1280, "light", "")
+  api.reply = "机密样本 Quasar"
+  await ask(page, "锁定试验")
+  await waitForSavedReply(page, api.reply)
+  await open(page, "数据")
+  await page.getByLabel("PIN", { exact: true }).fill("1234")
+  await button(settings(page), "设置 PIN").click()
+  await expect(button(settings(page), "清除 PIN 并解锁全部对话")).toBeVisible()
+  await close(page)
+  const draft = await context.newPage()
+  await draft.goto("/")
+  await input(draft).fill("另一会话的草稿")
+  const other = await context.newPage()
+  await other.goto("/")
+  await button(nav(other), "锁定试验").click()
+  await expect(other.getByText(api.reply)).toBeVisible()
+  await input(other).fill("另页草稿")
+  await other.keyboard.press("Control+k")
+  const search = other.getByRole("combobox", { name: "搜索对话内容" })
+  await search.fill("Quasar")
+  await expect(other.getByRole("option")).toContainText("锁定试验")
+  await more(page, "锁定试验", "锁定对话")
+  await expect.poll(async () => (await storage(page, "threads"))[0].custom.locked).toBe(true)
+  await expect(other.getByText("没有找到相关对话")).toBeVisible()
+  await expect(button(nav(draft), "已锁定的对话")).toBeVisible()
+  await expect(input(draft)).toHaveValue("另一会话的草稿")
+  await other.keyboard.press("Escape")
+  await expect(other.getByText(api.reply)).not.toBeVisible()
+  await expect(button(nav(other), "已锁定的对话")).toBeVisible()
+  await button(nav(other), "已锁定的对话").click()
+  await other.getByLabel("PIN", { exact: true }).fill("1234")
+  await button(other, "解锁").click()
+  await expect(input(other)).toHaveValue("另页草稿")
+  await expect(other.getByText(api.reply)).toBeVisible()
+  expect(api.chats).toHaveLength(1)
+})
+
+for (const reject of [false, true]) test(reject ? "清除 PIN 写入失败保留原 PIN，可重新确认" :
+  "清除 PIN 后另一页可见普通和归档的对话，保留置顶和草稿", async ({ page, context, api }) => {
+  await setup(page, 1280, "light", "")
+  await open(page, "数据")
+  await page.getByLabel("PIN", { exact: true }).fill("9876")
+  await button(settings(page), "设置 PIN").click()
+  await expect(button(settings(page), "清除 PIN 并解锁全部对话")).toBeVisible()
+  await close(page)
+  for (const title of ["普通对话", "旧记录"]) {
+    api.reply = title + "正文"
+    await ask(page, title)
+    await waitForSavedReply(page, api.reply)
+    await more(page, title, "置顶")
+    if (title === "旧记录") {
+      await more(page, title, "归档")
+      await button(nav(page), "已归档 (1)").click()
+    }
+    await more(page, title, "锁定对话")
+    await button(nav(page), "新对话").click()
+  }
+  const locks = (tab: Page) => nav(tab).getByRole("button", { name: "已锁定的对话", exact: true })
+  const other = await context.newPage()
+  await other.goto("/")
+  await expect(locks(other)).toHaveCount(2)
+  await input(other).fill("保留新对话的草稿")
+  const before = await storage(page, "threads")
+  const pin = () => page.evaluate(() => Object.keys(localStorage).some(key => key.endsWith(":lock")))
+  await open(page, "数据")
+  await button(settings(page), "清除 PIN 并解锁全部对话").click()
+  const confirm = button(settings(page), "确认清除 PIN")
+  if (reject) {
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (String(key).endsWith(":threads")) {
+          IDBObjectStore.prototype.put = put
+          throw new DOMException("", "QuotaExceededError")
+        }
+        return put.call(this, value, key)
+      }
+    })
+    await confirm.click()
+    await expect(settings(page)).toContainText("设置保存失败，请检查本机存储权限和可用空间。")
+    expect(await pin()).toBe(true)
+    await expect(confirm).toBeEnabled()
+  }
+  await confirm.click()
+  await expect(button(settings(page), "设置 PIN")).toBeVisible()
+  expect(await pin()).toBe(false)
+  for (const row of before) {
+    expect(row.custom.locked).toBe(true)
+    expect(row.custom.pinned).toBeGreaterThan(0)
+    delete row.custom.locked
+  }
+  await expect.poll(() => storage(page, "threads")).toEqual(before)
+  await expect(locks(other)).toHaveCount(0)
+  await expect(button(nav(other), "普通对话")).toBeVisible()
+  await button(nav(other), "已归档 (1)").click()
+  await expect(button(nav(other), "旧记录")).toBeVisible()
+  await expect(input(other)).toHaveValue("保留新对话的草稿")
+  expect(api.chats).toHaveLength(2)
+  await other.close()
 })

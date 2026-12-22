@@ -2,7 +2,9 @@
 
 import { readBranch } from "@/features/export/use-export-markdown"
 import { PageContext } from "@/features/pages/context"
-import { UnlockContext, lockNow, pinKey, useUnlocked } from "@/features/lock"
+import { ScheduleContext } from "@/features/schedule/runner"
+import { historyErrors } from "@/lib/storage"
+import { UnlockContext, lockNow, pinKey, setThreadLocks, useUnlocked } from "@/features/lock"
 import { useSettings } from "@/components/layout/settings-context"
 import { useT, localLabel } from "@/i18n"
 import {
@@ -563,21 +565,25 @@ const ThreadListItemMore: FC<{ onRename: () => void }> = ({ onRename }) => {
   const [exportError, fail] = useState(false)
   const settings = useSettings()
   const trigger = useRef<HTMLButtonElement>(null)
+  const threads = useContext(ScheduleContext)!
   const Archive = status === "archived" ? ThreadListItemPrimitive.Unarchive : ThreadListItemPrimitive.Archive
   function toggle(key: "pinned" | "locked") {
     const item = aui.threadListItem
-    const next = { ...item.getState().custom }
-    if (next[key]) delete next[key]
-    else if (key === "pinned") next.pinned = Date.now()
-    else {
+    const { id, custom } = item.getState()
+    if (key === "pinned") {
+      const next = { ...custom }
+      if (next.pinned) delete next.pinned
+      else next.pinned = Date.now()
+      return item.updateCustom(next)
+    }
+    if (!custom?.locked) {
       if (!localStorage.getItem(pinKey(getAccountId()!))) {
         settings?.open({ category: "data", finalFocus: trigger })
         return
       }
-      next.locked = true
       lockNow()
     }
-    item.updateCustom(next)
+    void setThreadLocks(threads, [id], !custom?.locked).catch(() => historyErrors.dispatchEvent(new Event("error")))
   }
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [moving, setMoving] = useState(false)

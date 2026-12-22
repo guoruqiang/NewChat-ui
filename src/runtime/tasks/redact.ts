@@ -16,6 +16,17 @@ export function redactCredentials(text: string, key?: string) {
       if (!credentialName.test(field)) return all
       return prefix + name + "=" + hidden
     })
-    .replace(/\bsk-[A-Za-z0-9._/+=-]+/gi, hidden)
+    .replace(/\bsk-[A-Za-z0-9._/+=-]+/gi, value => /^sk-SK(?:\.(?:[cm]?[jt]sx?|json|ya?ml|xml|po|properties|txt|md))?$/.test(value) ? value : hidden)
     .replace(/Bearer\s+[\w.+/=-]+/gi, "Bearer " + hidden)
+    // 兼容工具输出中转义了一层的 JSON，保留字段名和引号。
+    .replace(/((?<![\w-])(?:api[-_]?key|(?:access|refresh|id)[-_]?token|token|authorization|password)(?:\\?["'])?\s*[:=]\s*)(\\?["'`])(?:(?!\2)(?:\\.|[^\\\r\n]))+/gi, "$1$2" + hidden)
+}
+
+// 来源和 Markdown 可以指向站外，含凭据时保留正文，禁止整个链接或图片地址。
+export function credentialUrl(value: string, key?: string) {
+  if (redactCredentials(value, key) !== value) return true
+  try {
+    const decoded = decodeURIComponent(value)
+    return decoded !== value && redactCredentials(decoded, key) !== decoded
+  } catch { return true }
 }

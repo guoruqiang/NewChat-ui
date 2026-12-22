@@ -1,11 +1,11 @@
-import { watchLock } from "@/features/lock"
+import { lockNow, pinKey, watchLock } from "@/features/lock"
 import { useEffect } from "react"
 import { useAui, useAuiEvent, useAuiState, type ThreadRuntime } from "@assistant-ui/react"
 import { authStore, isSessionExpired } from "@/features/auth/auth-store"
 import { site } from "@/config/site"
 import { translate } from "@/i18n"
 import { useFeature } from "@/lib/chat-options"
-import { onHistoryRemoval } from "@/lib/storage"
+import { historyErrors, onHistoryRemoval } from "@/lib/storage"
 import { useBeginThreadSwitch } from "@/components/assistant-ui/elements/thread-switch"
 import { forgetThread, onNotification, setNotificationFailed, startAttention, useInbox, viewThread } from "@/features/attention/store"
 import { redactCredentials } from "@/runtime/tasks/redact"
@@ -25,17 +25,30 @@ export function ChatState({ thread, onExpired, account, temporary, viewingPage, 
   const [notify] = useFeature("notify")
 
   useEffect(() => watchLock(account), [account])
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return
+    // 同一存储的列表重载保留已挂载会话。只在别页的锁状态不同步时刷新。
+    const channel = new BroadcastChannel(pinKey(account))
+    channel.onmessage = ({ data: { changed, locked } }) => {
+      const stale = aui.threads.getState().threadItems.some(item => changed.has(item.remoteId) && !!item.custom?.locked !== locked)
+      if (!stale) return
+      if (locked) lockNow()
+      void aui.threads.reload().catch(() => historyErrors.dispatchEvent(new Event("error")))
+    }
+    return () => channel.close()
+  }, [account, aui])
   useEffect(() => startAttention(account), [account])
   useEffect(() => {
     const cleanups = list.map(({ threadId }) => onHistoryRemoval(account, threadId, () => forgetThread(account, threadId)))
     return () => cleanups.forEach(remove => remove())
   }, [account, list])
   useEffect(() => {
-    const view = () => viewThread(temporary || viewingPage || document.visibilityState === "hidden" ? "" : current ?? threadId)
+    const view = () => viewThread(loading || temporary || viewingPage || document.visibilityState === "hidden" ? "" : current ?? threadId,
+      thread.getState().messages.at(-1))
     view()
     document.addEventListener("visibilitychange", view)
     return () => document.removeEventListener("visibilitychange", view)
-  }, [current, threadId, temporary, viewingPage])
+  }, [current, thread, threadId, temporary, viewingPage, loading])
   useEffect(() => {
     document.title = count ? "(" + count + ") " + site.name : site.name
     return () => { document.title = site.name }
@@ -43,7 +56,7 @@ export function ChatState({ thread, onExpired, account, temporary, viewingPage, 
   useEffect(() => onNotification(({ threadId: id, state }) => {
     const session = authStore.getSession()
     if (!notify || session?.accountId !== account || !("Notification" in window) || Notification.permission !== "granted") return
-    const find = () => aui.threads.getState().threadItems.find(i => i.remoteId === id && i.status === "regular" && !i.custom?.locked)
+    const find = () => aui.threads.getState().threadItems.find(i => i.remoteId === id && !i.custom?.locked)
     const item = find()
     if (!item) return
     const label = state === "input" ? "待你回复" : state === "failed" ? "失败" : "已完成"
@@ -62,7 +75,7 @@ export function ChatState({ thread, onExpired, account, temporary, viewingPage, 
       window.focus()
       onNavigate()
       begin(target.id)
-      aui.threads.switchToThread(target.id)
+      aui.threads.switchToThread(target.id, { unarchive: false })
     }
   }), [account, aui, begin, notify, onNavigate])
 

@@ -29,3 +29,12 @@ test("更新和删除仅影响指定会话，旧词条立即失效", () => {
   expect(index.search("EARTH")).toEqual([])
   expect(index.search("新记录")).toMatchObject([{ id: "a" }])
 })
+
+test("运行结果中的文件语法原样检索并隐藏凭据", () => {
+  const index = createIndex()
+  index.put("a", "运行结果", JSON.stringify({ messages: [{ message: {
+    role: "user", metadata: { custom: { runOutput: true } }, content: [{ type: "text", text: ":nwafu-file[核对.ts] sk-hidden" }],
+  } }] }))
+  expect(index.search(":nwafu-file[核对.ts]")).toMatchObject([{ id: "a", snippet: ":nwafu-file[核对.ts] [已隐藏]" }])
+  expect(index.search("sk-hidden")).toEqual([])
+})

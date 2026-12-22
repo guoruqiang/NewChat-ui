@@ -93,3 +93,9 @@ test("当前分支仅保留可见的引文、文件标签与回答，对拼合�
   result.current.exportMarkdown()
   expect(await create.mock.calls[0][0].text()).toBe("# 对话记录\n\n## 用户\n\n> 原句 [已隐藏]\n\n@报告.txt 展开\n\n## 助手\n\n展开内容\n")
 })
+
+test("运行结果中的文件语法原样导出并隐藏凭据", async () => {
+  const { result, create } = setup([{ role: "user", content: ":nwafu-file[核对.ts] sk-hidden", metadata: { custom: { runOutput: true } } }])
+  result.current.exportMarkdown()
+  expect(await create.mock.calls[0][0].text()).toContain(":nwafu-file[核对.ts] [已隐藏]")
+})

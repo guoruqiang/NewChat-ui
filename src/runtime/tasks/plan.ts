@@ -12,7 +12,7 @@ export const chartPrompt = '如需图表，用 chart 代码块输出 JSON，格�
 
 export function researchPrompt(agents: boolean) {
   return [
-    "用户选择了深度研究。先用 update_plan 列出报告章节计划。如果首轮只允许搜索，先检索主题，再立即列出章节。按章节更新进度。",
+    "用户选择了深度研究。先用 update_plan 列出报告章节计划。如果首轮只允许搜索，先检索主题，再立即列出章节。按章节更新进度。每章用不同的成功检索或带来源的已完成分工编号标记完成，保留已完成章节。",
     agents ? "用户明确要求分工检索。按章节用 spawn_agent 分派检索任务，显式传 web=true，要求返回证据和来源链接。用 wait_agent 取回并逐章核实。"
       : "由你逐章联网检索并核实证据，不分派子任务。",
     "遵守最新联网限制。对实际采用的来源统一编号，正文按 [1]、[2] 引用，文末逐行用 [1] 标题 网址 列出对应的检索链接。最后用 write_file 保存完整的 Markdown 研究报告（.md）。",
@@ -40,8 +40,8 @@ export function citedReport(text: string, sources: Set<string>) {
     if (fence || /^\s*#{1,6}\s/.test(raw)) continue
     const line = raw.replace(/(`+)[^`]*\1/g, "")
     const entry = line.match(/^\s*(?:[-*]\s*)?(?:\[([1-9]\d*)\]|([1-9]\d*)[.、]).*?(https?:\/\/[^\s<>]+)/i)
-    // 有行内编号链接的有序列表项仍是正文。
-    if (entry && !(entry[2] && /\[\d+\]\(https?:\/\//i.test(line))) {
+    // 有编号引用的有序列表项仍是正文，普通链接不是文献条目。
+    if (entry && !(entry[2] && /\[\d+\]/.test(line))) {
       const raw = entry[3]
       if (!link(entry[1] || entry[2], sources.has(raw) ? raw : raw.replace(/[).,，。；]+$/, ""))) return false
       continue
@@ -95,6 +95,7 @@ export function parse(raw?: string | null, sanitize?: (text: string) => string) 
 
 export function applyPlan(state: TaskState, args: Values): Outcome {
   if (!Array.isArray(args.steps) || !args.steps.length || args.steps.length > 24) return invalid()
+  const research = state.preset === "research"
   const next: Step[] = []
   for (const item of args.steps) {
     if (!record(item)) return invalid()
@@ -108,12 +109,29 @@ export function applyPlan(state: TaskState, args: Values): Outcome {
           call.stepId && call.stepId !== id || next.some(s => s.resultCallId === resultCallId)) {
         return invalid("该步骤缺少成功的执行结果，请使用对应工具返回的 call_id。")
       }
-      next.push({ id, title, phase: "completed", resultCallId: call.id })
+      let evidence = call
+      if (research) {
+        if (call.name === "spawn_agent") {
+          if (!state.agents.find(agent => agent.callId === call.id)!.sources.length) return invalid("该分工未提供检索来源。")
+        } else if (call.name !== "web_run") {
+          // 单章报告可先检索再核算，仍保留检索编号作为依据。
+          const search = state.calls.find(c => c.name === "web_run" && c.phase === "completed" && (!c.stepId || c.stepId === id))
+          if (args.steps.length !== 1 || !search) return invalid("请逐章提供成功的检索或分工编号。")
+          evidence = search
+        }
+        if (evidence.reusedFrom) evidence = state.calls.find(c => c.id === evidence.reusedFrom)!
+        if (evidence.stepId && evidence.stepId !== id || next.some(s => s.resultCallId === evidence.id))
+          return invalid("同一检索结果不能重复用于不同章节。")
+      }
+      next.push({ id, title, phase: "completed", resultCallId: evidence.id })
     } else if (status === "pending" || status === "in_progress" || status === "failed") {
       next.push({ id, title, phase: status === "pending" ? "waiting" : status === "failed" ? "failed" : "running" })
     } else return invalid()
   }
   if (next.filter(s => s.phase === "running").length > 1) return invalid()
+  if (research && state.steps.some(old => old.phase === "completed" && !next.some(s =>
+    s.id === old.id && s.title === old.title && s.resultCallId === old.resultCallId)))
+    return invalid("请保留已完成章节及其检索依据。")
   state.steps = next
   return success("计划已更新。")
 }

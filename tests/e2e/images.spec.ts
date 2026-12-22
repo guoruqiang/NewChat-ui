@@ -1,7 +1,8 @@
 import { expect, type Page, type Request } from "@playwright/test"
 import { testConfig } from "../../src/test/site"
 import { checkWidth, openComposerMenu, selectCategory } from "./controls"
-import { home, loginLink, reply, site, test, waitForSavedReply } from "./mock-api"
+import { turn, useCompletions } from "./task-fixtures"
+import { home, loginLink, reply, site, storage, test, waitForSavedReply } from "./mock-api"
 
 const responses = site.apiBase + "/v1/responses"
 const completions = site.apiBase + "/v1/chat/completions"
@@ -368,3 +369,63 @@ test("模型保留 web.run 名称时，指定生图后直接追问改图，自�
   }
   await expect(page.getByRole("img", { name: "生成的图像" })).toHaveCount(2)
 })
+
+test("生图与无蒙版编辑按各自模型逐请求计量，缺少用量仅计次数", async ({ page }) => {
+  const turns = [draw, answer("落日完成。"), edit, answer("蓝天完成。")]
+  const calls: string[] = []
+  await page.route(responses, route => {
+    calls.push(route.request().url())
+    return route.fulfill({ json: { output: [turns.shift()], usage: { input_tokens: 3, output_tokens: 2 } } })
+  })
+  await page.route(generations, route => {
+    calls.push(route.request().url())
+    return route.fulfill({ json: { data: [{ b64_json: png }], usage: { input_tokens: 25, output_tokens: 40 } } })
+  })
+  await page.route(edits, route => {
+    calls.push(route.request().url())
+    return route.fulfill({ json: { data: [{ b64_json: png }] } })
+  })
+  await start(page)
+  await ask(page, prompt)
+  await expect(page.getByText("落日完成。")).toBeVisible()
+  await ask(page, "天空改蓝")
+  await expect(page.getByText("蓝天完成。")).toBeVisible()
+  expect(calls).toEqual([responses, generations, responses, responses, edits, responses])
+  await expect.poll(() => storage(page, "usage")).toMatchObject([
+    { model: site.defaultModel, requests: 4, input: 12, output: 8 },
+    { model: site.imageModel, requests: 2, input: 25, output: 40 },
+  ])
+  const [text, image] = await storage(page, "usage")
+  expect(text.threadId).toBeTruthy()
+  expect(image.threadId).toBe(text.threadId)
+})
+
+for (const protocol of ["responses", "chat"] as const) {
+  test("工作模式按实际模型记一次生图用量和前后两次文本用量 " + protocol, async ({ page }) => {
+    const endpoint = protocol === "chat" ? completions : responses
+    const calls: string[] = []
+    await page.route(endpoint, route => {
+      calls.push(route.request().url())
+      expect(route.request().postData()).toContain("update_plan")
+      const { json } = turn(protocol, calls.length === 1 ? [draw] : "工作生图完成。")
+      return route.fulfill({ json: { ...json, usage: { input_tokens: 3, output_tokens: 2 } } })
+    })
+    await page.route(generations, route => {
+      calls.push(route.request().url())
+      return route.fulfill({ json: { data: [{ b64_json: png }], usage: { input_tokens: 25, output_tokens: 40 } } })
+    })
+    await start(page)
+    if (protocol === "chat") await useCompletions(page)
+    await page.getByRole("combobox").click()
+    await page.getByRole("radio", { name: "中", exact: true }).click()
+    await page.keyboard.press("Escape")
+    await ask(page, prompt)
+    await expect(page.getByText("工作生图完成。")).toBeVisible()
+    await expect(page.getByRole("img", { name: "生成的图像" })).toBeVisible()
+    expect(calls).toEqual([endpoint, generations, endpoint])
+    await expect.poll(() => storage(page, "usage")).toMatchObject([
+      { model: site.defaultModel, requests: 2, input: 6, output: 4 },
+      { model: site.imageModel, requests: 1, input: 25, output: 40 },
+    ])
+  })
+}

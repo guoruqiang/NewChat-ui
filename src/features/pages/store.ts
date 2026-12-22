@@ -101,24 +101,34 @@ export function usePages(account: string) {
     const stop = onHistoryRemoval(account, undefined, () => setPages([]))
     return () => { stop(); pageChanges.removeEventListener(account, load) }
   }, [account])
-  function change(transform: (pages: Page[]) => Page[], previous?: Page) {
-    const next = transform(pages!)
-    setPages(next)
+  function change(transform: (pages: Page[]) => Page[], previous?: Page, editing = !!previous) {
+    // 只有手工编辑需要立即回显。新建、追加和删除均在事务成功后更新列表。
+    const next = editing ? transform(pages!) : undefined
+    if (next) setPages(next)
+    // 他页可能已删除某份未保存的手稿。只将它补到本页视图，不写回数据库。
+    const drafts = pages!.filter(p => p !== previous && unsaved.current.has(p))
+    function withDrafts(saved: Page[]) {
+      const merged = saved.map(p => drafts.find(d => d.id === p.id) ?? p)
+      for (const draft of drafts) if (!saved.some(p => p.id === draft.id)) merged.push(draft)
+      return merged
+    }
     return chatStore("readwrite", async store => {
       const key = pageKey(account)
       const saved = parsePages(await promisifyRequest(store.get(key)))
       if (previous && saved.find(p => p.id === previous.id)?.updated !== (unsaved.current.get(previous) ?? previous.updated)) {
-        setPages(saved)
+        setPages(withDrafts(saved))
         fail("changed")
         return false
       }
-      store.put(transform(saved), key)
+      const written = transform(saved)
+      store.put(written, key)
       await promisifyRequest(store.transaction)
-      fail(undefined)
+      if (!editing) setPages(withDrafts(written))
+      fail(drafts.length ? "storage" : undefined)
       return true
     }).catch(() => {
       // 保留输入，后续编辑仍与最后一次真正保存的版本比较。
-      if (previous) {
+      if (previous && next) {
         const edited = next.find(p => p.id === previous.id)
         if (edited) unsaved.current.set(edited, unsaved.current.get(previous) ?? previous.updated)
       }

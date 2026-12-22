@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest"
 import { add, call, deferred, mockTurns, spawn, taskInput, turn, wait } from "@/test/tasks"
+import { createChatStorage } from "@/lib/storage"
 import { Task } from "./engine"
 import { contextHistory } from "../context"
 
@@ -201,6 +202,7 @@ test.each(["responses", "chat"] as const)("%s 仅附件、解除、再次限定�
   for (const body of [bodies[0], bodies[3], bodies[4]]) {
     const request = JSON.parse(body)
     const system = (request.input ?? request.messages)[0].content
+    expect(body).toContain("项目约定甲")
     expect(system).toContain("根目录指令甲")
     expect(system).toContain("propose_change")
     expect(declared(body)).toContain("propose_change")
@@ -286,4 +288,81 @@ test("确认卡上的明确拒绝不随撤销解除", async () => {
   hold.resolve(turn("responses", [call("calculate", "c", { a: 1, b: 1, operation: "add" })]))
   await run
   expect(declared(bodies[2])).not.toContain("web_run")
+})
+
+test.each(["responses", "chat"] as const)("%s 限定附件后不能用旧草稿读回项目资料，新稿可读，撤销后保留两版记录", async protocol => {
+  const input = await taskInput(protocol)
+  input.threadId = crypto.randomUUID()
+  await createChatStorage(input.session.accountId).initialize(input.threadId)
+  input.project = { id: "p", name: "专项", instructions: "项目约定甲", files: [{ name: "项目.txt", text: "项目数据甲" }] }
+  input.request.messages = contextHistory(input.messages, {}, input.project)
+  const task = new Task(input, () => {})
+  const gate = deferred<Response>()
+  const check = deferred<Response>()
+  const resume = deferred<Response>()
+  const save = (id: string, name: string, content: string) => call("write_file", id, { name, content })
+  const read = (id: string, file_id: string) => call("read_file", id, { file_id, version: 1 })
+  const bodies = scripted(turn(protocol, [save("save", "项目副本.md", "项目数据甲")]), gate.promise,
+    turn(protocol, [call("list_files", "files"), save("new", "新稿.md", "仅附件新稿")]), check.promise, resume.promise,
+    turn(protocol, "核对完成"))
+  const run = task.run()
+  await vi.waitFor(() => expect(bodies).toHaveLength(2))
+  const old = task.state.artifacts![0].id
+  expect(task.interaction.supplement("只采用附件")).toBe(true)
+  gate.resolve(turn(protocol, [read("stale", old), call("list_files", "same")]))
+  await vi.waitFor(() => expect(bodies).toHaveLength(4))
+  const fresh = task.state.artifacts![1].id
+  check.resolve(turn(protocol, [read("blocked", old), read("ok", fresh)]))
+  await vi.waitFor(() => expect(bodies).toHaveLength(5))
+  const saved = structuredClone(task.state)
+  expect(task.interaction.lift()).toBe(true)
+  resume.resolve(turn(protocol, [read("after", old)]))
+  await run
+  const result = (id: string) => task.state.calls.find(c => c.id === id)!
+  expect(result("same").output).toBe("[]")
+  expect(result("files").output).toBe("[]")
+  expect(result("stale").phase).toBe("failed")
+  expect(result("blocked").phase).toBe("failed")
+  expect(result("ok").output).toContain("仅附件新稿")
+  expect(result("after").output).toContain("项目数据甲")
+  expect(task.state.artifacts).toHaveLength(2)
+  for (const raw of bodies.slice(2, 5)) expect(raw).not.toMatch(/项目副本|项目数据甲|项目约定甲/)
+  const more = deferred<Response>()
+  const lifted = deferred<Response>()
+  const replay = scripted(turn(protocol, [read("retry", old), call("list_files", "again"), read("newRead", fresh),
+    call("write_file", "revise", { file_id: fresh, base_version: 1, content: "仅附件第二版" })]),
+    more.promise, lifted.promise, turn(protocol, [call("list_files", "limitedAgain")]), turn(protocol, "已按限定处理"))
+  const restored = new Task({ ...input, messageId: "next", recovery: {
+    state: { ...saved, phase: "interrupted" }, content: [], release() {},
+  } }, () => {})
+  const continued = restored.run()
+  await vi.waitFor(() => expect(replay).toHaveLength(2))
+  expect(restored.interaction.lift()).toBe(true)
+  more.resolve(turn(protocol, [read("restoredOld", old)]))
+  await vi.waitFor(() => expect(replay).toHaveLength(3))
+  expect(restored.interaction.supplement("只采用附件")).toBe(true)
+  lifted.resolve(turn(protocol, [call("read_file", "blockedAgain", { file_id: fresh, version: 2 })]))
+  await continued
+  const after = (id: string) => restored.state.calls.find(c => c.id === id)!
+  expect(after("retry").phase).toBe("failed")
+  expect(JSON.parse(after("again").output!)).toEqual([{ file_id: fresh, name: "新稿.md", readonly: false, version: 1 }])
+  expect(after("newRead").output).toContain("仅附件新稿")
+  expect(after("revise").phase).toBe("completed")
+  expect(restored.state.artifacts!.find(f => f.id === fresh)?.version).toBe(2)
+  expect(after("restoredOld").output).toContain("项目数据甲")
+  expect(after("blockedAgain").phase).toBe("failed")
+  expect(after("limitedAgain").output).toBe("[]")
+  expect(replay).toHaveLength(5)
+  for (const raw of [...replay.slice(0, 2), ...replay.slice(3)]) expect(raw).not.toMatch(/项目副本|项目数据甲|项目约定甲/)
+
+  delete saved.restrictedFrom
+  const legacy = mockTurns(protocol, [read("unknown", fresh), call("list_files", "legacy")], "需要重新确认")
+  const earlier = new Task({ ...input, messageId: "earlier", recovery: {
+    state: { ...saved, phase: "interrupted" }, content: [], release() {},
+  } }, () => {})
+  await earlier.run()
+  expect(earlier.state.calls.find(c => c.id === "unknown")?.phase).toBe("failed")
+  expect(earlier.state.calls.find(c => c.id === "legacy")?.output).toBe("[]")
+  expect(legacy).toHaveLength(2)
+  for (const raw of legacy) expect(raw).not.toMatch(/项目副本|项目数据甲|项目约定甲|仅附件新稿/)
 })

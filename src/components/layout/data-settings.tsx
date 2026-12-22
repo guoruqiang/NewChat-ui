@@ -2,6 +2,7 @@ import { useT, countLabel, localLabel } from "@/i18n"
 import { lazy, Suspense, useRef, useState } from "react"
 import { ChevronRightIcon, DownloadIcon, FileDownIcon, Trash2Icon, UploadIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { originalCredential, otherCredential } from "@/features/export/file-options"
 import { downloadFile } from "@/features/export/use-export-markdown"
 import { usePages } from "@/features/pages/store"
 import { useMemories } from "@/lib/chat-options"
@@ -51,7 +52,8 @@ export default function DataSettings({ session, history, working, setWorking, on
         if (getSession() === session) downloadFile(text, "json")
       }
     } catch (error) {
-      setError(error instanceof Error && error.message === memoryLimit ? memoryLimit : file ? "导入失败，请检查是否为本站导出的 JSON 备份，以及本机存储空间是否充足。" : "导出失败，请检查浏览器存储权限。")
+      setError(error instanceof Error && (error.message === memoryLimit || error.message === originalCredential || error.message === otherCredential) ? error.message :
+        file ? "导入失败，请检查是否为本站导出的 JSON 备份，以及本机存储空间是否充足。" : "导出失败，请检查浏览器存储权限。")
     } finally {
       setWorking(false)
     }

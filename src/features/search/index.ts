@@ -42,7 +42,8 @@ export function createIndex() {
       for (const part of message.content) if (part?.type === "text" && typeof part.text === "string") lines.push(part.text)
       const body = lines.join("\n")
       const quote = message.metadata?.custom?.quote
-      parts.push(message.role === "assistant" ? visibleText(body) : quotedText(body, typeof quote?.text === "string" ? quote : undefined))
+      parts.push(message.role === "assistant" ? visibleText(body) : message.metadata?.custom?.runOutput === true
+        ? body : quotedText(body, typeof quote?.text === "string" ? quote : undefined))
     }
     const key = getSession()?.apiKey
     title = redactCredentials(title, key)

@@ -64,8 +64,8 @@ function Items({ label, empty, attach }: {
   </ComposerPrimitive.TriggerPopoverItems>
 }
 
-export default function ComposerTriggers({ mention, loading, onLoading, review }: {
-  mention: boolean; loading: boolean; onLoading(value: boolean): void; review?(): void
+export default function ComposerTriggers({ composing, mention, loading, onLoading, review }: {
+  composing: boolean; mention: boolean; loading: boolean; onLoading(value: boolean): void; review?(): void
 }) {
   const t = useT()
   const aui = useAui()
@@ -185,6 +185,7 @@ export default function ComposerTriggers({ mention, loading, onLoading, review }
     }
   }
 
+  if (composing) return null
   return <>
     {error && <p role="alert" className="text-destructive px-3 text-sm"><FileNotice message={error} /></p>}
     {mention && <ComposerPrimitive.TriggerPopover char="@" aria-label={t("引用资料")} className={style}

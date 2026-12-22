@@ -292,3 +292,63 @@ test("浏览器仍能解码的尾部损坏 PNG 无法覆盖原图，页面可重
   const backup = await exportAll(page)
   expect(backup.pages[0].blocks[0].text).toBe("原图.png")
 })
+
+for (const append of [false, true]) {
+  test((append ? "追加回答" : "新建页面") + " 写入失败不残留副本，重试只保存一次，编辑失败保留输入", async ({ page, api }) => {
+    await setup(page, 1280, "light", "")
+    api.reply = "仅追加一次"
+    await ask(page, "回答")
+    await waitForSavedReply(page, api.reply)
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put = function(data, key) {
+        if (String(key).endsWith(":pages") && document.body.dataset.failPage) {
+          delete document.body.dataset.failPage
+          throw new DOMException("", "QuotaExceededError")
+        }
+        return put.call(this, data, key)
+      }
+    })
+    const fail = () => page.evaluate(() => { document.body.dataset.failPage = "yes" })
+    await button(page, "页面").click()
+    if (append) {
+      await button(page, "新建页面").click()
+      await page.getByLabel("页面标题").fill("要追加的页面")
+      await button(page, "返回页面列表").click()
+      await button(page, "返回对话").click()
+      await page.locator("[data-chat-input]").fill("/page")
+      await page.getByRole("option", { name: /page/ }).click()
+    }
+    const submit = button(page, append ? "要追加的页面" : "新建页面")
+    await fail()
+    await submit.click()
+    await expect(page.getByRole("alert")).toContainText("本机记录保存失败")
+    await expect(button(page, "未命名页面")).toHaveCount(0)
+    await submit.click()
+    const title = page.getByLabel("页面标题")
+    await expect(title).toBeVisible()
+    if (append) await expect(page.locator("[data-block=paragraph] textarea")).toHaveCount(2)
+    await fail()
+    await title.fill("编辑中的标题")
+    await expect(page.getByRole("alert")).toContainText("本机记录保存失败")
+    await expect(title).toHaveValue("编辑中的标题")
+    await button(page, "返回页面列表").click()
+    await button(page, "新建页面").click()
+    await title.fill("另外一页")
+    await button(page, "返回页面列表").click()
+    await button(page, "编辑中的标题").click()
+    await expect(title).toHaveValue("编辑中的标题")
+    await expect(page.getByRole("alert")).toContainText("本机记录保存失败")
+    await title.fill("最终标题")
+    await expect(page.getByRole("alert")).toHaveCount(0)
+    await page.reload()
+    await button(page, "页面").click()
+    await button(page, "最终标题").click()
+    if (append) {
+      const paragraphs = page.locator("[data-block=paragraph] textarea")
+      await expect(paragraphs).toHaveCount(2)
+      await expect(paragraphs.last()).toHaveValue(api.reply)
+    }
+    expect(api.chats).toHaveLength(1)
+  })
+}

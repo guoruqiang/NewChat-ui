@@ -1,3 +1,4 @@
+import { login } from "@/test/chat"
 import { expect, test } from "vitest"
 import JSZip from "jszip"
 import { deck, png, report, sheet, title } from "@/test/office"
@@ -133,4 +134,40 @@ test("大小、行数、单元格和分页上限会中止导出，可继续下�
   expect(() => parseCsv(",".repeat(17000))).toThrow(largeError)
   expect(() => parseReport("段落\n---\n".repeat(251))).toThrow(largeError)
   expect(safeCsv("2026-12-20\n" + long)).toBe("2026-12-20\n" + long)
+})
+
+test("成果的 Office 导出在生成文件名和正文前脱敏", async () => {
+  const { apiKey } = await login("sk-synthetic-office-key")
+  const file = await officeFile("docx", "实测 " + apiKey, "报告-" + apiKey + ".md")
+  const { read } = await checkPackage(await file.arrayBuffer())
+  const body = (await read("word/document.xml")).documentElement.textContent
+  expect(body).toContain("实测 [已隐藏]")
+  expect(file.name).toBe("报告-[已隐藏].docx")
+})
+
+test("按字段脱敏 CSV 和 XLSX，保留其他列、原字节和公式保护", async () => {
+  await login("sk-table-key")
+  const csv = 'https://example.test/read?token=abc,42,已核对,=2+1\n"内容,带逗号",sk-table-key,尾列'
+  expect(parseCsv(safeCsv(csv, "sk-table-key"))).toEqual([
+    ["https://example.test/read?token=[已隐藏]", "42", "已核对", "'=2+1"],
+    ["内容,带逗号", "[已隐藏]", "尾列"],
+  ])
+  const safe = 'https://example.test/read?year=2026,42,"已核对"\r\n'
+  expect(safeCsv(safe)).toBe(safe)
+  const file = await officeFile("xlsx", csv, "数据.csv")
+  const { read } = await checkPackage(await file.arrayBuffer())
+  const body = (await read("xl/worksheets/sheet1.xml")).documentElement.textContent
+  expect(body).toContain("token=[已隐藏]")
+  expect(body).toContain("42已核对")
+  expect(body).toContain("尾列")
+  expect(body).not.toMatch(/abc|sk-table-key/)
+})
+
+test.each(["docx", "pptx"] as const)("%s 组合 Markdown 后检查最终文字中的密钥", async format => {
+  await login("sk-browser-test")
+  const file = await officeFile(format, "# 报告\n样例 s**k**-browser-test 已核对", "试验.md")
+  const { read } = await checkPackage(await file.arrayBuffer())
+  const body = (await read(format === "docx" ? "word/document.xml" : "ppt/slides/slide1.xml")).documentElement.textContent
+  expect(body).toContain("样例 [已隐藏] 已核对")
+  expect(body).not.toContain("sk-browser-test")
 })

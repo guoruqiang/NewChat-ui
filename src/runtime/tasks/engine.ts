@@ -120,6 +120,9 @@ export class Task {
       if (!this.input.reviewDiff && state.mode === "work" && featureEnabled("widgets")) parts.push(chartPrompt)
       return { role: "system" as const, content: parts.join("\n") }
     }
+    const project = this.input.project
+    const externalSources = () => this.input.folder || project && !project.review || this.extra.some(p => p.type === "source") ||
+      state.calls.some(c => c.name === "web_run" && c.phase === "completed") || state.agents.some(a => a.sources.length)
     let restricted: ReadonlySet<string> | undefined
     let retained: object[] | undefined
     const agents = this.agents ? agentTools : []
@@ -143,14 +146,16 @@ export class Task {
       openRound: (wire, priorScope) => {
         // store:false 会逐轮重发历史。当范围缩到附件时，舍弃可能含项目原文的回放和旧工具结果。
         // 对两种协议都保留其已编码的本轮问题、用户助手设置、最近限制和确实完成的调用编号。
-        const project = this.input.project
         // 撤销后可按原范围重新读取资料。再次限定时重新清理此后读入的内容。
-        if (restricted && !priorScope) wire[0] = instructions()
+        if (restricted && !priorScope) {
+          files.resetScope(false)
+          wire[0] = instructions()
+          if (project?.instructions && !project.review) wire.splice(1, 0, { role: "system", content: project.instructions })
+        }
         const narrowed = priorScope && priorScope !== restricted
         restricted = priorScope
-        const priorSources = this.input.folder || project && !project.review || this.extra.some(p => p.type === "source") ||
-          state.calls.some(c => c.name === "run_code" || c.name === "web_run" && c.phase === "completed")
-        if (narrowed && priorSources) {
+        if (narrowed && externalSources()) files.resetScope(true)
+        if (narrowed && (externalSources() || state.calls.some(c => c.name === "run_code"))) {
           // 第一次裁剪后消息位置已改变。再次限定时仍保留原先的设置与本轮问题。
           if (!retained) {
             const current = wire[request.messages.length]
@@ -180,7 +185,15 @@ export class Task {
         return review || this.interaction.pending
       },
       instructions: () => [...this.scheduler.instructions(), ...this.interaction.instructions()],
-      allowed: name => (name !== runCode.name || files.canRun) && this.interaction.allowed(name),
+      allowed: (name, scope) => {
+        // 同一批参数由限定前的请求生成。可能含已撤回资料时，必须按新范围重新生成后再执行。
+        if (restricted && !state.denied.includes("project")) files.resetScope(false)
+        if (scope && scope !== restricted && externalSources()) {
+          files.resetScope(true)
+          if (["run_code", "write_file", "propose_change", "generate_image", "edit_image", "spawn_agent", "send_input"].includes(name)) return false
+        }
+        return (name !== runCode.name || files.canRun) && this.interaction.allowed(name)
+      },
     })
     let phase: Phase = "completed"
     let failure: unknown
@@ -228,6 +241,7 @@ export class Task {
         throw new ApiError("server", "模型未返回可显示的内容，请重试。")
       }
       if (state.steps.some(s => s.phase !== "completed") ||
+          state.preset === "research" && state.calls.findLast(c => c.name === updatePlan.name)?.phase === "failed" ||
           state.calls.findLast(c => c.name === "write_file" || c.name === "propose_change")?.phase === "failed") phase = "failed"
     } catch (cause) {
       const error = cause instanceof ApiError && cause.status === 401 ? cause :

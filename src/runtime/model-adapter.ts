@@ -8,6 +8,7 @@ import { createSuggestionAdapter, type ChatModelAdapter, type SuggestionAdapterG
   type ThreadAssistantMessagePart, type ThreadMessage, type ThreadSuggestion } from "@assistant-ui/react"
 import { modelParameters } from "@/config/models"
 import { getSession } from "@/lib/api/session"
+import { sourceLink } from "@/lib/api/search"
 import { expireSession } from "@/features/auth/auth-store"
 import { requestWithKey } from "@/lib/api/http"
 import { modelCatalog } from "@/lib/model-catalog"
@@ -20,7 +21,7 @@ import { apiError, emptyResultError, isAbortError, isCallFailure, readJson, serv
 import { ApiError, type ChatRequest, type Session } from "@/lib/types"
 import { previewNotice, rememberPreview } from "@/lib/api/image-preview"
 import type { TaskState } from "./tasks/state"
-import { contextHistory, contextSettings, takeContext } from "./context"
+import { contextHistory, contextSettings, reviewPrompt, takeContext } from "./context"
 
 // 只取最近两个用户回合的可见文字，尊重上下文限制，不带系统提示、项目资料和附件。
 function recentText(messages: readonly ThreadMessage[], count = messages.length) {
@@ -56,12 +57,16 @@ function editableImages(messages: readonly ThreadMessage[]) {
   return images
 }
 
+export function modelForRun({ runConfig, context }: Pick<Parameters<ChatModelAdapter["run"]>[0], "runConfig" | "context">) {
+  return runConfig.custom?.scheduled && typeof runConfig.custom.model === "string"
+    ? runConfig.custom.model : context.config?.modelName
+}
+
 export function createModelAdapter(projectId?: () => unknown, getThreadId?: () => string, locked = () => false): ChatModelAdapter {
   const run: ChatModelAdapter["run"] = async function* ({
     messages, abortSignal, context, runConfig, unstable_threadId, unstable_assistantMessageId,
   }) {
-    const model = runConfig.custom?.scheduled && typeof runConfig.custom.model === "string"
-      ? runConfig.custom.model : context.config?.modelName
+    const model = modelForRun({ runConfig, context })
     const recovery = runConfig.custom?.resumeTask === true
       ? (await import("./tasks/recovery")).takeRecovery(runConfig) : undefined
     const mode = searchMode(model)
@@ -99,7 +104,9 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       if (preset && !selectedMode) throw new ApiError("server", "当前模型未启用该工具，请切换模型或关闭工具。")
       if (!imageEdit && (runConfig.custom?.revision || isPartialRevision(messages, messages.length - 1)) &&
           (!revision || selectedMode !== "work")) throw new ApiError("server", unavailable)
-      const isolated = revision || imageEdit
+      // 导入的只读标记只能收窄授权。轻度重试仍用普通请求，仅提交本轮差异。
+      const plainReview = reviewDiff && !selectedMode
+      const isolated = revision || imageEdit || plainReview
       const id = isolated || locked() ? undefined : projectId?.()
       const saved = snapshot ? snapshot.project :
         id && session ? (await readProjects(session.accountId)).find(p => p.id === id) : undefined
@@ -110,6 +117,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       const project = isolated || locked() ? undefined : saved
       const history = contextHistory(scope, isolated ? {} : settings, project, selectedMode,
         !locked() && featureEnabled("memory") ? memory : [])
+      if (plainReview) history.unshift({ role: "system", content: reviewPrompt })
       if (!supportsImages(model) && history.some(({ content }) => Array.isArray(content))) {
         throw new VisionRequiredError()
       }
@@ -154,7 +162,10 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
         reasoning += delta.reasoning ?? ""
         text += delta.text ?? ""
         searching = delta.searching ?? searching
-        if (delta.source) sources.push({ type: "source", sourceType: "url", id: delta.source.url, ...delta.source })
+        if (delta.source) {
+          const source = sourceLink(delta.source.url, delta.source.title, session?.apiKey)
+          if (source) sources.push({ type: "source", sourceType: "url", id: source.url, ...source })
+        }
         drawing = delta.drawing ?? drawing
         if (delta.previewUrl) {
           if (session && unstable_assistantMessageId) {

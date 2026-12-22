@@ -6,7 +6,7 @@ import { ApiError, type ChatRequest } from "@/lib/types"
 import { emptyResultError, isAbortError, readToolPayload } from "./errors"
 import type { FunctionCall, Post } from "./tools"
 
-export type ImageEndpoints = { generate: Post; edit: Post }
+export type ImageEndpoints = { generate: Post; edit: Post; finish?: (usage: ReturnType<typeof parseUsage>) => Promise<void> | undefined }
 type Reference = NonNullable<ChatRequest["editableImages"]>[number]
 type ImageTask = { prompt: string; image?: string; size?: string; quality?: string; background?: string; count?: number }
 const sizes = ["auto", "1024x1024", "1536x1024", "1024x1536"]
@@ -114,11 +114,17 @@ export async function requestImage(task: ImageTask, options: ChatRequest, endpoi
   const key = getSession()?.apiKey
   const { signal, imageModel: model = site.imageModel } = options
   const { image, count: _count, ...params } = task
-  const response = image
-    ? await endpoints.edit(editBody(model, task.prompt, image, options.imageEdit?.mask))
-    : await endpoints.generate({ model, ...params, n: 1 })
-  const payload = await readToolPayload(response, "image")
-  const usage = options.imageEdit && parseUsage(payload?.usage)
+  let response, payload, usage
+  try {
+    response = image
+      ? await endpoints.edit(editBody(model, task.prompt, image, options.imageEdit?.mask))
+      : await endpoints.generate({ model, ...params, n: 1 })
+    payload = await readToolPayload(response, "image")
+    usage = parseUsage(payload?.usage)
+  } finally {
+    // 工作模式在任务内消费图像增量，直接随请求结算，不依赖增量传回聊天层。
+    await endpoints.finish?.(usage)
+  }
   const item = Array.isArray(payload?.data) ? payload.data[0] : undefined
   let url: URL
   try {

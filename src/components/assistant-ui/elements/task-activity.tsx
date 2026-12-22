@@ -1,11 +1,15 @@
 import { ResearchReport } from "@/features/research/report"
 import { ArtifactCards } from "@/features/artifacts/cards"
-import { lazy, Suspense, useContext, useState } from "react"
+import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react"
 import { SidePanelContext } from "@/components/layout/artifact-context"
 import { useAui, useAuiState } from "@assistant-ui/react"
 import { countLabel, number, translate, useT, type Phrase } from "@/i18n"
 import { activity } from "@/i18n/notices"
-import type { TaskState } from "@/runtime/tasks/state"
+import { clean, publicError, type TaskState } from "@/runtime/tasks/state"
+import { requestText } from "@/runtime/model-adapter"
+import { expireSession } from "@/features/auth/auth-store"
+import { ApiError } from "@/lib/types"
+import { useFeature } from "@/lib/chat-options"
 import { readResult } from "@/features/runner/result"
 import { unavailable } from "@/features/runner/fallback"
 import { RunActivity, type RunActivityEntry } from "./run-activity"
@@ -38,6 +42,44 @@ export function taskLabel({ steps, phase, preset }: TaskState, done = steps.filt
   return (phase === "completed" ? "" : title + " · ") + chapters(done, steps.length)
 }
 
+function ProgressQuestion({ task }: { task: TaskState }) {
+  const t = useT()
+  const [enabled] = useFeature("statusAsk")
+  const [answer, setAnswer] = useState<string | null>("")
+  const [error, setError] = useState("")
+  const request = useRef<AbortController>(null)
+  useEffect(() => () => request.current?.abort(), [])
+  if (!enabled) return null
+
+  async function ask() {
+    const session = getSession()
+    if (!session || request.current || !activeTask(task.id, session)) return
+    const controller = request.current = new AbortController()
+    setAnswer(null)
+    setError("")
+    const prompt = "只根据以下状态简述任务进度，不推测结果。\n" + JSON.stringify({
+      phase: task.phase, steps: task.steps.map(s => s.phase), agents: task.agents.map(a => a.phase), calls: task.calls.length,
+    })
+    try {
+      const result = await requestText({ session, model: task.model, chat: task.protocol === "chat",
+        threadId: task.temporary ? undefined : task.threadId }, prompt, "无法询问进度。", controller.signal)
+      if (!controller.signal.aborted) setAnswer(clean(result, session))
+    } catch (cause) {
+      if (controller.signal.aborted) return
+      if (cause instanceof ApiError && cause.status === 401) expireSession(session, undefined, cause)
+      setAnswer("")
+      setError(publicError(cause, session))
+    } finally { request.current = null }
+  }
+
+  return <>
+    <button type="button" className="hover:bg-muted rounded-full px-3 py-2"
+      disabled={answer === null} onClick={ask}>{t(answer === null ? "正在询问…" : "询问进度")}</button>
+    {answer && <p role="status" className="basis-full whitespace-pre-wrap">{answer}</p>}
+    {error && <p role="alert" className="text-destructive basis-full">{activity(error)}</p>}
+  </>
+}
+
 export function TaskControls({ task, compact }: { task: TaskState; compact?: boolean }) {
   const t = useT()
   const aui = useAui()
@@ -51,6 +93,7 @@ export function TaskControls({ task, compact }: { task: TaskState; compact?: boo
     </button>}
     <button type="button" className="hover:bg-muted rounded-full px-3 py-2"
       onClick={() => stopCurrentTask(aui, task.id)}>{t(compact ? "停止" : "全部停止")}</button>
+    {!compact && task.phase === "running" && <ProgressQuestion key={task.id} task={task} />}
     {!compact && paused && task.inFlight > 0 && <span>{t("仍有 {n} 个请求在途", { n: task.inFlight })}</span>}
   </div>
 }

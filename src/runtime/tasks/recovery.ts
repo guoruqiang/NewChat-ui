@@ -44,6 +44,8 @@ export function scopeOf(input: TaskInput) {
   return digest([
     question?.id, question?.content, question?.attachments?.map(a => [a.id, a.name, a.content]),
     project?.id, project?.review, !project?.review && [project?.instructions, project?.files.map(f => [f.fileId, f.name, f.text])],
+    // 旧版只识别普通授权。选区或目录不能在回退后按整稿恢复。
+    ...input.revision ? ["partial"] : [], ...input.folder ? ["folder"] : [],
   ])
 }
 

@@ -2,6 +2,8 @@
 
 ## assistant-ui
 
+第三版使用 `@assistant-ui/react` 0.15.42 和 `@assistant-ui/core` 0.3.43（MIT）。以下第三版改编对应 `@assistant-ui/react@0.15.42` 标签（`f9d86c5e`）下 `packages/ui/src/components/react/assistant-ui/` 的 21 个元素文件和 `utils/duration.ts`。此前版本的引用另列在后。
+
 浏览器内运行代码的状态、操作和终端输出改自 @assistant-ui/react@0.15.42 标签的 `packages/ui/src/components/react/assistant-ui/` 下的 `elements/code-runner.tsx`、`elements/terminal-block.tsx` 与 `utils/duration.ts` 的耗时显示，位于 `src/components/assistant-ui/elements/`。沿用本项目已有的代码高亮、复制和双语词条。
 
 定时检查的暂停开关和下次运行区域改自 @assistant-ui/react@0.15.42 标签的 elements/schedule-card.tsx，位于 src/features/schedule/settings.tsx。
@@ -496,7 +498,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## 浏览器内运行 Python
 
-构建时从 [Pyodide 314.0.8](https://www.npmjs.com/package/pyodide/v/314.0.8) 原样复制加载模块、WebAssembly、标准库和锁文件，按需由本站提供。Pyodide 使用 [Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/)，相应源码可从 [Pyodide 314.0.8 发布页](https://github.com/pyodide/pyodide/releases/tag/314.0.8) 获取。随附的 CPython 3.14.2 和标准库适用 [Python 软件基金会许可及所附第三方声明](https://docs.python.org/3.14/license.html)。
+构建时从 [Pyodide 314.0.8](https://www.npmjs.com/package/pyodide/v/314.0.8) 原样复制 `pyodide.mjs`、`pyodide.asm.mjs`、`pyodide.asm.wasm`、`python_stdlib.zip` 和 `pyodide-lock.json` 至本站 `pyodide/`，仅在运行 Python 时按需加载。Pyodide 使用 [Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/)，相应源码可从 [Pyodide 314.0.8 发布页](https://github.com/pyodide/pyodide/releases/tag/314.0.8) 获取。随附的 CPython 3.14.2 和标准库适用 [Python 软件基金会许可及所附第三方声明](https://docs.python.org/3.14/license.html)。
 
 ## 编程模式的静态预览
 

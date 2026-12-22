@@ -25,7 +25,7 @@ export default function Inbox({ rows, onNavigate }: { rows: ReturnType<typeof us
         <DropdownMenuLabel>{t(label)}</DropdownMenuLabel>
         {group.map(row => <DropdownMenuItem key={row.id} onClick={() => {
           begin(row.id)
-          aui.threads.switchToThread(row.id)
+          aui.threads.switchToThread(row.id, { unarchive: false })
           onNavigate?.()
         }} className="flex items-center gap-2.5 rounded-xl px-1.5 py-2 text-start transition-colors">
           {row.unread && <span className="sr-only">{t("未读")}</span>}

@@ -1,4 +1,5 @@
-import { cleanResult, maskCredentials, type Language, type RunResult } from "./result"
+import { cleanResult, type Language, type RunResult } from "./result"
+import { redactCredentials } from "@/runtime/tasks/redact"
 import { ApiError } from "@/lib/types"
 import { getSession } from "@/lib/api/session"
 import { responseError } from "@/lib/api/errors"
@@ -13,7 +14,7 @@ export async function run(language: Language, code: string, { timeoutMs = 30_000
   signal?.throwIfAborted()
   const key = getSession()?.apiKey
   if (!featureEnabled("runCode")) throw new ApiError("server", "已停用")
-  if (code.includes("[已隐藏]") || code !== maskCredentials(code, key)) throw new ApiError("server", "代码包含凭据，未运行。")
+  if (code.includes("[已隐藏]") || code !== redactCredentials(code, key)) throw new ApiError("server", "代码包含凭据，未运行。")
   const start = performance.now()
   const frame = document.createElement("iframe")
   frame.setAttribute("sandbox", "allow-scripts")

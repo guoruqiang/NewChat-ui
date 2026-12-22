@@ -8,7 +8,7 @@ import { getMany, promisifyRequest } from "idb-keyval"
 import { chatStore, createChatStorage, memoryChanges, prefixFor } from "@/lib/storage"
 import { projectKey, readProjects, refreshProjects, type Project } from "@/lib/projects"
 import { checkSize, FileProblem, identify, listOriginals, readOriginal, storageError, withFiles, type Original } from "@/lib/files"
-import { fileOptions } from "./file-options"
+import { fileOptions, originalIssue } from "./file-options"
 import type { DocumentInfo } from "@/features/attachments/limits"
 import { loadScans, storeScans } from "@/features/attachments/scans"
 
@@ -177,6 +177,7 @@ function encode(blob: Blob) {
 export async function exportConversations(accountId: string, include = fileOptions(accountId)?.include ?? false) {
   fileOptions(accountId)?.report("")
   const session = getSession()
+  const apiKey = session?.accountId === accountId ? session.apiKey : undefined
   const projects = await readProjects(accountId)
   const { threads } = await createChatStorage(accountId).list()
   const repositories = await getMany<string>(
@@ -215,7 +216,11 @@ export async function exportConversations(accountId: string, include = fileOptio
       const generatedIn = file.generatedThreads?.map(id => threads.findIndex(t => t.remoteId === id)).filter(i => i >= 0)
       if (!referenced.has(file.id) && !generatedIn?.length) continue
       const { id, name, type, sha256, addedAt } = file
-      const data = await encode(await readOriginal(accountId, id))
+      const original = await readOriginal(accountId, id)
+      // Base64 会绕过字符串脱敏。原件按摘要校验，不能改写字节后导出。
+      const issue = await originalIssue(name, original, apiKey)
+      if (issue) throw new FileProblem(issue)
+      const data = await encode(original)
       originals.push({ id, name, type, sha256, addedAt, data, generatedIn, origin: file.origin ?? "upload" })
       ids.add(id)
     }
@@ -226,7 +231,7 @@ export async function exportConversations(accountId: string, include = fileOptio
     if (key === "fileId" && !ids.has(value)) return undefined
     if ((key === "account" || key === "keyId") && value === "") return undefined
     if (typeof value !== "string") return value
-    return redactCredentials(value, session?.accountId === accountId ? session.apiKey : undefined)
+    return redactCredentials(value, apiKey)
   })
 }
 

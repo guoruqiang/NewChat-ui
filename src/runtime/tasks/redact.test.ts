@@ -15,3 +15,16 @@ test("写出记录前遮盖当前密钥、历史聊天密钥、授权头与查�
   expect(result).toContain("/?%XX=保留")
   expect(redactCredentials(result, key)).toBe(result)
 })
+
+test("带引号和嵌套 JSON 凭据脱敏后仍能读取，保留普通语言标识", () => {
+  const raw = JSON.stringify({ response: JSON.stringify({ access_token: "old-token", count: 42 }), password: "demo" })
+  const safe = JSON.parse(redactCredentials(raw))
+  expect(safe.password).toBe("[已隐藏]")
+  expect(JSON.parse(safe.response)).toEqual({ access_token: "[已隐藏]", count: 42 })
+  expect(redactCredentials("const password = 'hidden'")).toBe("const password = '[已隐藏]'")
+  const code = "const locale = 'sk-SK'; import './sk-SK.js'; import './sk-SK.json'; import './sk-SK.ts'"
+  expect(redactCredentials(code)).toBe(code)
+  expect(redactCredentials("sk-SK", "sk-SK")).toBe("[已隐藏]")
+  expect(redactCredentials("sk-SK.secret Bearer sk-SK.js ?token=sk-SK")).toBe("[已隐藏] Bearer [已隐藏] ?token=[已隐藏]")
+  expect(redactCredentials("sk-SK12 sk-SK.js-secret sk-x")).toBe("[已隐藏] [已隐藏] [已隐藏]")
+})

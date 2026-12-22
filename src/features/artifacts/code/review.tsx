@@ -13,7 +13,7 @@ import { redactCredentials } from "@/runtime/tasks/redact"
 import { folderGrant, writable, writeFolder } from "@/features/workspace-folder/folder"
 import { useFeature } from "@/lib/chat-options"
 import { generation, listen } from "../store"
-import { downloadDraft } from "../download"
+import { codeCredential, downloadDraft } from "../download"
 import type { Artifact, FileDecision, FileScope } from "../types"
 import { bundle, chosenText, decide, groupFiles, stale } from "./changes"
 import { tree } from "./diff"
@@ -88,7 +88,7 @@ export default function Review({ file, scope, close }: { file: Artifact; scope: 
     setFailed("")
     setResults([])
     try { await action() }
-    catch (error) { setFailed(error instanceof Error && error.message === stale ? stale : "下载失败，请重试。") }
+    catch (error) { setFailed(error instanceof Error && (error.message === stale || error.message === codeCredential) ? error.message : "下载失败，请重试。") }
     finally { locked.current = false; setBusy(false) }
   }
   function decideFile(decision: FileDecision) {

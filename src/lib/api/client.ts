@@ -37,21 +37,22 @@ export const apiClient: ApiClient = {
     if (signal.aborted) return;
     const session = authStore.getSession();
     if (!session) throw new ApiError("auth", "请先登录。");
-    let pending = false;
+    let pending: string | undefined;
     let usage: ChatDelta["usage"];
-    const stop = onHistoryRemoval(session.accountId, undefined, () => { pending = false });
-    function finish() {
+    const stop = onHistoryRemoval(session.accountId, undefined, () => { pending = undefined });
+    function finish(tokens = usage) {
       if (!pending) return;
-      pending = false;
+      const model = pending;
+      pending = undefined;
       options.task?.clearIdleTimer();
-      return recordUsage(session!, options.imageEdit ? options.imageModel ?? site.imageModel : options.model, options.threadId, usage);
+      return recordUsage(session!, model, options.threadId, tokens);
     }
     const post = (path: string) => (body: object) => withSession(async current => {
       signal.throwIfAborted();
       if (session !== current) throw new DOMException("会话已切换", "AbortError");
-      if (path === "/v1/responses" || path === "/v1/chat/completions" || options.imageEdit && path === "/v1/images/edits") {
+      if (path !== "/v1/alpha/search") {
         usage = undefined;
-        pending = true;
+        pending = path.startsWith("/v1/images/") ? options.imageModel ?? site.imageModel : options.model;
       }
       const response = await requestWithKey(current, path, {
         method: "POST", signal,
@@ -63,12 +64,11 @@ export const apiClient: ApiClient = {
     });
     try {
       const search = post("/v1/alpha/search");
-      const images = { generate: post("/v1/images/generations"), edit: post("/v1/images/edits") };
+      const images = { generate: post("/v1/images/generations"), edit: post("/v1/images/edits"), finish };
       if (options.imageEdit) {
         const { requestImage } = await import("./images");
         yield { drawing: true };
         const result = await requestImage(options.imageEdit, options, images);
-        usage = result.usage;
         yield { drawing: false, ...result };
         return;
       }

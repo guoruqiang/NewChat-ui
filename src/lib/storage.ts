@@ -4,6 +4,7 @@ import {
   type AsyncStorageLike,
 } from "@assistant-ui/core/react"
 import { createStore, del, get, promisifyRequest, set } from "idb-keyval"
+import { quotedText } from "@/runtime/quoted-text"
 
 export const memoryChanges = new EventTarget()
 export const messageChanges = new EventTarget()
@@ -54,10 +55,16 @@ export const chatStore = createStore("keyval-store", "keyval")
 export const prefixFor = (accountId: string) => `new-api-chat:${accountId}:`
 
 export function createChatStorage(accountId: string) {
+  const title = createSimpleTitleAdapter()
   return createLocalStorageAdapter({
     storage,
     prefix: prefixFor(accountId),
-    titleGenerator: createSimpleTitleAdapter(),
+    titleGenerator: { generateTitle(messages) {
+      const user = messages.find(m => m.role === "user")
+      if (!user || user.metadata.custom.runOutput) return title.generateTitle(messages)
+      const content = user.content.map(p => p.type === "text" ? { ...p, text: quotedText(p.text) } : p)
+      return title.generateTitle([{ ...user, content }])
+    } },
   })
 }
 

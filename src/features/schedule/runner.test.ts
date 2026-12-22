@@ -132,7 +132,7 @@ test("启动累计错过次数写入失败，提示并停表，存储恢复后�
   const view = renderHook(() => useScheduleRunner(accountId, {} as ThreadListRuntime))
   await vi.advanceTimersByTimeAsync(45 * 60_000)
   expect(failure).toHaveBeenCalledOnce()
-  expect(request.mock.calls.map(c => c[0])).toEqual(["schedule-open:" + accountId])
+  expect(request.mock.calls.map(c => c[0])).toEqual(["schedule-open:" + accountId + ":start", "schedule-open:" + accountId])
   expect(readSchedules(accountId)).toEqual([sample])
   view.unmount()
 })
@@ -153,7 +153,70 @@ test("同账号换密钥后其他标签存储变更不会误停或凭空累计�
   view.rerender()
   window.dispatchEvent(new StorageEvent("storage", { key: "other" }))
   await vi.advanceTimersByTimeAsync(60_000)
-  expect(request.mock.calls.map(c => c[0])).toEqual(["schedule-open:" + accountId, "schedule:a"])
+  expect(request.mock.calls.map(c => c[0])).toEqual(["schedule-open:" + accountId + ":start", "schedule-open:" + accountId, "schedule:a"])
   expect(readSchedules(accountId)).toEqual([sample])
   view.unmount()
+})
+
+test.each(["锁定", "移出项目", "完成检查点"])("挂载过程中另一页%s，定时提问只采用最新资料与正文", async change => {
+  const { accountId } = await login()
+  const storage = createChatStorage(accountId)
+  await storage.initialize(sample.threadId)
+  const custom = { projectId: "old", mode: "work" }
+  await storage.updateCustom!(sample.threadId, custom)
+  saveSchedules(accountId, [sample])
+  const latest = change === "锁定" ? { locked: true } : change === "移出项目" ? { pinned: 11 } : custom
+  const updateCustom = vi.fn()
+  const append = vi.fn()
+  const imported = vi.fn()
+  const answer = { id: "head", content: [{ type: "text", text: "最终内容" }] }
+  histories.set("scheduled", { load: async () => {
+    await storage.updateCustom!(sample.threadId, latest)
+    return { headId: "head", messages: [{ message: answer }] }
+  } } as never)
+  const thread = {
+    getState: () => ({ threadId: "scheduled", metadata: { custom },
+      messages: [change === "完成检查点" ? { id: "head", content: [{ type: "text", text: "中间状态" }] } : answer] }),
+    unstable_on: (_event: string, done: () => void) => { queueMicrotask(done); return () => {} },
+    import: imported, append,
+  }
+  const threads = {
+    getState: () => ({ threadItems: { scheduled: { id: "scheduled", remoteId: sample.threadId } } }),
+    getItemById: () => ({ getState: () => ({ isMounted: true }), updateCustom }),
+    getById: () => thread,
+  } as unknown as ThreadListRuntime
+  vi.stubGlobal("navigator", { locks: { request: (_: string, _options: object, run: (lock: object) => unknown) => Promise.resolve(run({})) } })
+  try {
+    expect(await runCheck(accountId, threads, sample, true)).toBe(change !== "锁定")
+    expect(append).toHaveBeenCalledTimes(change === "锁定" ? 0 : 1)
+    if (change === "移出项目") expect(updateCustom).toHaveBeenCalledExactlyOnceWith(latest)
+    if (change === "完成检查点") expect(imported).toHaveBeenCalledExactlyOnceWith({ headId: "head", messages: [{ message: answer }] })
+  } finally { histories.delete("scheduled") }
+})
+
+test("两页同时启动，先占锁的页面未能保存错过次数，后页仍不补发", async () => {
+  const { accountId } = await login()
+  saveSchedules(accountId, [sample])
+  vi.useFakeTimers()
+  vi.setSystemTime(start + 16 * 60_000)
+  const held = new Set<string>()
+  const checks: string[] = []
+  const pending = new Map<string, Promise<unknown>>()
+  const request = vi.fn((name: string, options: { ifAvailable?: boolean } | ((lock: object) => unknown), run: (lock: object | null) => unknown) => {
+    if (name.startsWith("schedule:")) { checks.push(name); return Promise.resolve() }
+    if (typeof options !== "function" && options.ifAvailable && held.has(name)) return Promise.resolve(run(null))
+    const before = pending.get(name) ?? Promise.resolve()
+    held.add(name)
+    const next = before.then(() => typeof options === "function" ? options({}) : run({})).finally(() => held.delete(name))
+    pending.set(name, next.then(() => pending.delete(name), () => pending.delete(name)))
+    return next
+  })
+  vi.stubGlobal("navigator", { locks: { request } })
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => { throw new DOMException("", "QuotaExceededError") })
+  const threads = {} as ThreadListRuntime
+  const views = [renderHook(() => useScheduleRunner(accountId, threads)), renderHook(() => useScheduleRunner(accountId, threads))]
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(checks).toEqual([])
+  expect(readSchedules(accountId)[0].missed).toBe(1)
+  views.forEach(view => view.unmount())
 })

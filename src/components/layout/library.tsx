@@ -9,7 +9,8 @@ import { ChevronRightIcon, DownloadIcon, FileTextIcon, PlusIcon, Trash2Icon } fr
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { getAccountId } from "@/lib/api/session"
+import { getAccountId, getSession } from "@/lib/api/session"
+import { originalIssue } from "@/features/export/file-options"
 import { useTools } from "@/lib/chat-options"
 import { useProjects } from "@/lib/projects"
 import { site } from "@/config/site"
@@ -111,7 +112,11 @@ export default function Library({ panel, onClose, onNavigate }: {
     if (!account) return
     try {
       const blob = await readOriginal(account, file.id)
-      if (account === getAccountId()) downloadBlob(blob, file.name)
+      const issue = await originalIssue(file.name, blob, getSession()?.apiKey)
+      if (account !== getAccountId()) return
+      if (issue) return setError("原件名称或内容含有凭据，已取消下载。")
+      setError("")
+      downloadBlob(blob, file.name)
     } catch { setError("无法读取原件，请重新打开资料库。") }
   }
 

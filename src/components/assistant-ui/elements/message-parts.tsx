@@ -4,6 +4,7 @@ import { MessagePrimitive, TextMessagePartProvider, useAuiState } from "@assista
 import { lazy, Suspense } from "react"
 import { previewNotice } from "@/lib/api/image-preview"
 import { sourceLink } from "@/lib/api/search"
+import { getSession } from "@/lib/api/session"
 import { visibleText } from "./citations"
 import { MarkdownText } from "./deferred-markdown"
 import { ReasoningContent, ReasoningRoot, ReasoningText, ReasoningTrigger } from "./reasoning.aui"
@@ -23,7 +24,7 @@ function SearchAndReasoning() {
   let thinking = false
   for (const part of parts) {
     if (part.type === "source" && part.sourceType === "url") {
-      const source = sourceLink(part.url, part.title)
+      const source = sourceLink(part.url, part.title, getSession()?.apiKey)
       if (source && !sources.has(source.url)) sources.set(source.url, source.title)
     } else if (part.type === "reasoning" && !part.unstable_redacted) {
       const text = visibleText(part.text)

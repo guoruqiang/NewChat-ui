@@ -2,7 +2,7 @@ import { ApiError, type ChatDelta, type ChatRequest, type Session } from "@/lib/
 import { replayCall, type FunctionCall, type Result, type TaskDriver, type ToolRun } from "@/lib/api/tools"
 import { invalid, parse, type Outcome, type Values } from "./plan"
 import { signatureOf } from "./recovery"
-import { budgetError, clean, limits, type Invocation, type TaskState } from "./state"
+import { budgetError, clean, limits, publicSource, type Invocation, type TaskState } from "./state"
 
 type Declaration = { name: string; description: string; parameters: object }
 type Hooks = {
@@ -14,7 +14,7 @@ type Hooks = {
   openRound(input: object[], priorScope?: ReadonlySet<string>): void
   review(): Promise<boolean>
   instructions(): string[]
-  allowed(name: string): boolean
+  allowed(name: string, priorScope?: ReadonlySet<string>): boolean
 }
 
 const size = (value: string) => new TextEncoder().encode(value).byteLength
@@ -86,8 +86,11 @@ export class Driver implements TaskDriver {
   private updateScope() {
     if (this.child) return
     if (!this.state.denied.includes("project")) this.priorScope = undefined
-    else if (!this.priorScope) this.priorScope = new Set(
-      this.calls.filter(c => ["list_files", "read_file", "wait_agent", "run_code"].includes(c.name)).map(c => c.id))
+    else if (!this.priorScope || this.state.restrictedFrom === undefined) {
+      // 限定后只能改动分界后追加的成果。旧检查点没有分界时，不恢复既有授权。
+      this.state.restrictedFrom ??= this.state.artifacts?.length ?? 0
+      this.priorScope = new Set(this.calls.map(c => c.id))
+    }
   }
 
   async before(round: number, input: object[], tools: ToolRun) {
@@ -134,6 +137,19 @@ export class Driver implements TaskDriver {
     return { ...base, tools: declarations, ...(this.chat ? {} : { include: ["reasoning.encrypted_content"] }) }
   }
 
+  hostedSearch(id: string, source: NonNullable<ChatDelta["source"]>) {
+    if (!this.hooks.allowed("web_run") || !/^[\w.-]{1,240}$/.test(id) || id !== clean(id, this.session)) return false
+    const link = publicSource(source, this.session)
+    if (!link || this.calls.some(c => c.id === id || c.name === "web_run" && c.output === link.url)) return false
+    const now = Date.now()
+    const stepId = this.state.steps.find(s => s.phase === "running")?.id
+    const call: Invocation = { id, name: "web_run", phase: "completed", stepId, started: now, ended: now, output: link.url }
+    this.count(link.url)
+    this.calls.push(call)
+    this.hooks.changed(call)
+    return !this.state.steps.length || this.state.steps.some(step => step.phase !== "completed")
+  }
+
   async execute(batch: FunctionCall[], tools: ToolRun) {
     this.stopTimer()
     if (this.final || batch.length > limits.callsPerRound) throw budgetError()
@@ -167,7 +183,7 @@ export class Driver implements TaskDriver {
         results.push({ call_id: id, output: JSON.stringify({ call_id: id, ...invalid("资料范围已变化，请按当前范围重新核对。") }) })
         continue
       }
-      const allowed = this.hooks.allowed(name)
+      const allowed = this.hooks.allowed(name, this.priorScope)
       const cached = this.calls.find(c => c.id === id)
       if (!allowed && cached) {
         results.push({ call_id: id, output: JSON.stringify({ call_id: id, ...invalid("用户已禁止该操作，未执行。") }) })

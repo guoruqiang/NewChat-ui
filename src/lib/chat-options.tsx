@@ -3,7 +3,7 @@ import { useAui, useAuiState } from "@assistant-ui/react"
 import { site } from "@/config/site"
 import { modelParameters } from "@/config/models"
 import type { Memory } from "./memories"
-import { memoryChanges } from "./storage"
+import { memoryChanges, prefixFor } from "./storage"
 import { getSession } from "./api/session"
 import { modelCatalog } from "./model-catalog"
 import type { ChatRequest, ChatTool, ModelInfo, TaskMode } from "./types"
@@ -186,7 +186,7 @@ export function useSendWhileRunning() {
     (next: string) => savePreference(key, next === "queue" ? next : "")] as const
 }
 
-const defaults = { pages: true, schedule: true, runCode: true, widgets: true, autoOpen: true, summary: false, memory: false, suggestions: false, notify: true, code: true, work: true, agents: true, office: true, unified: true }
+const defaults = { pages: true, schedule: true, runCode: true, widgets: true, autoOpen: true, summary: false, statusAsk: false, memory: false, suggestions: false, notify: true, code: true, work: true, agents: true, office: true, unified: true }
 type Feature = keyof typeof defaults
 export const siteFeature = (name: Feature) => site.features[name]
 export function featureEnabled(name: Feature) {
@@ -206,7 +206,12 @@ export function useMemories(account?: string) {
     const load = () => import("./memories").then(m => m.readMemories(account)).then(setList, () => fail(true))
     void load()
     memoryChanges.addEventListener(account, load)
-    return () => memoryChanges.removeEventListener(account, load)
+    const channel = typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel(prefixFor(account) + "memories")
+    if (channel) channel.onmessage = load
+    return () => {
+      memoryChanges.removeEventListener(account, load)
+      channel?.close()
+    }
   }, [account])
   return { list: account ? list : [], failed }
 }
@@ -215,11 +220,13 @@ export function taskMode(value: unknown) {
   return (value === "work" || value === "code") && featureEnabled(value) ? value : undefined
 }
 
-export function runMode(threadMode: unknown, effort: string): TaskMode | undefined {
+export function runMode(threadMode: unknown, effort: string, model?: ModelInfo): TaskMode | undefined {
   const mode = taskMode(threadMode)
   if (mode === "code" || !featureEnabled("unified")) return mode
   // v0.2 的显式工作会话可继续使用，标签关闭后才交还档位决定。
-  if (effort && (mode === "work" || ["medium", "high", "xhigh", "ultra"].includes(effort))) return taskMode("work")
+  if (model?.tools === false || model?.reasoning === false) return
+  if (mode === "work" && (effort || modelEfforts(model).length) ||
+      ["medium", "high", "xhigh", "ultra"].includes(effort)) return taskMode("work")
 }
 
 export function useTaskMode() {
@@ -243,7 +250,7 @@ export function useTaskMode() {
     document.querySelector<HTMLTextAreaElement>("[data-chat-input]")?.focus()
   }
   const once = useAuiState(s => s.composer.runConfig.custom?.code === true)
-  const selected = runMode(once && code ? "code" : value, model?.tools === false ? "" : level?.id ?? "")
+  const selected = runMode(once && code ? "code" : value, level?.id ?? "", model)
   const preset = useAuiState(s => s.composer.runConfig.custom?.preset)
   const canResearch = work && !!model && model.tools !== false && toolOptions(model, disabled).web_search && selected !== "code"
   const research = canResearch && preset === "research"

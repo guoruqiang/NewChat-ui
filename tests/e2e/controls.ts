@@ -1,13 +1,14 @@
 import { expect, type FrameLocator, type Locator, type Page } from "@playwright/test"
+import type { Phrase } from "../../src/i18n/zh-CN"
 
-export async function selectCategory(page: Page, name: "通用" | "账户" | "模型" | "对话" | "助手" | "个性化" | "用量" | "定时检查" | "数据" | "关于") {
-  const dialog = page.getByRole("dialog", { name: "设置", exact: true })
+export async function selectCategory(page: Page, name: "通用" | "账户" | "模型" | "对话" | "助手" | "个性化" | "用量" | "定时检查" | "数据" | "关于", t: (key: Phrase) => string = key => key) {
+  const dialog = page.getByRole("dialog", { name: t("设置"), exact: true })
   await expect(dialog).toBeVisible()
   if (page.viewportSize()!.width < 768) {
-    await dialog.getByRole("button", { name: "返回设置分类" }).click()
+    await dialog.getByRole("button", { name: t("返回设置分类") }).click()
   }
-  await dialog.getByRole("navigation", { name: "设置分类" }).getByRole("button", { name, exact: true }).click()
-  await expect(dialog.getByRole("heading", { name, exact: true })).toBeVisible()
+  await dialog.getByRole("navigation", { name: t("设置分类") }).getByRole("button", { name: t(name), exact: true }).click()
+  await expect(dialog.getByRole("heading", { name: t(name), exact: true })).toBeVisible()
   return dialog
 }
 
@@ -21,8 +22,8 @@ export async function checkWidth(root: Page | FrameLocator) {
   expect(overflow).toEqual([])
 }
 
-export async function openComposerMenu(page: Page) {
-  await page.getByRole("button", { name: "添加附件或设置对话" }).click()
+export async function openComposerMenu(page: Page, t: (key: Phrase) => string = key => key) {
+  await page.getByRole("button", { name: t("添加附件或设置对话") }).click()
   const menu = page.getByRole("menu")
   await expect(menu).toBeVisible()
   return menu

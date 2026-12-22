@@ -182,3 +182,22 @@ export async function waitForSavedReply(page: Page, expected: string) {
     } finally { db.close() }
   }, expected)).toBe(true)
 }
+
+export async function storage(page: Page, suffix: string) {
+  return page.evaluate(async suffix => {
+    function read<T>(request: IDBRequest<T>) {
+      return new Promise<T>((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result)
+        request.onerror = () => reject(request.error)
+      })
+    }
+    const db = await read(indexedDB.open("keyval-store"))
+    try {
+      const store = db.transaction("keyval").objectStore("keyval")
+      const key = (await read(store.getAllKeys())).find(k => String(k).endsWith(":" + suffix))
+      if (!key) return
+      const raw = await read(store.get(key))
+      return typeof raw === "string" ? JSON.parse(raw) : raw
+    } finally { db.close() }
+  }, suffix)
+}

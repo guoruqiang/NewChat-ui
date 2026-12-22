@@ -17,7 +17,8 @@ function hasContent(message: ThreadMessage) {
 }
 
 function visibleMessage(message: ThreadMessage, text: string, key?: string) {
-  const body = message.role === "user" ? quotedText(text, message.metadata.custom.quote as QuoteInfo | undefined) : visibleText(text)
+  const body = message.role !== "user" ? visibleText(text) : message.metadata.custom.runOutput === true
+    ? text : quotedText(text, message.metadata.custom.quote as QuoteInfo | undefined)
   return { message, body: redactCredentials(body, key) }
 }
 

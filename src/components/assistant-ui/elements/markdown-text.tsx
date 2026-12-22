@@ -21,6 +21,8 @@ import { CheckIcon, CopyIcon, ImageIcon } from "lucide-react"
 import { TooltipIconButton } from "@/components/assistant-ui/elements/tooltip-icon-button"
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard"
 import { cn } from "@/lib/utils"
+import { getSession } from "@/lib/api/session"
+import { credentialUrl } from "@/runtime/tasks/redact"
 import { canPreload, hostOf } from "../utils/href"
 
 type MarkdownTextProps = Partial<TextMessagePartProps> & {
@@ -235,7 +237,7 @@ const defaultComponents = memoizeMarkdownComponents({
   p: ({ className, ...props }) => (
     <p className={cn("aui-md-p my-3 leading-relaxed first:mt-0 last:mb-0", className)} {...props} />
   ),
-  a: ({ className, ...props }) => (
+  a: ({ className, ...props }) => props.href && credentialUrl(props.href, getSession()?.apiKey) ? <span>{props.children}</span> : (
     <a
       className={cn("aui-md-a text-primary hover:text-primary/80 underline underline-offset-2", className)}
       {...props}
@@ -319,7 +321,7 @@ const defaultComponents = memoizeMarkdownComponents({
   const t = useT()
     const origins = useContext(ImageOriginsContext)
     const [approved, setApproved] = useState<string>()
-    const url = typeof src === "string" ? src : undefined
+    const url = typeof src === "string" && !credentialUrl(src, getSession()?.apiKey) ? src : undefined
     if ((url === undefined || approved !== url) && !canPreload(url, origins)) {
       const host = hostOf(url)
       if (!host) return alt ? <span className="aui-md-img-alt">{alt}</span> : null

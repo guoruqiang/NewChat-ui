@@ -40,7 +40,7 @@ export default function Pages({ account, pageId, answerId, open, close }: Props)
     const updated = nextUpdated(selected)
     if (await change(list => selected ? list.map(p => p.id === id
       ? { ...selected, updated, blocks: [...selected.blocks, ...blocks] } : p)
-      : [{ id, title: untitled, blocks, updated }, ...list], selected)) open(id)
+      : [{ id, title: untitled, blocks, updated }, ...list], selected, false)) open(id)
   }
   const list = <div className="grid min-w-0 gap-2">
     {pages && <Button className="w-fit rounded-full" onClick={() => void add()}>{t("新建页面")}</Button>}
@@ -71,7 +71,7 @@ export default function Pages({ account, pageId, answerId, open, close }: Props)
           {removing ? <>
             <Button variant="ghost" onClick={() => remove(false)}>{t("取消")}</Button>
             <Button variant="destructive" onClick={async () => {
-              if (await change(list => list.filter(p => p.id !== page.id), page)) { remove(false); open("") }
+              if (await change(list => list.filter(p => p.id !== page.id), page, false)) { remove(false); open("") }
             }}>{t("确认删除")}</Button>
           </> : <Button variant="ghost" onClick={() => remove(true)}>{t("删除页面")}</Button>}
         </>}

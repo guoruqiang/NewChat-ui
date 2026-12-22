@@ -122,14 +122,16 @@ export function useScheduleRunner(account: string, threads: ThreadListRuntime) {
     const controller = new AbortController()
     const life = new Promise<void>(done => controller.signal.onabort = () => done())
     let timer: number | undefined
-    void navigator.locks.request(name, { ifAvailable: true }, async lock => {
-      if (controller.signal.aborted) return
-      // 启动时先持久化错过的次数。写入失败则不启动时钟，避免补发旧检查。
-      if (lock) await checkDue(account, threads, true)
-      if (controller.signal.aborted) return
-      timer = window.setInterval(tick, 60_000)
-      return lock ? life : navigator.locks.request(name, () => life)
-    }).catch(failed)
+    // 串行完成首次计数再开表。第一页写入失败并释放存活锁后，第二页必须自己计数。
+    void navigator.locks.request(name + ":start", {}, () => new Promise<void>((ready, reject) => {
+      void navigator.locks.request(name, { ifAvailable: true }, async lock => {
+        if (lock && !controller.signal.aborted) await checkDue(account, threads, true)
+        ready()
+        if (controller.signal.aborted) return
+        timer = window.setInterval(tick, 60_000)
+        return lock ? life : navigator.locks.request(name, () => life)
+      }).catch(reject)
+    })).catch(failed)
     const close = () => {
       controller.abort()
       window.clearInterval(timer)

@@ -39,7 +39,7 @@ for (const deployment of ["nginx", "docker"]) {
     const widget = `<link rel="dns-prefetch" href="//localhost">
 <link rel="prefetch" href="https://widget-probe.example.test/prefetch">
 <button onclick="this.textContent='Edited'">Start</button>
-<p style="height:155px">sk-browser-test Bearer other-secret https://example.test/?token=secret-value</p>
+<p style="height:155px">sk-browser-test Bearer other-secret https://example.test/?token=secret-value {"access_token":"widget-private"}</p>
 <img src="https://widget-probe.example.test/pixel">
 <button onclick="location.href='https://widget-probe.example.test/navigation'">Navigate</button>
 <script>
@@ -71,7 +71,7 @@ for (const deployment of ["nginx", "docker"]) {
     const srcdoc = await inner.getAttribute("srcdoc")
     expect(srcdoc).toContain('http-equiv="X-DNS-Prefetch-Control" content="off"')
     expect(srcdoc).toMatch(/^<!doctype html><meta http-equiv="Content-Security-Policy"/)
-    expect(srcdoc).not.toMatch(/sk-browser-test|other-secret|secret-value/)
+    expect(srcdoc).not.toMatch(/sk-browser-test|other-secret|secret-value|widget-private/)
     await expect(page.locator("html")).toHaveAttribute("data-probe",
       JSON.stringify([true, true, "SecurityError", "SecurityError", "SecurityError", "SecurityError", "TypeError"]))
     await expect.poll(async () => Number(await outer.getAttribute("height"))).toBeGreaterThan(155)

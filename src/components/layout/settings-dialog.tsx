@@ -116,6 +116,7 @@ function GeneralSettings() {
   const [widgets, setWidgets] = useFeature("widgets")
   const [autoOpen, setAutoOpen] = useFeature("autoOpen")
   const [summary, setSummary] = useFeature("summary")
+  const [statusAsk, setStatusAsk] = useFeature("statusAsk")
   const [suggestions, setSuggestions] = useFeature("suggestions")
   const [unified, setUnified] = useFeature("unified")
   const [work, setWork] = useFeature("work")
@@ -163,6 +164,11 @@ function GeneralSettings() {
         <Choice label={t("对话摘要")} value={summary ? "on" : "off"}
           choices={{ on: t("开启"), off: t("停用") }} onChange={value => setSummary(value === "on")} />
         <p className="text-muted-foreground pb-3 text-sm">{t("每次生成或刷新摘要会额外调用一次模型，消耗额度。")}</p>
+      </div>}
+      {siteFeature("statusAsk") && <div>
+        <Choice label={t("进度询问")} value={statusAsk ? "on" : "off"}
+          choices={{ on: t("开启"), off: t("停用") }} onChange={value => setStatusAsk(value === "on")} />
+        <p className="text-muted-foreground pb-3 text-sm">{t("每次询问进度会额外调用一次模型，消耗额度。")}</p>
       </div>}
       {siteFeature("memory") && <MemoryChoice />}
       {siteFeature("suggestions") && <div>

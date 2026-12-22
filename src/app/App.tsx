@@ -25,7 +25,7 @@ import { createChatStorage } from "@/lib/storage"
 import { savedEffort, savePreference, Options, useFeature } from "@/lib/chat-options"
 import type { Session } from "@/lib/types"
 import { rememberQueued } from "@/runtime/context"
-import { createFollowUps, createModelAdapter } from "@/runtime/model-adapter"
+import { createFollowUps, createModelAdapter, modelForRun, type TextRequest } from "@/runtime/model-adapter"
 import { withChatErrors } from "./chat-errors"
 import { histories, ScheduleContext, threadLock, useScheduleRunner } from "@/features/schedule/runner"
 import { ChatState } from "./chat-state"
@@ -41,7 +41,21 @@ function useTaskQueue(model: ChatModelAdapter, adapters: LocalRuntimeOptions["ad
   const [memory] = useFeature("memory")
   const [suggestions] = useFeature("suggestions")
   const suggestion = useMemo(() => suggestions ? createFollowUps(temporary ? undefined : () => aui.threadListItem.getState().remoteId) : undefined, [aui, suggestions, temporary])
-  const runtime = useLocalRuntime(model, { adapters: { ...adapters, suggestion }, unstable_enableMessageQueue: enabled })
+  const memoryRun = useRef<TextRequest | undefined>(undefined)
+  // runStart 只通知已开始；适配器收到本轮 runConfig，包含定时检查指定的模型。
+  const adapter = useMemo<ChatModelAdapter>(() => ({
+    run(options) {
+      const selected = modelForRun(options)
+      suggestion?.start(selected)
+      const session = authStore.getSession()
+      if (memory && !temporary && selected && session && !aui.threadListItem.getState().custom?.locked) {
+        const chat = modelCatalog(session).snapshot().models.find(m => m.id === selected)?.protocol === "chat"
+        memoryRun.current = { session, model: selected, chat }
+      }
+      return model.run(options)
+    },
+  }), [aui, memory, model, suggestion, temporary])
+  const runtime = useLocalRuntime(adapter, { adapters: { ...adapters, suggestion }, unstable_enableMessageQueue: enabled })
   const thread = runtime.thread
   const history = useRuntimeAdapters()?.history
   useEffect(() => {
@@ -62,29 +76,18 @@ function useTaskQueue(model: ChatModelAdapter, adapters: LocalRuntimeOptions["ad
   useEffect(() => {
     if (!memory || temporary) return
     const controller = new AbortController()
-    let run: { session: Session; model: string; chat: boolean } | undefined
     const locked = () => !!aui.threadListItem.getState().custom?.locked
-    const start = thread.unstable_on("runStart", () => {
-      const model = thread.getModelContext().config?.modelName
-      const session = authStore.getSession()
-      if (!model || !session || locked()) return
-      const chat = modelCatalog(session).snapshot().models.find(m => m.id === model)?.protocol === "chat"
-      run = { session, model, chat }
-    })
     const end = thread.unstable_on("runEnd", () => {
-      const pending = run
-      run = undefined
+      const pending = memoryRun.current
+      memoryRun.current = undefined
       const threadId = aui.threadListItem.getState().remoteId
       if (!pending || !threadId || locked()) return
       const { messages } = thread.getState()
       void import("@/features/memory/store").then(({ extract }) =>
         extract({ ...pending, threadId }, messages, controller.signal, locked))
     })
-    return () => { start(); end(); controller.abort() }
+    return () => { memoryRun.current = undefined; end(); controller.abort() }
   }, [aui, memory, temporary, thread])
-  useEffect(() => suggestion && thread.unstable_on("runStart", () => {
-    suggestion.start(thread.getModelContext().config?.modelName)
-  }), [suggestion, thread])
   useEffect(() => thread.composer.unstable_on("send", () => rememberQueued(thread)), [thread])
   useEffect(() => thread.subscribe(() => {
     const { messages, isRunning } = thread.getState()

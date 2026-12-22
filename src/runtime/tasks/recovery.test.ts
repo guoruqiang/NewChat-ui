@@ -250,3 +250,19 @@ test("同一密钥分多段回传时子任务不泄漏尾段，工具回传与�
   expect(await read()).not.toContain("-fixture")
   expect(bodies.at(-1)).not.toContain("-fixture")
 })
+
+test("仅选区和目录授权改变兼容范围，旧版不能按普通任务恢复", async () => {
+  const input = await taskInput()
+  const ordinary = await scopeOf(input)
+  const partial = await scopeOf({ ...input, revision: { start: 0, end: 1, text: "甲" } })
+  const folder = await scopeOf({ ...input, folder: { name: "示例", files: [], skipped: [] } })
+  expect(new Set([ordinary, partial, folder]).size).toBe(3)
+  expect(await scopeOf({ ...input, mode: "code" })).toBe(ordinary)
+  for (const scope of [partial, folder]) {
+    const state = { ...initialState(input), phase: "interrupted" as const, scope }
+    const bodies = mockTurns("responses", "不应发送")
+    const result = await collectTask({ ...input, messageId: "resume", recovery: { state, content: [], release() {} } })
+    expect(result.error).toMatchObject({ message: scopeError })
+    expect(bodies).toHaveLength(0)
+  }
+})

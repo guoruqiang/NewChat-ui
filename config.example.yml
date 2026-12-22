@@ -59,6 +59,8 @@ features:
   autoOpen: true
   # Allow on-demand summaries. Users opt in before generating one.
   summary: true
+  # Allow progress questions. Each request is initiated by the user.
+  statusAsk: true
   # Allow users to enable memory. Off until they opt in.
   memory: true
   suggestions: true

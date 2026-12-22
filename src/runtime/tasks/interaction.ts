@@ -132,6 +132,7 @@ export class Interaction {
     if (!limits?.length || this.signal.aborted || this.state.ended || this.state.finalRound) return false
     this.state.denied = this.state.denied.filter(s => !limits.includes(s))
     this.state.limits = []
+    if (limits.includes("project")) this.state.restrictedFrom = undefined
     this.inbox.push(liftNote)
     this.scheduler.broadcast(liftNote)
     this.state.events.push({ kind: "lift", at: Date.now(), text: liftNote })

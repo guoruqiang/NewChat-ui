@@ -67,10 +67,10 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
     const previous = action === "send" ? undefined : reload ?? (target && messages[target.index + 1])
     const original = previous?.role === "assistant" ? previous.metadata.custom : undefined
     const level = modelEffort(info, typeof original?.effort === "string" ? original.effort : effort)
-    const code = (action === "send" || queue) && (draft.runConfig.custom?.code === true || output?.file && info?.tools !== false) && taskMode("code")
+    const code = (action === "send" || queue) && (output ? output.file && info?.tools !== false : draft.runConfig.custom?.code === true) && taskMode("code")
     const requested = code || (original?.mode
       ? taskMode(original.mode)
-      : runMode(mode, info?.tools === false ? "" : level?.id ?? ""))
+      : runMode(mode, level?.id ?? "", info))
     // 备份导入只保留只读展示数据。仅本站该轮助手元数据可恢复研究，不从任务正文推断授权。
     const research = requested !== "code" && (draftResearch || original?.preset === "research")
     const selected = research ? taskMode("work") : requested

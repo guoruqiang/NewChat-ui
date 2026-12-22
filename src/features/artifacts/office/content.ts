@@ -1,4 +1,5 @@
 import { limits } from "@/runtime/tasks/state"
+import { redactCredentials } from "@/runtime/tasks/redact"
 
 export const exportError = "生成失败，请检查编辑稿后重试。"
 export const largeError = "内容超过导出上限。请缩短内容或下载编辑稿。"
@@ -93,21 +94,21 @@ export function numeric(cell: string) {
 }
 
 // CSV 不具备类型声明。保留安全单元格原文，仅为可能被表格程序解释为公式的字段加文本前缀。
-export function safeCsv(text: string) {
+export function safeCsv(text: string, key?: string) {
   const formula = /^[\s\uFEFF]*[=+\-@＝＋－＠]/
   const quote = (value: string) => /[",\n]/.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value
-  if (!/[=+\-@＝＋－＠]/.test(text)) return text
+  if (!/[=+\-@＝＋－＠]/.test(text) && text === redactCredentials(text, key)) return text
   let rows: string[][]
   try { rows = parseCsv(text, false) }
   catch {
     // 草稿允许暂时不成对的引号。按分隔符保守保护字段，始终可下载供用户修改。
-    return text.replace(/(^|[,\r\n])("?)([ \t]*[=+\-@＝＋－＠])/g, "$1$2'$3")
+    return redactCredentials(text, key).replace(/(^|[,\r\n])("?)([ \t]*[=+\-@＝＋－＠])/g, "$1$2'$3")
   }
   let changed = false
   for (const row of rows) row.forEach((value, i) => {
-    if (!formula.test(value) || numeric(value)) return
-    row[i] = "'" + value
-    changed = true
+    const safe = redactCredentials(value, key)
+    row[i] = formula.test(safe) && !numeric(safe) ? "'" + safe : safe
+    if (row[i] !== value) changed = true
   })
   return changed ? rows.map(row => row.map(quote).join(",")).join("\r\n") : text
 }

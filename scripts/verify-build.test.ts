@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { gzipSync } from "node:zlib"
 import { expect, test } from "vitest"
-import { checkInitialScripts, checkSourceModuleIds, verifyBuild } from "./verify-build.ts"
+import { checkInitialScripts, checkSchedulerSize, checkSourceModuleIds, verifyBuild } from "./verify-build.ts"
 
 test("同一源码文件在构建中有大小写不同的路径时失败，精确重复或依赖包中的文件不受影响", () => {
   const src = "D:/app/src"
@@ -30,6 +30,33 @@ test("首屏按文件压缩并包含所有入口及间接依赖，循环和共�
   const { initial, bytes } = checkInitialScripts([...chunks, lazy])
   expect(initial).toEqual(new Set(chunks.map((file) => file.fileName)))
   expect(bytes).toBe(chunks.reduce((sum, file) => sum + gzipSync(file.code).byteLength, 0))
+})
+
+test("英文首屏计入词表及递归依赖，和入口共享的脚本不重复计量", () => {
+  const main = script("main.js", ["shared.js"], true)
+  const english = { ...script("english.js", ["locale.js"]), moduleIds: ["D:\\app\\src\\i18n\\en.ts"] }
+  const chunks = [main, script("shared.js"), english, script("locale.js", ["shared.js"])]
+  const { initial, bytes, englishBytes } = checkInitialScripts(chunks)
+  expect(initial).toEqual(new Set(["main.js", "shared.js"]))
+  expect(bytes).toBe(gzipSync(main.code).byteLength + gzipSync("shared.js").byteLength)
+  expect(englishBytes).toBe(chunks.reduce((sum, file) => sum + gzipSync(file.code).byteLength, 0))
+  const code = Array.from({ length: 140_000 }, (_, i) => i.toString(36)).join(",")
+  expect(() => checkInitialScripts([{ ...main, code }, english, script("locale.js", [], false, code)]))
+    .toThrow(/英文首屏 JS 超标.*450000.*main.js.*english.js.*locale.js/)
+})
+
+test("调度器含 App 接线不超过 2000 字节，找不到接线或体积超限时拒绝构建", async () => {
+  const runner = readFileSync("src/features/schedule/runner.ts", "utf8")
+  const app = readFileSync("src/app/App.tsx", "utf8")
+  const bytes = await checkSchedulerSize(runner, app)
+  expect(bytes).toBeLessThanOrEqual(2000)
+  const wrapped = app.replace("}, [aui, history", "}, [\n    aui, history")
+    .replace("useScheduleRunner(session", "useScheduleRunner(\n    session")
+    .replace("<ScheduleContext.Provider ", "<ScheduleContext.Provider\n  ")
+  expect(await checkSchedulerSize(runner, wrapped)).toBe(bytes)
+  await expect(checkSchedulerSize(runner, "")).rejects.toThrow("未找到定时检查接线")
+  const payload = Array.from({ length: 2000 }, (_, i) => i.toString(36)).join(",")
+  await expect(checkSchedulerSize(runner + '\nexport const large = "' + payload + '"', app)).rejects.toThrow("上限 2000")
 })
 
 test("没有入口时拒绝通过", () => {

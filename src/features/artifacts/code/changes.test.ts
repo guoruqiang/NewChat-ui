@@ -176,3 +176,22 @@ test("静态预览仅重建白名单节点，外链、事件、脚本、SVG、�
   expect(() => staticDocument("outside.css", files)).toThrow()
   expect(() => staticDocument("x.html", new Map([["x.html", "<div><span>".repeat(100)]]))).toThrow()
 })
+
+test("代码副本和已接受的修改都拒绝打包含当前密钥的文件", async () => {
+  const { input, scope, batch } = await init()
+  const raw = "const example = '" + input.session.apiKey + "'"
+  const [file] = await propose(scope, { ...batch, files: [{ id: "F1", name: "index.js", text: raw }] }, "F1", raw + "\n")
+  const current = await loadArtifact(scope, file.id)
+  await expect(bundle([current], false)).rejects.toThrow("包含密钥")
+  const kept = await decide(scope, current, "kept")
+  await expect(bundle([kept], true)).rejects.toThrow("包含密钥")
+})
+
+test("斯洛伐克语标识和文件名可按原内容打包", async () => {
+  const { scope, batch } = await init()
+  const text = "export const locale = 'sk-SK'"
+  const [file] = await propose(scope, { ...batch, files: [{ id: "F1", name: "sk-SK.js", text }] }, "F1", text + "\n")
+  const blob = await bundle([await loadArtifact(scope, file.id)], false)
+  const zip = await (await import("jszip")).default.loadAsync(await blob.arrayBuffer())
+  expect(await zip.file("sk-SK.js")?.async("string")).toBe(text)
+})

@@ -183,7 +183,8 @@ test.each(["chat", "responses"] as const)("%s 恢复后同批询问改为只用�
   const prev = await collectTask(input)
   const state = { ...prev.state, phase: "interrupted" as const }
   const ask = call("request_user_input", "scope", { scope: "question", question: "核对范围？" })
-  const requests = mockTurns(protocol, [ask, call("run_code", "new", args)], "仅按附件核对")
+  const requests = mockTurns(protocol, [ask, call("run_code", "stale", { ...args, code: 'print("已撤销的材料")' })],
+    [call("run_code", "new", args)], "仅按附件核对")
   const task = new Task({ ...input, messageId: "new", recovery: { ...prev, state, release() {} } }, () => {})
   const pending = task.run()
   await vi.waitFor(() => expect(task.state.question?.id).toBe("scope"))
@@ -194,6 +195,10 @@ test.each(["chat", "responses"] as const)("%s 恢复后同批询问改为只用�
   expect(requests[1]).not.toContain("旧结果")
   expect(requests[1]).not.toMatch(/旧项目约定|已撤销的材料|核对范围|print\(6/)
   expect(requests[1]).toContain("只采用附件")
-  expect(requests[1]).toContain("stdout")
-  expect(requests[1]).toContain("新范围真实输出")
+  expect(task.state.calls.find(c => c.id === "stale")?.phase).toBe("failed")
+  const next = JSON.parse(requests[1])
+  expect(JSON.stringify(next.input ?? next.messages)).not.toContain("stdout")
+  expect(requests[2]).not.toMatch(/旧结果|旧项目约定|已撤销的材料/)
+  expect(requests[2]).toContain("stdout")
+  expect(requests[2]).toContain("新范围真实输出")
 })

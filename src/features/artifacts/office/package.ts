@@ -1,4 +1,6 @@
 import JSZip from "jszip"
+import { getSession } from "@/lib/api/session"
+import { redactCredentials } from "@/runtime/tasks/redact"
 import { limits } from "@/runtime/tasks/state"
 import { largeError, type Picture } from "./content"
 
@@ -12,7 +14,8 @@ export const ns = {
 const declaration = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 const entities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" }
 export function xml(value: string) {
-  return value.replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, "")
+  // 按最终单元格或段落脱敏，覆盖去掉 Markdown 标记后重新拼合的内容。
+  return redactCredentials(value, getSession()?.apiKey).replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, "")
     .replace(/[&<>"']/g, c => entities[c])
 }
 

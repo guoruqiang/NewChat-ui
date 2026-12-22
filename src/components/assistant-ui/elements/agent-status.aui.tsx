@@ -20,7 +20,7 @@ export function NestedMessage() {
       {({ part }) => {
         if (part.type === "text") return <p className="whitespace-pre-wrap">{part.text}</p>
         if (part.type === "source" && part.sourceType === "url") {
-          const source = sourceLink(part.url, part.title)
+          const source = sourceLink(part.url, part.title, getSession()?.apiKey)
           return source && <a className="underline" href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a>
         }
         if (part.type === "tool-call" && typeof part.result === "string")

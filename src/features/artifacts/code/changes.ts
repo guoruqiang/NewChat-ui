@@ -1,5 +1,6 @@
 import type { ThreadMessage } from "@assistant-ui/react"
 import type { DocumentMeta } from "@/features/attachments/limits"
+import { checkCodeDownload } from "../download"
 import { forThread, loadArtifact, updateArtifacts, validateText } from "../store"
 import { fileKind, nameTaken, refOf, unavailable, versionOf, type Artifact, type FileDecision, type FileScope } from "../types"
 
@@ -109,7 +110,9 @@ export async function bundle(files: Artifact[], onlyKept: boolean) {
   for (const file of files) {
     if (onlyKept && file.review?.decision !== "kept") continue
     if (fileKind(file.name) !== "code" || pkg.file(file.name)) throw new Error(unavailable)
-    pkg.file(file.name, chosenText(file), { createFolders: false })
+    const text = chosenText(file)
+    checkCodeDownload(file.name, text)
+    pkg.file(file.name, text, { createFolders: false })
     count++
   }
   if (!count) throw new Error(missing)

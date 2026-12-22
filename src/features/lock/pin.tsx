@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react"
-import { useAui } from "@assistant-ui/react"
+import { useContext, useEffect, useState } from "react"
+import { ScheduleContext } from "@/features/schedule/runner"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { useT } from "@/i18n"
 import { getAccountId } from "@/lib/api/session"
-import { cooldown, lockNow, pinKey, setPin, unlock, useUnlocked } from "."
+import { cooldown, lockNow, pinKey, setPin, setThreadLocks, unlock, useUnlocked } from "."
 
 function PinForm({ account, create, onDone }: { account: string; create: boolean; onDone(): void }) {
   const t = useT()
@@ -62,22 +62,24 @@ export function UnlockDialog({ account, close, open }: { account: string; close(
 
 export default function PinSettings({ account }: { account: string }) {
   const t = useT()
-  const aui = useAui()
+  const threads = useContext(ScheduleContext)!
   const unlocked = useUnlocked()
   const [saved, setSaved] = useState(() => !!localStorage.getItem(pinKey(account)))
   const [confirm, setConfirm] = useState(false)
-  function clear() {
-    for (const { id } of aui.threads.getState().threadItems) {
-      const item = aui.threads.item({ id })
-      const custom = item.getState().custom
-      if (!custom?.locked) continue
-      const { locked: _locked, ...other } = custom
-      item.updateCustom(other)
-    }
-    localStorage.removeItem(pinKey(account))
-    lockNow()
-    setSaved(false)
-    setConfirm(false)
+  const [clearing, setClearing] = useState(false)
+  const [failed, fail] = useState(false)
+  async function clear() {
+    setClearing(true)
+    fail(false)
+    try {
+      await setThreadLocks(threads, Object.keys(threads.getState().threadItems), false)
+      localStorage.removeItem(pinKey(account))
+      lockNow()
+      setSaved(false)
+      setConfirm(false)
+    } catch {
+      fail(true)
+    } finally { setClearing(false) }
   }
   return <section className="grid gap-3 py-4">
     <h3 className="font-medium">{t("锁定对话")}</h3>
@@ -87,8 +89,9 @@ export default function PinSettings({ account }: { account: string }) {
         {unlocked && <Button variant="outline" onClick={lockNow}>{t("立即锁定")}</Button>}
         {confirm ? <>
           <p className="w-full">{t("确定清除 PIN 并解锁全部对话（包括已归档）？")}</p>
-          <Button variant="outline" onClick={() => setConfirm(false)}>{t("取消")}</Button>
-          <Button variant="destructive" onClick={clear}>{t("确认清除 PIN")}</Button>
+          {failed && <p role="alert">{t("设置保存失败，请检查本机存储权限和可用空间。")}</p>}
+          <Button variant="outline" disabled={clearing} onClick={() => setConfirm(false)}>{t("取消")}</Button>
+          <Button variant="destructive" disabled={clearing} onClick={clear}>{t("确认清除 PIN")}</Button>
         </> : <Button variant="outline" onClick={() => setConfirm(true)}>{t("清除 PIN 并解锁全部对话")}</Button>}
       </div>}
   </section>

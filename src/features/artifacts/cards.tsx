@@ -5,7 +5,7 @@ import { useOpenFile } from "@/components/layout/artifact-context"
 import { getAccountId } from "@/lib/api/session"
 import { useT } from "@/i18n"
 import { forThread, generation, listen, loadArtifact } from "./store"
-import { downloadDraft } from "./download"
+import { codeCredential, downloadDraft } from "./download"
 import { refOf, versionOf, type ArtifactRef } from "./types"
 
 export function ArtifactCards({ files, temporary, code, indexed }: { files: ArtifactRef[]; temporary?: boolean; code?: boolean; indexed?: boolean }) {
@@ -14,7 +14,7 @@ export function ArtifactCards({ files, temporary, code, indexed }: { files: Arti
   const threadId = useAuiState(s => s.threads.threadItems.find(i => i.id === s.threads.mainThreadId)?.remoteId ?? s.threads.mainThreadId)
   const account = getAccountId()
   const [updates, setUpdates] = useState<ArtifactRef[]>([])
-  const [failed, setFailed] = useState<ArtifactRef>()
+  const [failed, setFailed] = useState<ArtifactRef | typeof codeCredential>()
   const generationId = useSyncExternalStore(listen, generation)
   useEffect(() => {
     if (!account || indexed) return
@@ -31,7 +31,7 @@ export function ArtifactCards({ files, temporary, code, indexed }: { files: Arti
       const text = data.review ? (await import("./code/changes")).chosenText(data) : versionOf(data, file.version).text
       await downloadDraft(data, text)
       setFailed(undefined)
-    } catch { setFailed(file) }
+    } catch (error) { setFailed(error instanceof Error && error.message === codeCredential ? codeCredential : file) }
   }
   return <div className="flex flex-wrap gap-2">
     {files.map(ref => {
@@ -40,7 +40,7 @@ export function ArtifactCards({ files, temporary, code, indexed }: { files: Arti
       return <ArtifactCard key={ref.id} title={file.name} meta={code ? t("查看文件修改") : kind + " · " + t("版本 {n}", { n: file.version })}
         onOpen={() => open({ threadId, file })} onDownload={() => download(file)} />
     })}
-    {failed && <p role="alert" className="text-destructive text-sm">{t("下载失败，请重试。")}
+    {failed === codeCredential ? <p role="alert" className="text-destructive text-sm">{t(codeCredential)}</p> : failed && <p role="alert" className="text-destructive text-sm">{t("下载失败，请重试。")}
       <button type="button" className="underline" onClick={() => download(failed)}>{t("重试")}</button></p>}
   </div>
 }

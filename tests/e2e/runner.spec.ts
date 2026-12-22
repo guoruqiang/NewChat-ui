@@ -239,6 +239,21 @@ test("仅完整正文支持的代码围栏提供按钮，提问和思考过程�
 })
 
 test("Python 和 JS 的独立 Worker 均不能获取页面存储、联网或伪造结果", async ({ page, api, baseURL }) => {
+  await page.addInitScript(() => {
+    if (window === top) {
+      window.addEventListener("message", ({ data }) => {
+        if (data?.checkWorker) document.documentElement.dataset.workers = (document.documentElement.dataset.workers ?? "") + data.checkWorker
+      })
+    } else if (location.pathname === "/runner.html") {
+      Worker.prototype.postMessage = new Proxy(Worker.prototype.postMessage, {
+        apply(target, worker, args) {
+          const payload = JSON.stringify(args[0])
+          parent.postMessage({ checkWorker: /sk-browser-|authorization|apiKey/i.test(payload) ? "X" : "O" }, "*")
+          return Reflect.apply(target, worker, args)
+        },
+      })
+    }
+  })
   await setup(page, 1280, "light", "")
   const remote = "https://runner-probe.example.test/remote"
   const local = baseURL + "/runner-probe"
@@ -295,6 +310,7 @@ raise SystemExit(7)
   await expect(py).toContainText("退出码 7", { timeout: 10000 })
   await expect(py.locator("[data-stream=stdout]")).toHaveText("http disabled\nfetch disabled\nstorage disabled\nFalse False False")
   expect(workers).toHaveLength(2)
+  await expect(page.locator("html")).toHaveAttribute("data-workers", "OO")
   for (const url of workers) {
     expect(url).toMatch(/^data:text\/javascript,/)
     expect(decodeURIComponent(url)).not.toMatch(/sk-browser-test|runner-only-marker|fake-success|keyval-store|http disabled/)
@@ -628,3 +644,77 @@ test.describe("运行模块离线", () => {
     expect(result).toMatchObject({ stdout: "", stderr: "", exitCode: null, reason: "timeout" })
   })
 })
+
+for (const protocol of ["responses", "chat"] as const) {
+  test(protocol + " 答复收窄范围时不能执行同批带有项目原文的代码，新一轮仍可运行", async ({ page }) => {
+    const requests: string[] = []
+    const replies = [[call("request_user_input", "q", { scope: "question", question: "请确认范围" }),
+      call("run_code", "restricted", { language: "js", code: "console.log('项目秘密材料')" })],
+      [call("run_code", "allowed", { language: "js", code: "console.log(7 * 13)" })], "按附件核对完毕"]
+    await page.route(protocol === "responses" ? responses : completions, route => {
+      requests.push(route.request().postData()!)
+      return route.fulfill(turn(protocol, replies.shift()!))
+    })
+    await setup(page, 1280, "light", "")
+    if (protocol === "chat") await useCompletions(page)
+    await button(page, "新建项目").click()
+    await page.getByLabel("项目名称").fill("范围测试")
+    await page.getByLabel("项目指令").fill("项目秘密材料")
+    await button(page, "创建项目").click()
+    await expect(page.getByRole("heading", { name: "范围测试" })).toBeVisible()
+    await page.getByRole("combobox", { name: /当前模型/ }).click()
+    await page.getByRole("radio", { name: "中", exact: true }).click()
+    await page.keyboard.press("Escape")
+    await pick(page, ["材料.txt", "保留本次附件"])
+    await ask(page, "检查")
+    await page.getByLabel("你的答复").fill("只采用附件")
+    await button(page, "提交答复").click()
+    await waitForSavedReply(page, "按附件核对完毕")
+    expect(requests).toHaveLength(3)
+    expect(requests[0]).toContain("项目秘密材料")
+    for (const body of requests.slice(1)) {
+      expect(body).not.toContain("项目秘密材料")
+      expect(body).toContain("保留本次附件")
+    }
+    expect(requests[2]).toContain("91")
+    await page.locator("[data-slot=run-activity] button").first().click()
+    await expect(terminal(page)).toHaveCount(1)
+    await expect(terminal(page)).toContainText("91")
+  })
+}
+
+for (const explicit of [true, false]) {
+  test((explicit ? "显式编程" : "单次编程草稿") + " 关闭本机工具后结果续问不追加失败消息", async ({ page, api }) => {
+    await setup(page, 1280, "light", "")
+    api.reply = block("js", "console.log(97)")
+    await ask(page, "示例")
+    await button(runners(page), "运行").click()
+    await expect(terminal(page)).toContainText("97")
+    const input = page.locator("[data-chat-input]")
+    if (explicit) await (await openComposerMenu(page)).getByRole("menuitemcheckbox", { name: "编程" }).click()
+    else {
+      await input.fill("/code")
+      await page.getByRole("option", { name: /编程/ }).click()
+    }
+    await input.fill("下一轮草稿")
+    await (await openComposerMenu(page)).getByRole("menuitem", { name: "对话设置" }).click()
+    const settings = await selectCategory(page, "模型")
+    await button(settings, "编辑模型 " + site.defaultModel).click()
+    await settings.getByRole("switch", { name: "本机工具调用" }).click()
+    await button(settings, "保存模型").click()
+    await button(settings, "关闭").click()
+    api.reply = "仅文字续问"
+    await button(runners(page), "交给模型继续").click()
+    if (explicit) {
+      await expect(runners(page).getByRole("alert")).toHaveText("当前模型不支持任务工具，请切换模型或返回聊天。")
+      await expect(page.locator('[data-role="user"]')).toHaveCount(1)
+      expect(api.chats).toHaveLength(1)
+    } else {
+      await waitForSavedReply(page, api.reply)
+      expect(api.chats).toHaveLength(2)
+      expect(api.chats[1]).not.toMatch(/下一轮草稿|update_plan|run_code/)
+    }
+    await expect(input).toHaveValue("下一轮草稿")
+    await expect(button(page, "返回聊天")).toHaveText("编程")
+  })
+}

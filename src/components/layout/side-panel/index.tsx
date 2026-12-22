@@ -13,6 +13,7 @@ import { expireSession } from "@/features/auth/auth-store"
 import { branchText } from "@/features/export/use-export-markdown"
 import { localLabel, useT } from "@/i18n"
 import { limitMessage } from "@/i18n/files"
+import { activity } from "@/i18n/notices"
 import { serverDetail } from "@/lib/api/errors"
 import { getSession } from "@/lib/api/session"
 import { useFeature } from "@/lib/chat-options"
@@ -187,7 +188,7 @@ function AgentRow({ agent, active }: { agent: Row; active: boolean }) {
         <span className="flex-1 truncate text-[13.5px]">{agent.task}</span>
         <span className={cn(mono, "text-muted-foreground")}>{t(phases[agent.phase])}</span>
       </summary>
-      {agent.error && <p className="text-destructive mt-2 text-xs">{agent.error}</p>}
+      {agent.error && <p className="text-destructive mt-2 text-xs">{activity(agent.error)}</p>}
       {open && child && <div className="mt-3 space-y-2"><ReadonlyThreadProvider messages={child.messages}>
         <ThreadPrimitive.Messages>{() => <NestedMessage />}</ThreadPrimitive.Messages>
       </ReadonlyThreadProvider></div>}

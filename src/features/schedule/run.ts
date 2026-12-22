@@ -28,16 +28,18 @@ export async function mountThread(threads: ThreadListRuntime, threadId: string) 
 async function append(account: string, threads: ThreadListRuntime, scheduled: Schedule, manual: boolean, sent: () => void) {
   const session = getSession()
   if (session?.accountId !== account || !ownsSavedKey(session) || !featureEnabled("schedule")) return
-  const stored = await createChatStorage(account).fetch(scheduled.threadId)
-  if (stored.custom?.locked) return
+  const storage = createChatStorage(account)
+  if ((await storage.fetch(scheduled.threadId)).custom?.locked) return
   const thread = await mountThread(threads, scheduled.threadId)
   if (!thread || thread.getState().isRunning) return
   // 更新最后消息时间时会写回整个 custom，先同步其他标签改动的项目、模式和置顶等信息。
   const { threadId, metadata: { custom } } = thread.getState()
+  const repo = await histories.get(threadId)?.load()
+  const stored = await storage.fetch(scheduled.threadId)
+  if (stored.custom?.locked || thread.getState().isRunning || session !== getSession()) return
   if (JSON.stringify(custom) !== JSON.stringify(stored.custom)) {
     await threads.getItemById(threadId).updateCustom(stored.custom)
   }
-  const repo = await histories.get(threadId)?.load()
   if (!repo?.messages.length || session !== getSession() || !ownsSavedKey(session) || !featureEnabled("schedule")) return
   const { isRunning, metadata, messages } = thread.getState()
   if (isRunning || metadata.custom?.locked || !messages.length) return
@@ -47,10 +49,14 @@ async function append(account: string, threads: ThreadListRuntime, scheduled: Sc
     !manual && (item.paused || nextTime(item) > Date.now())) return
   const model = modelCatalog(session).snapshot().models.find(m => m.id === item.model)
   const effort = modelEffort(model, item.effort)?.id ?? ""
-  const mode = runMode(stored.custom?.mode, model?.tools === false ? "" : effort)
-  // 手动切换分支不会改写存储中的 head，只有本地缺少最新消息才需要导入。
+  const mode = runMode(stored.custom?.mode, effort, model)
+  // 同一回复编号可能从检查点更新为完整内容。手动选择的其他分支仍然保留。
   const head = repo.headId ?? repo.messages.at(-1)?.message.id
-  if (messages.at(-1)?.id !== head && !thread.export().messages.some(m => m.message.id === head)) thread.import(repo)
+  const last = messages.at(-1)!
+  const changed = last.id === head
+    ? JSON.stringify(last.content) !== JSON.stringify(repo.messages.find(m => m.message.id === head)?.message.content)
+    : !thread.export().messages.some(m => m.message.id === head)
+  if (changed) thread.import(repo)
   item.lastRun = Date.now()
   saveSchedules(account, list)
   await new Promise<void>(resolve => {

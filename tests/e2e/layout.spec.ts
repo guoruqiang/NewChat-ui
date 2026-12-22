@@ -1913,3 +1913,26 @@ test("320 像素宽时输入区保留可输入的宽度，占位文字一行，�
     expect(Math.abs(offset + height * 0.08)).toBeLessThanOrEqual(2)
   }
 })
+
+test("390 宽滚动到首条提问操作时，复制和编辑不被右上角按钮遮挡", async ({ page, api }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(home)
+  api.reply = "回答段落。\n\n".repeat(45) + "结束"
+  const input = page.locator("[data-chat-input]")
+  await input.fill("核对布局")
+  await input.press("Enter")
+  await waitForSavedReply(page, api.reply)
+  const user = page.locator("[data-role=user]")
+  const edit = user.getByRole("button", { name: "编辑", exact: true })
+  await edit.evaluate(button => button.scrollIntoView({ block: "start" }))
+  await page.screenshot({ path: "test-results/BF/top-controls.png", animations: "disabled" })
+  for (const name of ["复制", "编辑"]) {
+    const button = user.getByRole("button", { name, exact: true })
+    expect(await button.evaluate(button => {
+      const rect = button.getBoundingClientRect()
+      return button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
+    })).toBe(true)
+  }
+  await edit.click()
+  await expect(page.getByRole("textbox", { name: "编辑问题" })).toHaveValue("核对布局")
+})

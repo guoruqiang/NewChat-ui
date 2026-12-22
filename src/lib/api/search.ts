@@ -1,5 +1,6 @@
 import { ApiError, type ChatRequest } from "@/lib/types"
 import { emptyResultError, readToolPayload } from "./errors"
+import { credentialName, credentialUrl, redactCredentials } from "@/runtime/tasks/redact"
 
 // 只实现 Codex 的查询、打开、查找。部分模型保留了 web.run 并校验完整参数，客户端用普通函数名。
 const ref = { type: "string", description: "上次结果的引用编号，或完整的 HTTP/HTTPS 网址" }
@@ -78,11 +79,11 @@ export function searchBody({ model, searchInput }: ChatRequest, id: string, comm
   return { id, model, commands, settings: { external_web_access: true }, input: input?.length ? input : undefined }
 }
 
-export function sourceLink(value: unknown, title?: unknown) {
+export function sourceLink(value: unknown, title?: unknown, key?: string) {
   if (!nonblank(value) || !/^https?:\/\//i.test(value) || !URL.canParse(value)) return
   const url = new URL(value)
-  if (url.username || url.password) return
-  return { url: url.href, title: nonblank(title) ? title.trim() : url.host }
+  if (url.username || url.password || credentialUrl(value, key) || [...url.searchParams.keys()].some(name => credentialName.test(name))) return
+  return { url: url.href, title: nonblank(title) ? redactCredentials(title.trim(), key) : url.host }
 }
 
 export async function readSearch(res: Response) {
