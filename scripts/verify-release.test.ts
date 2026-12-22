@@ -15,6 +15,8 @@ const required = [
   "D:/app/src/features/share/offline.ts", "D:/app/src/features/usage/settings.tsx",
   "D:/app/src/features/schedule/run.ts", "D:/app/src/features/schedule/settings.tsx",
   "D:/app/src/features/runner/run.ts", "D:/app/src/features/runner/worker.ts",
+  "D:/app/src/features/auth/oauth-exchange.ts", "D:/app/src/features/auth/oauth-probe.ts",
+  "D:/app/src/features/attachments/text.ts", "D:/app/src/features/attachments/image.ts",
   ...["generate", "package", "word", "presentation", "workbook"].map(part => `D:/app/src/features/artifacts/office/${part}.ts`),
 ]
 const lazy = { fileName: "on-demand.js", moduleIds: required }

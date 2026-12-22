@@ -5,7 +5,7 @@ import { clearChatStorage } from "@/lib/storage"
 import { ApiError, type AuthStore, type Session } from "@/lib/types"
 import { isApiKey, parseHash } from "./parse-hash"
 import { authorizationUrl, authorizePreset, clearPendingOAuth, exchangeOAuthCode, setBalanceAccess, transferBalanceAccess, type BalanceAccess } from "./oauth"
-import { chooseOAuthKey, fingerprint, forgetOAuthKeys, HistoryMigrationError, restoreOAuthKeys, storeCredentials, verifyOAuthSwitch } from "./oauth-keys"
+import { fingerprint, forgetOAuthKeys, HistoryMigrationError, restoreOAuthKeys, storeCredentials } from "./oauth-keys"
 import { restoreOAuthProfile, saveOAuthProfile } from "./oauth-profile"
 import { anySignal } from "@/lib/compat"
 
@@ -124,6 +124,8 @@ async function verifyAndSave(
   }
   let candidate: Session
   if ("keys" in login) {
+    const { chooseOAuthKey } = await import("./oauth-probe")
+    checkCurrent()
     candidate = await chooseOAuthKey(login.keys, login.profile, signal, checkCurrent)
     setBalanceAccess(candidate, login.balanceAccess)
   } else {
@@ -147,6 +149,7 @@ export async function switchOAuthKey(current: Session, index: number, signal: Ab
     throw new Error("登录状态已变更")
   }
   const version = beginLogin()
+  const { verifyOAuthSwitch } = await import("./oauth-probe")
   const next = await verifyOAuthSwitch(current, index, anySignal([signal, AbortSignal.timeout(15_000)]))
   signal.throwIfAborted()
   if (version !== loginVersion || session !== current || site !== currentSite ||

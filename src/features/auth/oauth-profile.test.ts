@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest"
 import { mockIssuer } from "@/test/oauth"
-import { fetchOAuthProfile } from "./oauth-profile"
+import { fetchOAuthProfile } from "./oauth-exchange"
 
 const oauth = { base: "https://auth.example.test/new", clientId: "browser", redirectUri: location.origin + "/oauth/callback" }
 const { jwks, issue } = mockIssuer(oauth.base, oauth.clientId)

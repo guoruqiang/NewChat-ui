@@ -7,7 +7,8 @@ import { chatStore, clearChatStorage, prefixFor } from "@/lib/storage"
 import { testConfig } from "@/test/site"
 import { authStore, completeOAuth, expireSession, getAuthNotice, signInWithApiKey, switchOAuthKey } from "./auth-store"
 import { authorizationUrl } from "./oauth"
-import { fingerprint, loadKeySummaries, oauthKeyOptions, rememberOAuthKeys } from "./oauth-keys"
+import { fingerprint, oauthKeyOptions, rememberOAuthKeys } from "./oauth-keys"
+import { loadKeySummaries } from "./oauth-probe"
 
 const oauthBase = "https://auth.example.test/new"
 const config = { ...testConfig, oauthBase, oauthEnabled: true, oauthClientId: "picker" }
@@ -219,14 +220,15 @@ test("旧记录损坏时整个迁移回滚，修复后可重新登录", async ()
 test("切换期间其他标签页撤销持久保存，迟到的响应不能重新保存密钥", async () => {
   const current = await login()
   rememberOAuthKeys(current, true)
-  let finish!: (value: Response) => void
+  let finish: ((value: Response) => void) | undefined
   vi.stubGlobal("fetch", () => new Promise<Response>(resolve => { finish = resolve }))
   const pending = switchOAuthKey(current, 0, signal)
+  await vi.waitFor(() => expect(finish).toBeDefined())
   const name = `new-api-chat:${site.apiBase}:oauthKeys`
   const saved = JSON.parse(localStorage.getItem(name)!)
   delete saved.keys
   localStorage.setItem(name, JSON.stringify(saved))
-  finish(Response.json({ data: [{ id: "deepseek-chat" }] }))
+  finish!(Response.json({ data: [{ id: "deepseek-chat" }] }))
   await expect(pending).rejects.toThrow("登录状态已变更")
   expect(authStore.getSession()).toBe(current)
   expect(JSON.stringify(localStorage)).not.toContain(mixed)

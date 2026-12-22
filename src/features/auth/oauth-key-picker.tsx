@@ -10,7 +10,8 @@ import { Switch } from "@/components/ui/switch"
 import type { Session } from "@/lib/types"
 import { failureMessage } from "./key-error"
 import { redirectToOAuth, switchOAuthKey } from "./auth-store"
-import { loadKeySummaries, oauthKeyOptions, rememberOAuthKeys } from "./oauth-keys"
+import { oauthKeyOptions, rememberOAuthKeys } from "./oauth-keys"
+import { loadKeySummaries } from "./oauth-probe"
 
 export function OAuthKeyPicker({ session, busy }: { session: Session; busy: boolean }) {
   const t = useT()

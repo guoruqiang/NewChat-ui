@@ -67,6 +67,8 @@ const features = [
   "features/share/offline.ts", "features/usage/settings.tsx",
   "features/schedule/run.ts", "features/schedule/settings.tsx",
   "features/runner/run.ts", "features/runner/worker.ts",
+  "features/auth/oauth-exchange.ts", "features/auth/oauth-probe.ts",
+  "features/attachments/text.ts", "features/attachments/image.ts",
   ...["generate", "package", "word", "presentation", "workbook"].map(part => "features/artifacts/office/" + part + ".ts"),
 ]
 

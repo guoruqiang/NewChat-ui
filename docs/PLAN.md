@@ -92,6 +92,7 @@ F 通用化（1 个 AI）  站点配置、独立部署、界面和文档
 | BH | 生成中断后保留回答、旧版浏览器兼容 | BF | Claude | 待合并 |
 | BI | 手机模型选择移到顶部 | BH | Claude | 待合并 |
 | BJ | 新建文档、Safari 运行代码与键盘遮挡 | BI | Claude | 待合并 |
+| BK | 修复镜像构建的首屏体积超限 | BJ | Claude | 待合并 |
 
 T0 到 Q 已合并进 `main`。
 
@@ -327,6 +328,12 @@ T0 到 Q 已合并进 `main`。
 - **独占路径**　`src/runtime/tasks/agent-tools.ts`、`src/runtime/tasks/files.ts` 的新建分支、`src/features/runner/worker.ts`、`public/runner.html` 及两处部署策略、`src/app/visual-viewport.ts` 及其接线、相关测试、部署指南对应条目、本任务卡和交接说明。
 - **目标**　修复 `5bc1ee1` 实测报告中的三项问题：真实模型新建文档被拒绝、Safari 不能运行 Python 和 JavaScript、切回前台后键盘工具条盖住发送按钮。
 - **验收**　真实模型用两种协议均能新建文档。iPhone 模拟器的 Safari 能运行两种语言，联网与本机存储仍不可用。键盘展开时切后台再返回，草稿保留，再次输入时发送按钮不被遮挡。通过 `npm run check` 和 `npm run test:browser`。
+
+### BK 修复镜像构建的首屏体积超限
+
+- **独占路径**　`src/features/auth/` 的授权换码与密钥检查、`src/features/attachments/` 的文字解码与图片压缩、`scripts/verify-build.ts`、相关测试、本任务卡和交接说明。
+- **目标**　镜像使用的 Node 24 下首屏体积不超过 450 kB，不放宽上限，登录和附件行为不变。
+- **验收**　在 Node 24.24.0 下通过 `npm run check`，只用 `Dockerfile` 复制的文件可以构建并启动。
 
 ## 5. 发布前核对
 

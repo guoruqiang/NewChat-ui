@@ -11,7 +11,6 @@ import type { FileEntry } from "@/lib/files"
 import { getAccountId } from "@/lib/api/session"
 import { site } from "@/config/site"
 import { onHistoryRemoval } from "@/lib/storage"
-import { compressImage } from "./image"
 import { AttachmentError, base64Size, countCharacters, emptyPdf, limitText, pdfLimitReason, percentage, requestLimit,
   textLimit, type DocumentInfo, type DocumentResult } from "./limits"
 import { noImages, supportsImages, supportsPdf } from "./models"
@@ -120,7 +119,7 @@ export async function readDocument(file: File, signal: AbortSignal, vision = fal
     return readPdf(file, signal, vision, direct)
   }
   const word = file.type === wordType || /\.docx$/i.test(file.name)
-  const decoded = word ? undefined : await documentText(file)
+  const decoded = word ? undefined : await (await import("./text")).documentText(file)
   const body = decoded?.body ?? await (await import("./docx")).readDocx(file)
   signal.throwIfAborted()
   if (!body.trim()) throw new AttachmentError("没有提取到文字，请选择有文字的文件。")
@@ -128,35 +127,6 @@ export async function readDocument(file: File, signal: AbortSignal, vision = fal
   const percent = characters <= textLimit() ? undefined : decoded
     ? percentage(decoded.prefixBytes(), file.size) : percentage(textLimit(), characters)
   return { text: limitText(body), info: { characters, percent } }
-}
-
-async function documentText(file: File) {
-  const bytes = new Uint8Array(await file.slice(0, (textLimit() + 1) * 4 + 3).arrayBuffer())
-  const options = { stream: bytes.length < file.size }
-  const little = bytes[0] === 0xff && bytes[1] === 0xfe
-  const big = bytes[0] === 0xfe && bytes[1] === 0xff
-  let encoding = little ? "utf-16le" : big ? "utf-16be" : "utf-8"
-  let body: string
-  try { body = new TextDecoder(encoding, { fatal: !little && !big }).decode(bytes, options) }
-  catch {
-    encoding = "gb18030"
-    body = new TextDecoder(encoding).decode(bytes, options)
-  }
-  function prefixBytes() {
-    // 备读的字节不计入比例。GB18030 的双字节和四字节编码不能用 UTF-8 反推。
-    if (encoding === "gb18030") {
-      let end = 0
-      for (let n = 0, limit = textLimit(); n < limit && end < bytes.length; n++) {
-        end += bytes[end] < 0x81 ? 1 : bytes[end + 1] >= 0x30 && bytes[end + 1] <= 0x39 ? 4 : 2
-      }
-      return Math.min(end, bytes.length)
-    }
-    const prefix = Array.from(body).slice(0, textLimit()).join("")
-    if (little || big) return prefix.length * 2 + 2
-    const bom = bytes[0] === 239 && bytes[1] === 187 && bytes[2] === 191
-    return new TextEncoder().encode(prefix).length + (bom ? 3 : 0)
-  }
-  return { body, prefixBytes }
 }
 
 function prepareFiles(
@@ -266,7 +236,7 @@ export function createAttachmentAdapter(modelName: () => string | undefined): At
   }, modelName)
   const image = prepareFiles(imageTypes, images, async (file, signal) => {
     if (!supportsImages(modelName())) throw new AttachmentError(noImages)
-    return { file: await compressImage(file, signal) }
+    return { file: await (await import("./image")).compressImage(file, signal) }
   }, modelName)
   const composite = new CompositeAttachmentAdapter([image, text])
   return {
