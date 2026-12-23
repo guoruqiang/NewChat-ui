@@ -347,7 +347,7 @@ export interface ChatSettings {
 
 模型目录按账号在 localStorage 中保留全部可对话模型。选择器和模型管理共用过滤设置，默认隐藏 GPT-6.0 以下的版本、`codex-auto-review` 和 `gpt-reserve` 系列。选中模型被过滤后优先选择可见的站点默认模型，其次选择第一个已启用的可见模型。已启用的模型全部被过滤时，提供一键取消过滤的入口。
 
-本机存储：`createLocalStorageAdapter` 的 `prefix` 用 `new-api-chat:<accountId>:`，换账号看不到别人的记录。读写函数用 `idb-keyval`（存进 IndexedDB），不要用 localStorage，带图片的对话会超过它的容量上限。
+本机存储：`createLocalStorageAdapter` 的 `prefix` 用 `new-api-chat:<accountId>:`，换账号看不到别人的记录。读写函数用 `idb-keyval`（存进 IndexedDB），不要用 localStorage，带图片的对话会超过它的容量上限。首次保存对话、保存文件或导入备份时调用 `navigator.storage.persist()`，请浏览器不要自动清理，每次打开页面最多申请一次。浏览器可以拒绝，拒绝后照常保存。
 
 ## 8. 安全与数据
 

@@ -21,6 +21,14 @@ export function onHistoryRemoval(account: string, thread: string | undefined, ca
   }
 }
 
+// 请浏览器不要在空间不足时自动清理本机记录。浏览器可能先拒绝、以后再同意，所以每次打开页面都申请一次。
+let requested = false
+export async function requestPersistence() {
+  if (requested) return
+  requested = true
+  try { await navigator.storage?.persist?.() } catch { /* 拒绝持久化时继续使用普通存储。 */ }
+}
+
 async function write(key: string, value?: string) {
   const match = /^new-api-chat:([^:]+):messages:(.+)$/.exec(key)
   try {
@@ -39,8 +47,10 @@ async function write(key: string, value?: string) {
     historyErrors.dispatchEvent(new Event("error"))
     throw error
   }
+  if (!match || value === undefined) return
+  void requestPersistence()
   // 清理失败只会留下一份被会话覆盖的旧存档，不影响本次写入。
-  if (match && value !== undefined) await settleReplyDraft(match[1], match[2], value).catch(() => {})
+  await settleReplyDraft(match[1], match[2], value).catch(() => {})
 }
 
 export const storage: AsyncStorageLike = {

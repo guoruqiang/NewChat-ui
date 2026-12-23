@@ -126,6 +126,25 @@ test("PDF 原件刷新后字节一致，拒绝持久化仍可下载，删除对�
   await expect.poll(async () => (await stored(page)).blobs).toEqual([])
 })
 
+test("只聊天不上传文件也申请持久化，临时聊天不申请", async ({ page }) => {
+  await page.addInitScript(() => {
+    navigator.storage.persist = async () => {
+      sessionStorage.setItem("申请次数", String(Number(sessionStorage.getItem("申请次数")) + 1))
+      return true
+    }
+  })
+  const requests = () => page.evaluate(() => sessionStorage.getItem("申请次数"))
+  await start(page)
+  await page.getByRole("button", { name: "临时聊天", exact: true }).click()
+  await send(page, "不保存的问题")
+  expect(await requests()).toBeNull()
+  await page.getByRole("button", { name: "退出临时聊天", exact: true }).click()
+  await send(page, "只聊天")
+  await expect.poll(requests).toBe("1")
+  await send(page, "再问一句")
+  expect(await requests()).toBe("1")
+})
+
 test("项目与对话共用原件，删除对话后项目仍能下载，删除项目才释放", async ({ page }) => {
   await start(page)
   await upload(page, sample)

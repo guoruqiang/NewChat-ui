@@ -5,7 +5,7 @@ import { getSession } from "@/lib/api/session"
 import { readTask } from "./task-record"
 import { redactCredentials } from "@/runtime/tasks/redact"
 import { promisifyRequest } from "idb-keyval"
-import { createChatStorage, memoryChanges, prefixFor, readMessages } from "@/lib/storage"
+import { createChatStorage, memoryChanges, prefixFor, readMessages, requestPersistence } from "@/lib/storage"
 import { projectKey, readProjects, refreshProjects, type Project } from "@/lib/projects"
 import { checkSize, FileProblem, identify, listOriginals, readOriginal, storageError, withFiles, type Original } from "@/lib/files"
 import { fileOptions, originalIssue } from "./file-options"
@@ -369,6 +369,7 @@ async function restore(accountId: string, text: string) {
     if (error instanceof FileProblem || error instanceof BackupFormatError) throw error
     throw new FileProblem(storageError)
   })
+  void requestPersistence()
   if (pages.length) pageChanges.dispatchEvent(new Event(accountId))
   if (memories.length) memoryChanges.dispatchEvent(new Event(accountId))
   refreshProjects(accountId)

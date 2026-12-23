@@ -8,7 +8,7 @@ import { get, promisifyRequest } from "idb-keyval"
 import { site } from "@/config/site"
 import { getAccountId } from "./api/session"
 import { loadScans, storeScans } from "@/features/attachments/scans"
-import { chatStore, createChatStorage, onHistoryRemoval, prefixFor, readMessages } from "./storage"
+import { chatStore, createChatStorage, onHistoryRemoval, prefixFor, readMessages, requestPersistence } from "./storage"
 
 export type Original = {
   name: string
@@ -180,13 +180,6 @@ export async function prepareOriginal(account: string, file: File, pending: Orig
     used += item.size
   }
   return original
-}
-
-let requested = false
-async function requestPersistence() {
-  if (requested) return
-  requested = true
-  try { await navigator.storage?.persist?.() } catch { /* 拒绝持久化时继续使用普通存储。 */ }
 }
 
 class Directory {
