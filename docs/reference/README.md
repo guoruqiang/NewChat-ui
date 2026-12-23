@@ -1,6 +1,10 @@
 # 参考代码
 
-这三个文件来自开工前的试验工程，通过了类型检查、单元测试和打包。它们**不参与构建**，T0 直接拿去用。
+这些文件都单独跑通过，**不参与构建**，由对应的任务卡拿去用。
+
+## 开工前的试验工程
+
+前三个文件通过了类型检查、单元测试和打包，T0 直接拿去用。
 
 | 文件 | 内容 |
 |---|---|
@@ -17,3 +21,14 @@
 测试文件名故意不带 `.test.`，免得被当成正式测试。搬进 `src/` 时改名为 `*.test.tsx`。
 
 试验时的版本：`@assistant-ui/react` 0.15.42、`assistant-stream` 0.3.62、React 19.3、Vite 8.4、Vitest 5.1。
+
+## 图片中继原型
+
+供 v0.4.0 的 BV 使用，方案见 [DEV-v0.4.0.md](../DEV-v0.4.0.md#bv-图片中继)。只请求过本机的模拟接口，没有在项目镜像和真实渠道中运行。
+
+| 文件 | 搬到 | 内容 |
+|---|---|---|
+| `verified-image-relay.ts` | `scripts/image-relay.ts` | 中继服务，只用 Node 自带模块 |
+| `verified-image-relay-client.ts` | `src/lib/api/relay.ts` | 浏览器端的提交、取回、重连和确认删除 |
+| `verified-image-relay-start.mjs` | `deploy/start.mjs` | 开启中继时的容器入口 |
+| `verified-image-relay-test.ts` | `scripts/image-relay.test.ts` | 16 项测试，搬过去后改导入路径 |

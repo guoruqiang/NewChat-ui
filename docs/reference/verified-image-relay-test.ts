@@ -1,0 +1,223 @@
+import { createServer, request, type Server } from "node:http"
+import { randomBytes, randomUUID } from "node:crypto"
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest"
+import { createRelay, serveWithRelay } from "./verified-image-relay"
+import { timing, collectRelay, dropRelay, requestViaRelay, submitRelay } from "./verified-image-relay-client"
+
+const listen = (server: Server) => new Promise<string>(done => server.listen(0, "127.0.0.1", () => done("http://127.0.0.1:" + (server.address() as { port: number }).port)))
+const wait = (ms: number) => new Promise(done => setTimeout(done, ms))
+const picture = randomBytes(3 * 1024 * 1024)
+const real = globalThis.fetch
+let upstream = "", relay = "", calls: { url?: string; headers: Record<string, unknown>; body: Buffer }[] = [], delay = 200, status = 200, aborted = 0
+let offline = 0
+const servers: Server[] = []
+async function open(server: Server) { servers.push(server); return listen(server) }
+const options = { wait: 100, timeout: 900, keep: 700, body: 5 * 1024 * 1024, total: 9 * 1024 * 1024, perKey: 3 }
+let current: ReturnType<typeof createRelay>
+async function fresh(extra = {}) { const made = current = createRelay(upstream + "/prefix/", { ...options, ...extra }); return open(createServer((req, res) => { if (!made.handle(req, res)) res.writeHead(418).end() })) }
+beforeAll(async () => {
+  upstream = await open(createServer(async (req, res) => {
+    const chunks: Buffer[] = []
+    for await (const chunk of req) chunks.push(chunk as Buffer)
+    calls.push({ url: req.url, headers: req.headers, body: Buffer.concat(chunks) })
+    res.on("close", () => { if (!res.writableFinished) aborted++ })
+    await wait(delay)
+    if (!res.destroyed) res.writeHead(status, { "content-type": "application/json" }).end(status === 204 ? undefined : picture)
+  }))
+})
+beforeEach(async () => {
+  Object.assign(timing, { stall: 40_000, period: 300_000, patience: 1_200_000 })
+  relay = await fresh(); calls = []; delay = 200; status = 200; offline = 0; aborted = 0
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) => offline-- > 0 ? Promise.reject(new TypeError("Failed to fetch")) : real(relay + url, init))
+})
+afterAll(() => { servers.forEach(server => { server.closeAllConnections(); server.close() }) })
+const raw = (method: string, path: string, key = "Bearer k1", body?: BodyInit) => real(relay + "/relay/" + path, { method, headers: { authorization: key }, body })
+const signal = () => new AbortController().signal
+const path = "/v1/images/generations"
+const job = (id: string, abort = signal()) => ({ id, path, authorization: "Bearer k1", contentType: "application/json", body: "{\"prompt\":\"画\"}", signal: abort })
+
+test("取回、只请求一次、确认后删除", async () => {
+  const id = randomUUID()
+  expect(await submitRelay(job(id))).toBe(true)
+  expect(await submitRelay(job(id))).toBe(true)
+  const response = await collectRelay(id, "Bearer k1", signal())
+  expect(response?.status).toBe(200)
+  expect(Buffer.from(await response!.arrayBuffer()).equals(picture)).toBe(true)
+  expect(calls).toHaveLength(1)
+  expect(calls[0]).toMatchObject({ url: "/prefix" + path, headers: { authorization: "Bearer k1", "content-type": "application/json", "x-forwarded-for": expect.stringContaining("127.0.0.1") } })
+  expect(calls[0].body.toString()).toBe("{\"prompt\":\"画\"}")
+  expect((await raw("GET", id)).headers.get("x-relay")).toBe("done")
+  await dropRelay(id, "Bearer k1")
+  expect(await collectRelay(id, "Bearer k1", signal())).toBeUndefined()
+})
+test("断线重试后仍能取回", async () => {
+  relay = await fresh({ keep: 5000 })
+  const id = randomUUID()
+  offline = 1
+  expect(await submitRelay(job(id))).toBe(true)
+  offline = 1
+  expect((await collectRelay(id, "Bearer k1", signal()))?.status).toBe(200)
+  expect(calls).toHaveLength(1)
+})
+test("外层代理报 5xx 时用原编号确认，静态站点没有中继时改为直连", async () => {
+  relay = await fresh({ keep: 5000 })
+  const id = randomUUID()
+  let first = true
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const response = await real(relay + url, init)
+    if (!first) return response
+    first = false
+    return new Response("<html>", { status: 504 })
+  })
+  expect(await submitRelay(job(id))).toBe(true)
+  expect((await collectRelay(id, "Bearer k1", signal()))?.status).toBe(200)
+  expect(calls).toHaveLength(1)
+  for (const status of [200, 404, 405, 413]) {
+    vi.stubGlobal("fetch", async () => new Response("<html>", { status }))
+    expect(await submitRelay(job(randomUUID()))).toBe(false)
+  }
+})
+test("隔太久不再用原编号重新提交，避免过期后重复扣费", async () => {
+  timing.period = 500
+  const id = randomUUID()
+  let lost = true
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const response = await real(relay + url, init)
+    if (!lost) return response
+    lost = false
+    throw new TypeError("Failed to fetch")
+  })
+  await expect(submitRelay(job(id))).rejects.toThrow("Failed to fetch")
+  await wait(300)
+  expect(calls).toHaveLength(1)
+})
+test("换密钥取不到也删不掉", async () => {
+  const id = randomUUID()
+  await raw("POST", id + path, "Bearer k1", "{}")
+  for (const method of ["GET", "DELETE", "POST"]) expect((await raw(method, id + (method === "POST" ? path : ""), "Bearer k2")).status).toBe(404)
+  expect((await collectRelay(id, "Bearer k1", signal()))?.status).toBe(200)
+})
+test("错误状态原样返回", async () => {
+  const id = randomUUID(); status = 429
+  await raw("POST", id + path, "Bearer k1", "{}")
+  expect((await collectRelay(id, "Bearer k1", signal()))?.status).toBe(429)
+})
+test("生成超时返回 504，没人取到期删除", async () => {
+  const id = randomUUID(); delay = 3000
+  await raw("POST", id + path, "Bearer k1", "{}")
+  const response = await collectRelay(id, "Bearer k1", signal())
+  expect(response?.status).toBe(504)
+  expect(await response!.text()).toContain("超过 10 分钟")
+  await wait(options.keep + 100)
+  expect((await raw("GET", id)).headers.get("x-relay")).toBe("none")
+})
+test("停止时中断上游请求", async () => {
+  const id = randomUUID(); delay = 800
+  await raw("POST", id + path, "Bearer k1", "{}"); await wait(100)
+  expect((await raw("DELETE", id)).status).toBe(204); await wait(100)
+  expect(aborted).toBe(1)
+})
+test("过大、数量和内存上限都明确拒绝，不请求上游，占用能释放", async () => {
+  const id = randomUUID()
+  const large = await raw("POST", id + path, "Bearer k1", Buffer.alloc(6 * 1024 * 1024)).catch(() => undefined)
+  if (large) expect(large.headers.get("x-relay")).toBe("refused")
+  expect(calls).toHaveLength(0)
+  for (let round = 0; round < 4; round++) {
+    const ids = [randomUUID(), randomUUID()]
+    for (const one of ids) expect((await raw("POST", one + path, "Bearer k1", "{}")).status).toBe(202)
+    for (const one of ids) { expect((await collectRelay(one, "Bearer k1", signal()))?.status).toBe(200); await dropRelay(one, "Bearer k1") }
+  }
+  delay = 600
+  const ids = [randomUUID(), randomUUID(), randomUUID()]
+  for (const one of ids) await raw("POST", one + path, "Bearer k1", "{}")
+  expect(await submitRelay(job(randomUUID()))).toBe(false)
+  expect((await raw("POST", randomUUID() + path, "Bearer k3", "{}")).status).toBe(202)
+  await wait(delay + options.keep + 300)
+  expect(current.usage()).toEqual({ jobs: 0, bytes: 0 })
+})
+test("上传途中取消或断开，不请求上游，占用归零", async () => {
+  for (const way of ["DELETE", "断开"]) {
+    const id = randomUUID()
+    const { hostname, port } = new URL(relay)
+    const upload = request({ hostname, port, method: "POST", path: "/relay/" + id + path, headers: { authorization: "Bearer k1", "content-length": 2_000_000 } })
+    upload.on("error", () => {})
+    upload.write(Buffer.alloc(500_000)); await wait(80)
+    expect(current.usage()).toEqual({ jobs: 1, bytes: 500_000 })
+    if (way === "DELETE") { await raw("DELETE", id); upload.end(Buffer.alloc(1_500_000)) } else upload.destroy()
+    await wait(80)
+    expect(current.usage()).toEqual({ jobs: 0, bytes: 0 })
+  }
+  expect(calls).toHaveLength(0)
+})
+test("任务总数有上限，空响应也能取回", async () => {
+  relay = await fresh({ jobs: 1 }); status = 204
+  const id = randomUUID()
+  expect(await submitRelay(job(id))).toBe(true)
+  expect((await raw("POST", randomUUID() + path, "Bearer k2", "{}")).headers.get("x-relay")).toBe("refused")
+  expect((await collectRelay(id, "Bearer k1", signal()))?.status).toBe(204)
+})
+test("只接受两条图像路径和合法编号", async () => {
+  const id = randomUUID()
+  for (const bad of [id + "/v1/chat/completions", id + "/v1/images/generations/../../models", "x" + path, id + path + "?a=1"])
+    expect((await raw("POST", bad, "Bearer k1", "{}")).status).toBe(404)
+  expect((await real(relay + "/relay/" + id + path, { method: "POST", body: "{}" })).status).toBe(404)
+  expect((await real(relay + "/relayed")).status).toBe(418)
+  expect(calls).toHaveLength(0)
+})
+test("上游连不上返回 502", async () => {
+  const dead = createRelay("http://127.0.0.1:1", options)
+  relay = await open(createServer((req, res) => { dead.handle(req, res) }))
+  const id = randomUUID()
+  await raw("POST", id + path, "Bearer k1", "{}")
+  expect((await collectRelay(id, "Bearer k1", signal()))?.status).toBe(502)
+})
+test("其余地址转给静态服务，用户停止时立即结束等待", async () => {
+  const site = await open(createServer((req, res) => res.writeHead(200, { "x-path": req.url }).end("page")))
+  const front = serveWithRelay(upstream, site, 0, options) as Server
+  servers.push(front); await new Promise(done => front.once("listening", done))
+  const root = "http://127.0.0.1:" + (front.address() as { port: number }).port
+  const page = await real(root + "/config.json?x=1")
+  expect([page.status, page.headers.get("x-path"), await page.text()]).toEqual([200, "/config.json?x=1", "page"])
+  relay = root
+  const id = randomUUID(), controller = new AbortController(); delay = 800
+  await raw("POST", id + path, "Bearer k1", "{}")
+  setTimeout(() => controller.abort(), 50)
+  await expect(collectRelay(id, "Bearer k1", controller.signal)).rejects.toMatchObject({ name: "AbortError" })
+})
+test("连接失效时自动换新连接，持续断线到时限才报错", async () => {
+  relay = await fresh({ keep: 5000 }); timing.stall = 400
+  const id = randomUUID()
+  await raw("POST", id + path, "Bearer k1", "{}")
+  // 第一次始终没有响应，第二次传到一半停住。
+  const silent = await open(createServer(() => {}))
+  const half = await open(createServer((_req, res) => { res.writeHead(200, { "x-relay": "done", "x-relay-status": "200", "content-length": 9 }); res.write("half") }))
+  let turn = 0
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) => real([silent, half][turn++] ?? relay + url, init))
+  const response = await collectRelay(id, "Bearer k1", signal())
+  expect(Buffer.from(await response!.arrayBuffer()).equals(picture)).toBe(true)
+  expect([turn, calls.length]).toEqual([3, 1])
+  timing.patience = 500
+  vi.stubGlobal("fetch", async () => { throw new TypeError("Failed to fetch") })
+  await expect(collectRelay(id, "Bearer k1", signal())).rejects.toThrow("Failed to fetch")
+})
+test("提交结果不明时先查询再决定，停止时取消上游", async () => {
+  relay = await fresh({ keep: 15_000 })
+  let sent = 0
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const response = await real(relay + url, init)
+    if (init.method !== "POST" || sent++ > 3) return response
+    throw new TypeError("Failed to fetch")
+  })
+  const id = randomUUID()
+  expect((await requestViaRelay(job(id)))?.status).toBe(200)
+  expect([calls.length, sent]).toEqual([1, 4])
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) => real(relay + url, init))
+  delay = 800
+  const controller = new AbortController()
+  setTimeout(() => controller.abort(), 100)
+  await expect(requestViaRelay(job(randomUUID(), controller.signal))).rejects.toMatchObject({ name: "AbortError" })
+  await wait(150)
+  expect(aborted).toBe(1)
+  vi.stubGlobal("fetch", async () => new Response("<html>", { status: 200 }))
+  expect(await requestViaRelay(job(randomUUID()))).toBeUndefined()
+}, 20_000)

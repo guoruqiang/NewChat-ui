@@ -16,7 +16,7 @@
 | 生图 Agent | 勾选「创建图像」 | `runTask`，`preset: "image"`，最多 24 轮 |
 | 直发 | 点图片下方的按钮 | `client.ts` 中的 `options.imageTask` 分支，不请求对话模型 |
 
-三条路径最后都调用 `requestImage`。格式、清理、超时和用量只在这里处理一次。
+三条路径最后都调用 `requestImage`。格式、清理、超时和用量只在这里处理一次。站点开启图片中继时，也只在这一处改走中继，见 [BV](#bv-图片中继)。
 
 ### 0.2 新增文件
 
@@ -28,6 +28,9 @@
 | `src/lib/image-canvas.ts` | 用画布转成 PNG / JPEG / WebP，可限制边长 |
 | `src/runtime/image-refs.ts` | 给当前分支的图片编号 |
 | `src/components/assistant-ui/elements/image-options.tsx` | 参数面板，按需加载 |
+| `src/i18n/en-more.ts` | 首屏用不到的英文词条 |
+| `src/lib/api/relay.ts`、`src/lib/image-jobs.ts` | 中继的浏览器端，未完成图片的本机记录 |
+| `scripts/image-relay.ts`、`deploy/start.mjs` | 中继服务和容器入口 |
 
 ### 0.3 共用类型
 
@@ -70,6 +73,15 @@ export type ImageMeta = {
 ## BP 图像接口基础与 SVG
 
 **独占路径**　`src/lib/api/{images,tools,client}.ts`、新增 `src/lib/{image-data,image-options,svg,image-canvas}.ts`、`src/lib/types.ts`、`src/lib/files.ts`、`src/features/{export/backup,share/offline,pages/index,usage/store}.ts(x)`、`src/config/site.ts`、`scripts/{probe.mjs,public-env.ts}`、配置示例。
+
+### 第零步：给首屏腾空间
+
+Node 24.24.0 下英文首屏为 449309 字节，上限 450000 字节，只剩 691 字节。英文词表整份计入首屏，第四版一加词条就会超限，所以先做这一步。
+
+- 把只被按需模块使用的英文词条移到 `src/i18n/en-more.ts`。按源码引用统计，1060 条中有 652 条属于这一类，单独压缩估算可减少约 14 kB，实际以打包结果为准。另有 14 条没有找到引用，留在原处。
+- `index.ts` 的 `apply()` 加载 `en.ts` 后先渲染，再加载 `en-more.ts` 并合并，完成后通知 `listeners`。按需模块在此之前打开时会短暂显示中文。要避免的话，在打开设置、资料库等入口的 `import()` 里一起等待它。
+- `scripts/verify-build.ts` 的 `features` 加入 `i18n/en-more.ts`，防止回到首屏。`index.test.ts` 改为合并两份后检查有无遗漏。
+- 中文词表不受影响。以后新增词条按使用位置放进对应的文件。
 
 ### 第一步：真实渠道验证
 
@@ -358,6 +370,119 @@ function replay(messages: object[]) {
 
 ---
 
+## BV 图片中继
+
+**独占路径**　`AGENTS.md`（只加两条例外）、`Dockerfile`、`.dockerignore`、`deploy/{serve-config,start}.mjs`、`scripts/{image-relay,public-env}.ts`、`src/config/site.ts`、`src/lib/api/{relay,images,client}.ts`、`src/lib/{image-jobs,storage}.ts`、`src/app/App.tsx`、`tests/e2e/relay.spec.ts`、配置示例、`docs/{DEPLOY,PROJECT}.md`、中英文 README。
+
+负责人没有同意修改规则之前不要开工。
+
+### 1. 现成的原型
+
+中继服务、浏览器端和容器入口已经写好，见 [docs/reference](reference/README.md#图片中继原型)，按表里的位置搬过去 ✅。在 Node 24.24.0 上 16 项测试通过，类型检查和 lint 通过。容器入口配合 `serve@14.2.8` 跑通了静态页面、配置文件、404、取图和退出。没有在 Docker 镜像和真实渠道中运行。
+
+### 2. 接口
+
+编号是浏览器生成的 UUID。所有请求都带 `Authorization`，响应头 `x-relay` 表示状态。没有这个响应头，说明回答来自静态站点或外层代理。
+
+| 请求 | 结果 |
+|---|---|
+| `POST /relay/<编号>/v1/images/generations` 或 `/edits` | `202 pending` 已接收，编号重复时不再请求上游。`413`、`503` 加 `refused` 表示没有接收，可以直连 |
+| `GET /relay/<编号>` | 最多等 25 秒。`202 pending` 还在画，`200 done` 附上游正文，原状态码在 `x-relay-status`，`404 none` 没有这个编号或密钥不符 |
+| `DELETE /relay/<编号>` | `204 removed`。还在画时一并中断上游请求 |
+
+| 限制 | 值 |
+|---|---|
+| 单张生成时限 | 10 分钟 |
+| 完成后没人取的保留时间 | 10 分钟（E13） |
+| 单次请求或结果 | 100 MB |
+| 全部暂存 | 512 MB、200 个任务 |
+| 同一密钥 | 6 个任务 |
+
+- 向上游请求用 `node:http` 和 `node:https`，不用自带的 `fetch`。后者默认 5 分钟等不到响应头就断开，慢图会失败。
+- 只接受两条图像路径，上游地址由部署者写死，浏览器不能指定。
+
+### 3. 配置
+
+| 名称 | 位置 | 说明 |
+|---|---|---|
+| `imageRelay` | 公开配置，默认 `false` | 告诉浏览器可以使用中继。Docker 变量 `CHAT_IMAGE_RELAY` |
+| `RELAY_UPSTREAM` | 只在服务端 | New API 的内网地址。留空时用 `apiBase`。`apiBase` 是同源路径时必填 |
+
+- `serve-config.mjs` 在开启时把 `{ upstream }` 写进系统临时目录的 `relay.json`，否则删除旧文件。文件里不含密钥。`RELAY_UPSTREAM` 不得写进 `config.json`。
+- `Dockerfile` 复制 `scripts/image-relay.ts` 和 `deploy/start.mjs`，`.dockerignore` 同步放行。启动命令改为：
+
+```sh
+node deploy/serve-config.mjs && if [ -f /tmp/relay.json ]; then exec node deploy/start.mjs; else exec serve web -l 3000 -c /tmp/serve.json --no-port-switching --no-request-logging; fi
+```
+
+- CSP 不用改，中继与页面同源。
+- nginx 静态部署默认没有中继。把 `imageRelay` 误设为 `true` 时，提交会得到没有 `x-relay` 的回答，自动改为直连。
+
+### 4. 浏览器端接线
+
+`client.ts` 的图像请求满足以下条件时先调用 `requestViaRelay`，返回 `undefined` 再直连：`site.imageRelay` 为真，且 `session.apiBase === site.apiBase`。
+
+- 错误状态码按直连同样处理：`!response.ok` 时用 `responseError`，401 仍会让登录失效。
+- 走中继时不套用 BP 的 10 分钟计时，由中继计时。页面冻结期间浏览器的计时不准，否则回到前台会立即报超时。
+- 走中继时任务的 30 分钟总限制仍然有效。
+- 改图的 `FormData` 不要手动设置 `Content-Type`。
+
+### 5. 本机记录
+
+刷新后要知道去取哪个编号、放回哪条回答。每张图一条记录，键为 `prefixFor(account) + "relay:" + threadId + ":" + 编号`：
+
+```ts
+export type ImageJob = {
+  id: string; threadId: string; parentId: string; messageId: string; keyId: string; created: number
+  callId?: string; index?: number   // 任务中的工具调用，和一次多张时的序号。
+  meta: ImageMeta; counted?: boolean
+  image?: string                    // 已取回，还没写进对话。
+}
+```
+
+顺序不能调换：
+
+1. 写入记录，再提交给中继。写入失败时照常提交，只是刷新后无法取回。
+2. 取回后把图片写进这条记录，等事务完成。
+3. 发送 `DELETE`，中继删除。
+4. 对话里已经有这张图后删除记录。用 `providerMetadata.newchat.job` 保存编号来判断。
+
+- 临时聊天不写记录，收到就确认。
+- `storage.ts` 删除对话时，按键的范围删除记录，并逐个发送 `DELETE`。清空历史已经按账号前缀删除，只需补发 `DELETE`。
+- 用户点停止时删除记录，`requestViaRelay` 会通知中继。
+
+### 6. 刷新后取回
+
+`App.tsx` 在会话加载完成且没有运行时，按需加载 `image-jobs.ts`：
+
+1. 读取这个会话的记录。`keyId` 与当前密钥不同时跳过并保留。
+2. 用 Web Locks 锁住 `nwafu:relay:<编号>`，`ifAvailable: true`。拿不到说明另一个标签页正在处理。原页面提交前也要持有同一把锁。不支持 Web Locks 时不自动取回。
+3. 没有 `image` 的调用 `collectRelay`，原来的回答下面显示「正在取回图片」。
+4. 在一个写事务里把图片放进 `messageId` 对应的回答。**这条回答可能不存在**：`ReplyDraft.update()` 会过滤绘图状态，只画图、还没有文字时不写存档。此时按 `parentId` 新建，写法参照 `withReplyDraft`。
+5. 当前没有运行时，用 `thread.import()` 刷新界面，写法参照 `schedule/run.ts`。
+
+任务模式另外更新检查点中的 `data.task`：把对应调用改为 `completed`，`output` 写入图片编号，其他同名调用都已结束时，从 `uncertain` 中去掉这个工具名。`claimRecovery` 会重新读取，用户确认恢复后不会重画。一次多张时，只要取回一张就算这次调用完成，缺少的序号写进 `output`。
+
+取不回时在回答里写明「图片已过期或中继已重启，无法取回。渠道可能已计费。」并删除记录，不自动重画。用量在取回时记一条并设置 `counted`，没有结果的也记一条无用量的请求。
+
+### 7. 部署说明要写的内容
+
+- 开启后，密钥、提示词和参考图会经过聊天服务器，只在内存里停留。README 的隐私一节同步修改。
+- 外层代理要允许 100 MB 的请求体，`/relay/` 不要记录请求头。
+- 令牌设了 IP 白名单时，New API 要信任中继的地址才能看到用户的真实 IP。它默认信任内网地址，设置过 `TRUSTED_PROXIES` 的要把中继加进去。
+- 容器内存除 512 MB 暂存外还要留余量，接收完成时会短暂多占一份。
+- 伪造密钥也能占用暂存，直到 New API 拒绝。公开站点建议在外层代理按 IP 限制 `/relay/` 的频率。
+- 多实例要按用户固定到同一个实例。更新镜像会丢掉正在画的图。
+
+### 测试
+
+- 中继原有的 16 项，另加 `RELAY_UPSTREAM` 缺失时启动报错、它不出现在 `config.json` 中。
+- `image-jobs.test.ts`：记录先于提交写入；图片写进本机后才发送 `DELETE`；保存失败时不发送；回答不存在时新建；重复取回不会出现两张图；另一个标签页持锁时跳过；任务中的调用改为完成。
+- `client.test.ts`：关闭中继时地址不变；自定义接口地址不走中继；中继拒绝时直连一次；结果不明时不直连。
+- `relay.spec.ts`：用真实的中继和模拟的 New API，覆盖生图途中刷新、断网恢复、切换会话、点停止、换密钥和删除对话。每个用例都核对上游只收到一次请求，最后中继没有剩余任务。
+
+---
+
 ## BR 多图、多参考图与改图参数
 
 **独占路径**　`src/lib/api/{images,tools}.ts`、`src/runtime/tasks/{plan,state}.ts`。
@@ -495,6 +620,7 @@ async function* pool<T, R>(items: readonly T[], size: number, run: (item: T) => 
 | 含 `error` 的事件 | 按图像失败处理，保留服务端说明 |
 
 - 流结束仍没有最终图时报错，不能把中间图当结果。
+- 走中继时不带 `stream` 和 `partial_images`，中继只在画完后返回整张图。设置里的开关旁注明「本站已开启断线续取，不显示中间图」。
 - 预览只放内存，按消息和请求序号存取，可参照 `image-preview.ts`。不要放进消息内容，否则会随检查点写入历史。
 
 ### GIF
@@ -516,7 +642,7 @@ async function* pool<T, R>(items: readonly T[], size: number, run: (item: T) => 
 按计划中的验收项逐条执行。需要更新的文档：
 
 - `docs/PROJECT.md` §2 功能范围、§3.2 接口、§3.3 任务、§5 清单、§8 安全、§9 界面规范。
-- `docs/DEPLOY.md`：`svgModel`、`imagePreview`、New API 版本、代理超时、改图可上传多张图。
+- `docs/DEPLOY.md`：`svgModel`、`imagePreview`、`imageRelay`、`RELAY_UPSTREAM`、New API 版本、代理超时、改图可上传多张图。
 - `README.md`、`README.en.md` 的功能说明。
 
 若从参考项目拷贝了代码，在 `public/third-party-licenses.txt` 补上 `gpt_image_playground` 和 `Copyright (c) 2026 CookSleep`。本文中的代码是自己写的，不用补。
