@@ -115,7 +115,7 @@ export function parseSite(data: unknown, origin: string) {
   }
   if (currency !== "USD" && currency !== "CNY") throw new Error("余额币种应为 USD 或 CNY。")
   return {
-    name: text("siteName") || "NwafuChat",
+    name: text("siteName") || "NewChat-ui",
     // 登录弹窗第一个按钮的文字。开启 OAuth 时走授权，否则打开 loginUrl。
     loginLabel: text("loginLabel") || "使用 New API 登录",
     customLoginLabel: !!text("loginLabel"),

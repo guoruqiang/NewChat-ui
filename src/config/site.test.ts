@@ -13,9 +13,9 @@ test("默认使用本站根地址，普通登录不重复跳转到聊天首页",
   })
 })
 
-test("站点名称默认为 NwafuChat，可由配置修改", () => {
-  expect(parseSite({}, origin).name).toBe("NwafuChat")
-  expect(parseSite({ siteName: "  " }, origin).name).toBe("NwafuChat")
+test("站点名称默认为 NewChat-ui，可由配置修改", () => {
+  expect(parseSite({}, origin).name).toBe("NewChat-ui")
+  expect(parseSite({ siteName: "  " }, origin).name).toBe("NewChat-ui")
   expect(parseSite({ siteName: " 校园助手 " }, origin).name).toBe("校园助手")
   expect(() => parseSite({ siteName: 1 }, origin)).toThrow("siteName")
 })

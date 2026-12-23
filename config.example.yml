@@ -1,4 +1,4 @@
-# NwafuChat - local development only
+# NewChat-ui - local development only
 # Copy this file to config.yml in the project root, then run npm run dev.
 # Keep config.yml private. Do not commit it or put it under public/.
 # Docker Compose uses .env instead. These settings do not affect the build.
@@ -26,7 +26,7 @@ loginUrl: ""
 loginLabel: ""
 
 # --- Site and links --------------------------------------------------------
-siteName: "NwafuChat"
+siteName: "NewChat-ui"
 consoleUrl: ""
 appUrl: ""
 

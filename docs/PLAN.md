@@ -96,6 +96,7 @@ F 通用化（1 个 AI）  站点配置、独立部署、界面和文档
 | BL | 去掉输入框的工作模式标签 | BK | Claude | 待合并 |
 | BM | 编程模式可直接写新代码及遗留问题 | BL | Claude | 待合并 |
 | BN | 整理说明、许可和正式版分支 | BM | Claude | 待合并 |
+| BO | 项目改名为 NewChat-ui | BN | Claude | 待合并 |
 
 T0 到 Q 已合并进 `main`。
 
@@ -355,6 +356,12 @@ T0 到 Q 已合并进 `main`。
 - **独占路径**　`README.md`、`README.en.md`、`LICENSE`、`public/third-party-licenses.txt`、关于页、`vitest.config.ts`、`scripts/sync-main.mjs`、`docs/design/`、相关文档引用、本任务卡和交接说明。
 - **目标**　说明精简，项目按 MIT 协议开源，依赖的许可声明集中到一个文件。`main` 只保留构建和部署需要的文件，`alpha` 保留全部内容。
 - **验收**　`alpha` 通过 `npm run check` 和 `npm run test:browser`。`main` 可独立安装、检查类型和构建，文档内链接有效。
+
+### BO 项目改名为 NewChat-ui
+
+- **独占路径**　默认站点名称及其示例、页面标题、说明文档、包名、演示稿主题名、`docs/design/`、相关测试断言、本任务卡和交接说明。
+- **目标**　默认名称改为 NewChat-ui，`CHAT_SITE_NAME` 仍可覆盖。
+- **验收**　本机存储键、备份格式和文件引用标记不变，旧对话和旧备份可用。通过 `npm run check` 和 `npm run test:browser`。
 
 ## 5. 发布前核对
 

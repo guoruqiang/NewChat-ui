@@ -15,10 +15,10 @@ const palette = { dk1: "102C3E", lt1: "FFFFFF", dk2: "1E4757", lt2: "E8F1EF", ac
   accent3: "C88139", accent4: "914D5C", accent5: "739668", accent6: "526274", hlink: "205EAF", folHlink: "644299" }
 const fonts = '<a:latin typeface="Calibri"/><a:ea typeface="Microsoft YaHei"/><a:cs typeface="Arial"/>'
 const fill = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>'
-const theme = `<a:theme xmlns:a="${ns.drawing}" name="NwafuChat"><a:themeElements>
-  <a:clrScheme name="NwafuChat">${Object.entries(palette).map(([key, value]) => `<a:${key}><a:srgbClr val="${value}"/></a:${key}>`).join("")}</a:clrScheme>
-  <a:fontScheme name="NwafuChat"><a:majorFont>${fonts}</a:majorFont><a:minorFont>${fonts}</a:minorFont></a:fontScheme>
-  <a:fmtScheme name="NwafuChat"><a:fillStyleLst>${fill.repeat(3)}</a:fillStyleLst>
+const theme = `<a:theme xmlns:a="${ns.drawing}" name="NewChat-ui"><a:themeElements>
+  <a:clrScheme name="NewChat-ui">${Object.entries(palette).map(([key, value]) => `<a:${key}><a:srgbClr val="${value}"/></a:${key}>`).join("")}</a:clrScheme>
+  <a:fontScheme name="NewChat-ui"><a:majorFont>${fonts}</a:majorFont><a:minorFont>${fonts}</a:minorFont></a:fontScheme>
+  <a:fmtScheme name="NewChat-ui"><a:fillStyleLst>${fill.repeat(3)}</a:fillStyleLst>
     <a:lnStyleLst>${[6350, 12700, 19050].map(w => `<a:ln w="${w}">${fill}<a:prstDash val="solid"/></a:ln>`).join("")}</a:lnStyleLst>
     <a:effectStyleLst>${"<a:effectStyle><a:effectLst/></a:effectStyle>".repeat(3)}</a:effectStyleLst><a:bgFillStyleLst>${fill.repeat(3)}</a:bgFillStyleLst>
   </a:fmtScheme></a:themeElements></a:theme>`

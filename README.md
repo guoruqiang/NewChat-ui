@@ -1,4 +1,4 @@
-# NwafuChat
+# NewChat-ui
 
 **简体中文** · [English](README.en.md)
 
@@ -41,6 +41,8 @@
    ```
 
 正式使用请通过 HTTPS 域名访问，并让 New API 允许这个域名跨域请求。OAuth、固定版本、静态部署和回退见[部署指南](docs/DEPLOY.md)。
+
+网站名称默认是 NewChat-ui，可以用 `CHAT_SITE_NAME=你的站名` 修改，改完再运行一次 `docker compose up -d`。
 
 > `.env` 里的 `CHAT_*` 设置会公开给浏览器，不要填写 API 密钥。
 

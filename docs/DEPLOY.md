@@ -1,4 +1,4 @@
-# 部署 New API Chat
+# 部署 NewChat-ui
 
 应用只包含静态资源。浏览器向部署方指定的 New API 实例发送请求，控制台负责登录和签发令牌。
 
@@ -67,7 +67,7 @@ docker compose ps
 
 | 字段 | 留空时的行为或默认值 | 如何填写 |
 | --- | --- | --- |
-| `siteName` | `NwafuChat` | 显示在侧栏顶部、浏览器标题和回答下方的提示里。Docker 变量为 `CHAT_SITE_NAME` |
+| `siteName` | `NewChat-ui` | 显示在侧栏顶部、浏览器标题和回答下方的提示里。Docker 变量为 `CHAT_SITE_NAME` |
 | `apiBase` | 使用当前页面的源 | New API 根地址，可含路径前缀，末尾不含 `/v1`。同源服务可填以 `/` 开头的路径 |
 | `allowApiBaseEdit` | `false` | 允许用户在手动登录和设置中修改接口根地址。Docker 使用 `CHAT_ALLOW_API_BASE_EDIT=true` |
 | `loginUrl` | `apiBase` | 普通登录使用的 New API 主页地址，可单独指定 |

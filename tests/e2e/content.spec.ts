@@ -416,7 +416,7 @@ test("生产构建首次进入不加载解析库，按需显示四种公式、�
   const diagram = page.getByRole("img", { name: "Mermaid 图表" })
   await expect(diagram).toBeVisible()
   await expect.poll(() => diagram.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(1)
-  await expect(page).toHaveTitle("NwafuChat")
+  await expect(page).toHaveTitle("NewChat-ui")
   await expect(page.locator(".aui-md script, .aui-md [onerror]")).toHaveCount(0)
   expect(requests.some(path => /\/markdown-text-.*\.js$/.test(path))).toBe(true)
   for (const part of ["markdown-text.math", "mermaid-diagram", "shiki-highlighter"]) {

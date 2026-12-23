@@ -84,7 +84,7 @@ for (const width of [1280, 390]) {
         await input.press("Enter")
         await expect(page.locator(".aui-md strong")).toHaveText("选题、材料和结论")
         if (dark) {
-          await expect(page.getByText("NwafuChat 也可能会犯错。请核查重要信息。")).toHaveCSS("color", "rgb(175, 175, 175)")
+          await expect(page.getByText("NewChat-ui 也可能会犯错。请核查重要信息。")).toHaveCSS("color", "rgb(175, 175, 175)")
           await screenshot(page, "dark-chat")
         }
         const dialog = await openSettings(page)
@@ -296,7 +296,7 @@ test.describe("390 像素触屏", () => {
     await send.tap()
     await expect.poll(() => api.chats.length).toBe(2)
     await keyboard(844, 0)
-    await expect(page.getByText("NwafuChat 也可能会犯错。请核查重要信息。")).toBeInViewport({ ratio: 1 })
+    await expect(page.getByText("NewChat-ui 也可能会犯错。请核查重要信息。")).toBeInViewport({ ratio: 1 })
   })
 
   test("长模型名、项目、资料和操作菜单保持在屏幕内，项目能通过数据页管理", async ({ page }) => {
@@ -316,7 +316,7 @@ test.describe("390 像素触屏", () => {
     await checkWidth(page)
     const button = page.getByRole("button", { name: "打开对话列表" })
     await button.tap()
-    const drawer = page.getByRole("dialog", { name: "NwafuChat", exact: true })
+    const drawer = page.getByRole("dialog", { name: "NewChat-ui", exact: true })
     await drawer.getByRole("button", { name: "新建项目" }).tap()
     const create = page.getByRole("dialog", { name: "新建项目" })
     await create.getByLabel("项目名称").fill(name)

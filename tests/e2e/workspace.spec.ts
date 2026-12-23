@@ -164,7 +164,7 @@ test("手机创建项目、从已有对话切回项目和关闭联网", async ({
   await expect(page.getByRole("combobox")).toBeVisible()
   await ask(page, "旧对话")
   await expect(page.getByText(reply)).toBeVisible()
-  const drawer = page.getByRole("dialog", { name: "NwafuChat", exact: true })
+  const drawer = page.getByRole("dialog", { name: "NewChat-ui", exact: true })
   await page.getByRole("button", { name: "打开对话列表" }).click()
   await drawer.getByRole("button", { name: "新建项目" }).click()
   await page.getByLabel("项目名称").fill("新项目")

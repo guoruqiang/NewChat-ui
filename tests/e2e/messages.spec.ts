@@ -39,7 +39,7 @@ for (const width of [1280, 390]) {
     for (const name of ["复制", "重新生成", "更多"]) {
       await expect(assistant.getByRole("button", { name, exact: true })).toHaveCSS("width", "32px")
     }
-    await expect(page.getByText("NwafuChat 也可能会犯错。请核查重要信息。")).toBeInViewport()
+    await expect(page.getByText("NewChat-ui 也可能会犯错。请核查重要信息。")).toBeInViewport()
     await expect(page.getByRole("button", { name: /分享|点赞|点踩|语音|朗读|麦克风/ })).toHaveCount(0)
     await page.evaluate(() => document.fonts.ready)
     const area = (await user.boundingBox())!
@@ -183,7 +183,7 @@ test("长对话可滚到底部，输入框和提示保持可见", async ({ page,
   await page.locator(".chat-viewport").evaluate(el => { el.scrollTop = 0 })
   await expect(scroll).toBeVisible()
   await expect(input).toBeInViewport({ ratio: 1 })
-  await expect(page.getByText("NwafuChat 也可能会犯错。请核查重要信息。")).toBeInViewport()
+  await expect(page.getByText("NewChat-ui 也可能会犯错。请核查重要信息。")).toBeInViewport()
   await scroll.click()
   await expect(last).toBeInViewport()
   await expect(scroll).toBeHidden()
