@@ -8,7 +8,7 @@ const work = join(root, "test-results/main-tree")
 const excluded = [
   /^(AGENTS|CLAUDE)\.md$/, /^\.oxlintrc\.json$/, /^components\.json$/, /^vitest\.config\.ts$/,
   /^docs\/(PLAN|DEV|PROJECT)/, /^docs\/(handoff|reference)\//,
-  /^tests\//, /^src\/test\//, /\.test\.tsx?$/, /^scripts\/sync-main\.mjs$/,
+  /^tests\//, /^src\/test\//, /\.test\.tsx?$/, /^scripts\/(sync-main|probe)\.mjs$/,
 ]
 const testing = /^(@playwright\/|@testing-library\/|fake-indexeddb$|jsdom$|oxlint$|vitest$)/
 const env = { ...process.env, GIT_INDEX_FILE: join(root, "test-results/main-index") }
