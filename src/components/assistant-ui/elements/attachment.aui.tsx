@@ -81,11 +81,13 @@ function AttachmentNotice({ vision }: { vision: boolean }) {
   const error = failed?.status.type === "incomplete"
     ? failed.status.message ?? "文件处理失败，请移除后重新选择。"
     : overflow || (!vision && hasScan ? emptyPdf : hasImage && !vision ? noImages : problem)
+  // 同批另一份文件处理失败时，两条提示都要看得到。超限的文件会自动移除，不重复显示。
+  const limited = error !== problem && typeof problem === "object" && !(failed as DocumentMeta | undefined)?.limit ? problem : undefined
   return (
     <>
       {error && (
         <div role="alert" className="text-destructive flex items-start gap-2 px-2 text-sm wrap-anywhere">
-          {failed && failed.name + "  "}<FileNotice message={error} overflow={!!overflow} />
+          {failed && failed.name + "  "}<div className="min-w-0"><FileNotice message={error} overflow={!!overflow} />{limited && <p><FileNotice message={limited} /></p>}</div>
           {error === problem && (
             <button
               type="button"

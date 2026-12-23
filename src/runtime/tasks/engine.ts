@@ -112,7 +112,7 @@ export class Task {
       effort: state.effort, requiredTools: this.input.recovery ? [] : request.requiredTools,
     }
     const files = new TaskFiles(this.input, state)
-    const scopes = () => questionScopes(!!files.readOnly, state.mode === "code", files.canRun)
+    const scopes = () => questionScopes(!!files.readOnly, files.reviewing, files.canRun)
     const instructions = () => {
       const prompt = this.agents ? [workPrompt, state.effort === "ultra" ? delegationRule.ultra : delegationRule.manual, delegation, "可分配资料编号 " + JSON.stringify(this.scheduler.catalog(files.folderOffset))].join("\n") : workPrompt
       const parts = [prompt, files.prompt()]

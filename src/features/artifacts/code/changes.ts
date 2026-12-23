@@ -10,6 +10,7 @@ export const partial = "文件内容不完整，请缩短后重新上传。"
 export type SourceFile = { id: string; name: string; text: string }
 export type Changes = { files: SourceFile[]; messageId: string; group: string }
 
+// 本轮没有代码附件，也没有选择文件夹时返回 undefined，按新写代码处理。
 export function selectedSources(messages: readonly ThreadMessage[], local?: SourceFile[]) {
   const files: SourceFile[] = []
   const seen = new Set<string>()
@@ -32,8 +33,7 @@ export function selectedSources(messages: readonly ThreadMessage[], local?: Sour
     seen.add(file.name.toLowerCase())
     files.push(file)
   }
-  if (!files.length && !local) throw new Error(missing)
-  return files
+  return files.length || local ? files : undefined
 }
 
 export function proposedText(file: Artifact) {
