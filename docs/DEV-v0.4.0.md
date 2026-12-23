@@ -1,0 +1,533 @@
+# v0.4.0 开发详细文档
+
+本文给出[第四版计划](PLAN-v0.4.0.md)各任务卡的实现方案：改哪些文件、数据怎么存、怎么接线、测什么。动手前先读 [AGENTS.md](../AGENTS.md)、[PROJECT.md](PROJECT.md) §3 和 [BC 的交接说明](handoff/BC.md)。
+
+行号以 `4c532b8`（v0.3.3）为准，改动后以函数名为准。写法、开关和测试约定沿用 [DEV-v0.3.0.md §0](DEV-v0.3.0.md#0-通用约定)，浏览器测试的新文件要加进 `tests/e2e/playwright.config.ts` 的 `ui` 项目。
+
+标 ✅ 的代码已从本文提取，在 Node 25.8 和 jsdom 中运行，并通过严格类型检查。其余是接线示意，未运行。
+
+## 0. 全局设计
+
+### 0.1 三条路径
+
+| 路径 | 什么时候走 | 入口 |
+|---|---|---|
+| 普通聊天 | 没有勾选 | `streamChat` → `createToolRun`，最多 4 轮 |
+| 生图 Agent | 勾选「创建图像」 | `runTask`，`preset: "image"`，最多 24 轮 |
+| 直发 | 点图片下方的按钮 | `client.ts` 中的 `options.imageTask` 分支，不请求对话模型 |
+
+三条路径最后都调用 `requestImage`。格式、清理、超时和用量只在这里处理一次。
+
+### 0.2 新增文件
+
+| 文件 | 内容 |
+|---|---|
+| `src/lib/image-data.ts` | 图片地址的正则、生图工具名、图片参数的读写 |
+| `src/lib/image-options.ts` | 模型能力、比例与尺寸表、参数合并 |
+| `src/lib/svg.ts` | SVG 清理 |
+| `src/lib/image-canvas.ts` | 用画布转成 PNG / JPEG / WebP，可限制边长 |
+| `src/runtime/image-refs.ts` | 给当前分支的图片编号 |
+| `src/components/assistant-ui/elements/image-options.tsx` | 参数面板，按需加载 |
+
+### 0.3 共用类型
+
+放在 `src/lib/types.ts`：
+
+```ts
+export type Preset = "research" | "image"
+export type ImageFormat = "png" | "jpeg" | "webp" | "svg" | "gif"
+/** 用户在面板里选定的值。没有的字段表示自动。 */
+export type ImageOptions = {
+  format?: ImageFormat; ratio?: string; resolution?: string; quality?: string; count?: number
+}
+/** 随图片保存，供改图、重新生成和重试使用。refs 是本分支的图片编号。 */
+export type ImageMeta = {
+  prompt: string; model: string; format?: ImageFormat; size?: string; quality?: string; background?: string; refs?: string[]
+}
+```
+
+`ImageMeta` 存在图片消息块的 `providerMetadata.newchat` 中。已确认 `fromThreadMessageLike` 和本机历史读取都会保留它。备份会丢掉它，要在 BP 里加白名单。`prompt` 写入前经过 `clean()` 脱敏。
+
+### 0.4 接口事实
+
+来自 OpenAI 官方 SDK 类型定义和 New API 源码：
+
+| 项目 | 规则 |
+|---|---|
+| `output_format` | `png`、`webp`、`jpeg`、`gif`、`svg`，默认 `png` |
+| `svg` | `{ model, reasoning? }`。账号可选编写模型时必须带 `svg.model`，不可选时必须省略整个对象 |
+| SVG 限制 | `n` 必须为 1，不支持流式、中间图和 `output_compression` |
+| SVG 用量 | 单独放在 `svg_usage`，带 `model` |
+| GIF 限制 | `frame_count` 为 2 到 16，默认 9。`frame_duration_ms` 默认 200，取整到 10。不支持流式、中间图、遮罩和压缩率 |
+| 尺寸 | 宽高为 16 的倍数，最长 3840，宽高比 1:3 到 3:1，总像素 655360 到 8294400 |
+| 质量 | `low`、`medium`、`high`。2.5 和 2.6 另有 `xhigh`、`max` |
+| 参考图 | 最多 16 张，PNG / WebP / JPEG，每张小于 50 MB |
+| 表单里的 `svg` | 展开为 `svg[model]` |
+| New API 转发 | `output_format` 在检查过的 rc.40 至 rc.53 中都会转发。JSON 请求里的 `svg` 从 `v1.0.0-rc.49` 起转发。`main` 分支的改图表单原样转发所有文字字段，接受 `image` 和 `image[]` |
+
+---
+
+## BP 图像接口基础与 SVG
+
+**独占路径**　`src/lib/api/{images,tools,client}.ts`、新增 `src/lib/{image-data,image-options,svg,image-canvas}.ts`、`src/lib/types.ts`、`src/lib/files.ts`、`src/features/{export/backup,share/offline,pages/index,usage/store}.ts(x)`、`src/config/site.ts`、`scripts/{probe.mjs,public-env.ts}`、配置示例。
+
+### 第一步：真实渠道验证
+
+`scripts/probe.mjs` 新增 `svg` 动作，由负责人运行。执行者不读 `config.yml`。
+
+1. 沿用现有的登记和 40 次上限，最多发 2 次：生成一张简单图标的 SVG，再以它的 PNG 版本改图并要求输出 SVG。
+2. 脚本运行在 Node 中，用已有的开发依赖 `jsdom` 提供 `DOMParser` 和 `XMLSerializer`。
+3. 只打印状态码、脱敏后的错误说明、返回内容是否以 `<svg` 或 `<?xml` 开头。
+4. 结论写进 `docs/handoff/BP.md`。改图不支持 SVG 时，BR 中改 SVG 只输出 PNG，并在工具说明和界面上写明。
+
+验证未通过也可以继续开发，SVG 的错误会原样显示。
+
+### 第二步：格式与参数
+
+`src/lib/image-options.ts` ✅：
+
+```ts
+export const ratios = ["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16", "21:9"]
+export const resolutions = ["1K", "2K", "4K"]
+// 均为 16 的倍数，边长和总像素在官方限制内，比例误差小于 1%。
+const landscape: Record<string, string[]> = {
+  "1:1": ["1024x1024", "2048x2048", "2880x2880"],
+  "3:2": ["1536x1024", "2496x1664", "3520x2352"],
+  "4:3": ["1440x1088", "2352x1760", "3312x2480"],
+  "16:9": ["1664x928", "2720x1536", "3840x2160"],
+  "21:9": ["1920x816", "3120x1344", "3840x1648"],
+}
+
+export function sizeOf(ratio: string, resolution = "1K"): string {
+  const tier = resolutions.indexOf(resolution)
+  if (landscape[ratio]) return landscape[ratio][tier]
+  return landscape[ratio.split(":").reverse().join(":")][tier].split("x").reverse().join("x")
+}
+
+// 用户选定的比例和清晰度优先。只选清晰度时沿用模型给出的比例。
+export function mergeSize(size: string | undefined, choice: { ratio?: string; resolution?: string }) {
+  if (!choice.ratio && !choice.resolution) return size
+  const own = ratios.flatMap(ratio => resolutions.map(resolution => ({ ratio, resolution })))
+    .find(item => sizeOf(item.ratio, item.resolution) === size)
+  const ratio = choice.ratio ?? own?.ratio
+  return ratio ? sizeOf(ratio, choice.resolution ?? own?.resolution) : size
+}
+
+// 模型可能是渠道自定义的别名。认不出版本时允许选 SVG，由接口报错，尺寸和质量只给通用值。
+export function imageAbility(model: string) {
+  const match = /(?:^|[/_-])gpt-image-(\d+)(?:\.(\d+))?(?=$|[-./_ ])/i.exec(model)
+  const version = match ? Number(match[1]) * 100 + Number(match[2] ?? 0) : undefined
+  return {
+    vector: version === undefined || version >= 206,
+    extended: version !== undefined && version >= 205,
+    custom: version !== undefined && version >= 200,
+  }
+}
+```
+
+`src/lib/api/images.ts`：
+
+1. `ImageTask` 改为 `{ prompt; images?: string[]; mask?: Blob; size?; quality?; background?; format?; count? }`。`imageEdit` 改名为 `imageTask`，类型同上。
+2. `generate_image` 增加 `format`，可选值为 `png`、`jpeg`、`webp`，`vector` 为真时加 `svg`。说明写「仅当用户要求 SVG、矢量图或指定格式时填写」。
+3. `size` 的可选值按能力给。`custom` 为真时是 `auto` 加 8 种比例的 1K 和 2K，否则保持现有 4 种。4K 只能由用户在面板里选。
+4. 请求体在模型给出格式时才带 `output_format`，否则不带，保证与 v0.3.3 一致。格式为 `svg` 且 `site.svgModel` 非空时带 `svg: { model }`，改图表单用 `svg[model]`。
+5. `jpeg` 与 `transparent` 同时出现时按参数错误交回模型。
+
+### 第三步：接收 SVG
+
+`localImage` 按内容判断类型，不按请求的格式判断。识别顺序为 PNG、JPEG、WebP、GIF，最后尝试 SVG。实际类型与请求不同时照常显示图片，并附一条说明「渠道返回了 PNG，未返回 SVG。」。
+
+`src/lib/svg.ts` ✅：
+
+```ts
+// 图片只通过 <img> 显示，浏览器本来就不运行其中的脚本。清理是为了下载后单独打开也安全。
+const local = "\\s*[\"']?\\s*(?:#|data:image\\/(?:png|jpeg|webp);base64,)"
+const external = new RegExp("@import|url\\((?!" + local + ")", "i")
+const localHref = new RegExp("^" + local, "i")
+
+export function cleanSvg(text: string) {
+  const doc = new DOMParser().parseFromString(text, "image/svg+xml")
+  const root = doc.documentElement
+  if (root.localName !== "svg" || doc.querySelector("parsererror")) throw new Error("图像格式无效。")
+  for (const node of [...doc.childNodes]) if (node !== root) node.remove()
+  for (const node of [...root.querySelectorAll("*")]) {
+    if (/^(?:script|foreignObject|iframe|object|embed)$/i.test(node.localName) ||
+        node.localName === "style" && external.test(node.textContent ?? "") ||
+        /^(?:set|animate)/i.test(node.localName) && /href|^on/i.test(node.getAttribute("attributeName") ?? "")) node.remove()
+  }
+  for (const node of [root, ...root.querySelectorAll("*")]) {
+    for (const { name, value, localName } of [...node.attributes]) {
+      if (/^on/i.test(localName) || external.test(value) || localName === "href" && !localHref.test(value)) node.removeAttribute(name)
+    }
+  }
+  // 缺少宽高时浏览器按 300×150 显示，用 viewBox 补上。
+  const box = root.getAttribute("viewBox")?.trim().split(/[\s,]+/).map(Number)
+  if (box?.length === 4 && box[2] > 0 && box[3] > 0 &&
+      ["width", "height"].some(name => /^(?:|auto|.*%)$/i.test(root.getAttribute(name)?.trim() ?? ""))) {
+    root.setAttribute("width", String(box[2]))
+    root.setAttribute("height", String(box[3]))
+  }
+  return new XMLSerializer().serializeToString(root)
+}
+```
+
+- 接口返回的 Base64 先按 UTF-8 解码，清理后再编码成 `data:image/svg+xml;base64,…`。不能直接把 `atob` 的结果当文字，中文会乱码。
+- **始终用 `<img>` 显示**，不要把 SVG 标记插进页面。
+- 部署用的 CSP 已允许 `img-src data:`，不用改。
+
+### 第四步：放开只认位图的地方
+
+`src/lib/image-data.ts` 导出两条正则：`rasterImage` 只认 PNG / JPEG / WebP，用于上传和遮罩；`savedImage` 另加 GIF 和 SVG，用于显示和保存。
+
+| 位置 | 改法 |
+|---|---|
+| `src/runtime/model-adapter.ts:53` | 用 `savedImage` |
+| `src/lib/api/images.ts:69`（`branchImage`） | 用 `savedImage` |
+| `src/lib/api/images.ts:74`（`editBody`） | 改为接收 `Blob[]`。调用前把 SVG 和 GIF 转成 PNG |
+| `src/features/export/backup.ts:48` | 用 `savedImage`。SVG 再过一遍 `cleanSvg`，外部备份不可信。同时按字段校验并保留 `ImageMeta` |
+| `src/features/export/backup.ts:263`、`src/lib/files.ts:329` | 类型白名单加 `gif`、`svg+xml` |
+| `src/features/share/offline.ts:81` | 用 `savedImage` |
+| `src/features/pages/index.tsx:34` | 插入页面时把 SVG 和 GIF 转成 PNG。`pages/store.ts` 不改，DOCX 只收位图 |
+| `src/components/assistant-ui/elements/image.tsx` 的 `copyImagePart` | 非 PNG 先转成 PNG 再写剪贴板 |
+
+`image-canvas.ts` 导出 `rasterize(image, { type, side })`：用 `Image` 加载，画到画布后导出。`side` 限制最长边。转 JPEG 时先铺白底。
+
+### 第五步：失败、超时和用量
+
+**失败**　`tools.ts:351` 现在遇到任何错误都设 `imageUnavailable = true`。改为仅在以下情况设置，其他错误只算这一张失败：
+
+- `kind` 为 `quota` 或 `model`；
+- 状态码为 404 或 405；
+- 连续失败 2 次。
+
+`auth` 仍直接抛出。交给模型的文字改为「这一张未生成。原因：……。可调整提示词后重试一次，或向用户说明。」
+
+`images.test.ts`「兼容接口的编辑失败不重传附件」断言 429 之后不再提供生图工具，这是有意改变的行为，更新断言。其余用例不改。
+
+**超时**　每次图像请求限 10 分钟，在 `requestImage` 内计时，下载图片也算在内。用 `anySignal([signal, timeout])` 合并信号，其中 `timeout = AbortSignal.timeout(600_000)`。不要直接用 `AbortSignal.any`，旧版 iOS 没有。`timeout.aborted` 为真而 `signal.aborted` 为假时，抛 `ApiError("network", "图像生成超过 10 分钟，已停止等待。渠道可能仍会计费。")`。
+
+**用量**　`client.ts` 的 `pending` 和 `usage` 只能记一个请求，并发时会串。图像请求改用独立的表：
+
+```ts
+export type ImagePost = (body: object, signal: AbortSignal) => Promise<Response>
+export type ImageEndpoints = {
+  generate: ImagePost; edit: ImagePost
+  finish?(body: object, usage?: Tokens, svg?: { model: string; usage: Tokens }): Promise<void>
+}
+
+// client.ts：已发出、还没有记账的图像请求。请求体对象作键。
+const sent = new Map<object, string>()
+```
+
+- 真正发出请求时 `sent.set(body, model)`，发出前取消的不计。
+- `requestImage` 在 `finally` 里调用 `finish(body, …)`，取出并删除后记账，每次请求正好一条。
+- 删除历史时 `sent.clear()`。`streamChat` 的 `finally` 把剩下的按无用量记账。
+- 图像请求不再改动 `pending` 和 `usage`。
+- `svg_usage` 用其中的 `model` 另记一行。`recordUsage` 加参数 `requests = 1`，这里传 0，避免多算一次请求。
+- `recordUsage` 在同一个写事务里读取再写入，并发调用不会互相覆盖。
+
+### 第六步：站点配置
+
+新增 `svgModel`，默认空。同步 `src/config/site.ts`、`public/config.json`、`config.example.yml`、`.env.example`、`scripts/public-env.ts`（`CHAT_SVG_MODEL`）和 `docs/DEPLOY.md`。部署指南写明 New API 版本要求和反向代理超时。
+
+### 测试
+
+- `svg.test.ts`：脚本、事件、`javascript:`、外部图片和样式、`foreignObject`、改写 `href` 的动画被去掉；`url(#g)`、`url("#g")`、`url('#g')`、`href="#g"` 和中文保留；非 SVG 和残缺 XML 报错；补宽高。
+- `image-options.test.ts`：全部尺寸符合 §0.4 的限制；能力判断覆盖 1.5、2、2.5、2.6、带前缀的 ID、日期后缀和自定义别名；只选清晰度时比例不变。
+- `images.test.ts`：两种协议下的 SVG 请求体；`svgModel` 有值和留空；返回 PNG 时有说明；改图表单含 `svg[model]`。
+- `tools.test.ts`：第一张 500、第二张成功；额度不足后停止；连续 2 次失败后停止。
+- `client.test.ts`：两个图像请求交错完成时，用量各记一条。
+- `backup.test.ts`：SVG 往返；恶意 SVG 导入后被清理；没有 `ImageMeta` 的旧备份可导入。
+- `images.spec.ts`：说「生成 SVG」，图片显示，下载文件扩展名为 `.svg`，刷新后仍在。
+
+---
+
+## BQ 生图 Agent 模式
+
+**独占路径**　`src/runtime/{model-adapter,context}.ts`、新增 `src/runtime/image-refs.ts`、`src/runtime/tasks/{plan,engine,driver,state,interaction}.ts`、`src/lib/chat-options.tsx`、`src/lib/api/{tools,responses,chat-completions}.ts`、`src/components/assistant-ui/elements/{chat-tools,composer-trigger,thread-list.aui,task-activity,task-recovery}.tsx`、`src/components/layout/{library,use-context-check}.ts(x)`、`src/app/chat-errors.ts`、`src/features/export/{backup,task-record}.ts`。
+
+### 1. 开关
+
+- 状态存在会话元数据 `custom.image: true`，写法与 `custom.mode` 相同，用 `item.updateCustom`。备份的 `conversation()` 白名单加 `image`。
+- `chat-options.tsx` 新增 `useImageMode()`，返回 `{ active, available, choose(on) }`。以下四个入口都改为调用它：`ToolItems` 的「创建图像」、侧栏「图像」、`/image` 命令、资料库的「工具」。
+- `available` 为假时（站点或用户关闭工作模式），入口仍调用原来的 `choose("image_generation")`。
+- 与编程、深度研究互斥，选一个就取消另一个。可以与「搜索网页」同时使用。
+- `ComposerMode` 显示「创建图像」标签，点 × 关闭。
+- **E2 若改为只管一条消息**：把状态放进 `runConfig.custom.preset`，由 `useTools().reset()` 清除，其余不变。
+
+### 2. 每一问怎么判断
+
+`use-context-check.ts:59-76` 的 `research` 布尔值改为 `preset`，优先级为编程、深度研究、生图：
+
+```ts
+const preset: Preset | undefined = requested === "code" ? undefined
+  : original ? (original.preset === "research" || original.preset === "image" ? original.preset : undefined)
+  : draftResearch ? "research" : threadImage && !direct ? "image" : undefined
+const selected = preset ? taskMode("work") : requested
+```
+
+- 第 128 行写入 `runConfig` 的 `preset: research ? "research" : undefined` 改为直接写入 `preset`。
+- 重试和重新生成沿用原回答的 `preset`，不看当前开关。
+- `current()` 里加上对 `custom.image` 的比较，等待期间开关变化时放弃发送。
+- `model-adapter.ts:87` 同样改为识别两种值。`preset === "image"` 时不往 `required` 里加工具，普通提问才能只回文字。
+- 恢复任务的 `runConfig` 不带 `preset`，从 `recovery.state` 读取 `preset` 和 `imageOptions`。
+
+需要识别新值的其他位置：`state.ts:35,45` 的类型和 `task-record.ts:66`。`chat-errors.ts:72` 和 `engine.ts:98` 原样传递，不用改。`thread.aui.tsx:195` 和 `message-queue.tsx:86` 只针对深度研究，不改。生图运行中仍可补充要求。
+
+### 3. 引擎
+
+- `engine.ts` 构造函数：`preset === "image"` 时 `this.agents = false`。
+- 工具只提供 `update_plan`、`request_user_input`、生图工具，以及已启用的 `web_run`、`calculate`、`count_text`。不提供文件、运行代码和分工工具，减少输入和误用。
+- 提示词为 `workPrompt` 加 `imagePrompt`，不加图表说明。
+
+`plan.ts` 新增：
+
+```ts
+export function imagePrompt(options: ImageOptions, target?: string) {
+  return [
+    "用户开启了创建图像。先判断本次是提问、生成新图还是修改已有图片。提问只用文字回答，不要生成图片。",
+    "修改时用 edit_image 并指定编号。用户说「这张」「刚才那张」时指最近一张，无法确定时用 request_user_input 询问。",
+    "提示词写完整的画面、风格、构图和文字内容，保留用户原话中的具体要求。修改时写明哪些部分保持不变。",
+    "结果不符合明确要求时最多自行重画一次。不要为了更好看而反复生成。失败时说明原因。",
+    "图片会自动展示。完成后用一两句话回应，不要输出图片链接或复述提示词。",
+    target ? "用户指定要修改的图片是 " + target + "。" : "",
+    options.count ? "用户本次要 " + options.count + " 张新图。" : "",
+  ].filter(Boolean).join("\n")
+}
+```
+
+### 4. 图片编号
+
+`src/runtime/image-refs.ts` 把 `model-adapter.ts` 中的 `editableImages` 搬过来，并返回编号：
+
+```ts
+export type ImageRef = { id: string; imageId: string; role: "user" | "assistant"; image: string; meta?: ImageMeta }
+/** 按当前分支的出现顺序编号。每次都从完整分支计算，编号不随上下文条数变化。 */
+export function imageRefs(messages: readonly ThreadMessage[]): ImageRef[]
+```
+
+- `model-adapter.ts:133` 去掉 `selectedMode` 的限制，只有 `runOutput` 仍取最后一条消息。普通工作模式也能改之前的图。
+- `ChatRequest.editableImages` 的元素加 `id`，另加 `imageTotal`（完整分支的图片数）。`createToolRun` 用 `ref.id` 建表，新图编号从 `imageTotal + 1` 开始。相关测试的样例补上 `id`。
+- 工具说明里只列最近 20 张，编号不变。
+- 新图的编号在完成时分配，与写入 `extra` 的顺序相同，下一问重新计算时编号一致。
+
+**让模型知道旧图是什么**　`contextHistory` 把助手消息中的图片换成一行文字：
+
+```text
+［已生成 img3：一只橘猫坐在窗台上，水彩风格…］
+```
+
+提示词取前 80 个字，旧图没有参数时只写编号。所有模式都这样做，解决只有图片的回答在后续对话中消失的问题。用户上传的图片在消息末尾补一行编号。
+
+### 5. 让模型看到图
+
+`ChatRequest` 加 `viewImages`，仅在 `preset === "image"` 且 `supportsImages(model)` 时为真。
+
+- **新图**　每轮工具执行后，在工具结果后面追加一条用户消息，内容为「img3 的画面，仅供核对。」和图片。位置是 `responses.ts:566` 和 `chat-completions.ts:168` 之后。两种协议都能用。
+- **旧图**　新增工具 `view_image({ image_id })`，把指定图片以同样方式放进下一轮。
+- 发送前用 `rasterize` 缩到最长边 1024 的 WebP。
+- **只发一次**　`store: false` 每轮都重发历史。`tools.replay` 已经会把旧图片换成「［已提供图片］」，只需放行刚生成的那一条：
+
+```ts
+let fresh: object | undefined
+function replay(messages: object[]) {
+  const keep = fresh
+  fresh = undefined
+  // 其余逻辑不变，遇到 message === keep 时原样返回。
+}
+```
+
+`view_image` 也要设 `drew = true`。否则这一问没有生图时，`replay` 会直接返回原消息，旧图每轮都重发。
+
+### 6. 空闲超时
+
+`driver.ts` 的 `builtin()` 在执行工具前和每次收到增量后调用 `received(0)`，它会启动 120 秒的计时器。生图工具在这两处之后立即 `clearIdleTimer()`，改由 BP 的 10 分钟限制和任务的 30 分钟总限制控制。不要改 `limits.idleMs`，对话流仍需要它。
+
+### 7. 工具名集中
+
+`image-data.ts` 导出 `imageTools = ["generate_image", "edit_image", "generate_images"]`，替换 `driver.ts:206`、`interaction.ts:110,112`、`engine.ts:194`、`task-activity.tsx:30`、`task-recovery.tsx:26` 里写死的名字。漏掉任何一处，都会出现恢复后重复生图，或「不要生图」的限制失效。
+
+### 测试
+
+- `image-refs.test.ts`：多轮、上传与生成混合、切换分支、上下文条数变化时编号不变。
+- `model-adapter.test.tsx`：普通提问只有一次对话请求；第三问改第一张图时上传的是第一张；恢复后沿用 `preset` 和参数。
+- `tools.test.ts`：两种协议下新图只出现在下一次请求；不支持看图时不出现；`view_image` 编号无效时交回错误。
+- `driver` 测试：用假计时器让图像请求等待 5 分钟，任务不中断；对话流 120 秒无数据仍中断。
+- 新增 `tests/e2e/image-agent.spec.ts`：勾选、连续两次改图、刷新后继续改、关闭开关、关闭工作模式后的旧流程、390 像素。
+- 现有 `images.spec.ts`、`composer.spec.ts`、`layout.spec.ts`、`tools.spec.ts`、`workspace.spec.ts` 用到「创建图像」入口，按新行为核对。
+
+---
+
+## BR 多图、多参考图与改图参数
+
+**独占路径**　`src/lib/api/{images,tools}.ts`、`src/runtime/tasks/{plan,state}.ts`。
+
+### 工具
+
+| 工具 | 参数 | 什么时候提供 |
+|---|---|---|
+| `generate_image` | 现有参数，加 `format` | 总是 |
+| `edit_image` | `image_id`、`prompt`，新增 `reference_ids`（最多 15 个）、`size`、`quality`、`background`、`format` | 有可改的图时 |
+| `generate_images` | `images: [{ prompt, reference_ids? }]`（2 到 8 项），共用的 `size`、`quality`、`background`、`format` | 仅生图 Agent |
+| `view_image` | `image_id` | 仅生图 Agent 且模型支持看图 |
+
+- 保留 `edit_image` 的 `image_id`，它是被修改的图，排在表单第一位。遮罩也作用于第一张。
+- 生图 Agent 中的 `generate_image` 去掉 `count`，多张改用 `generate_images`。普通聊天保留 `count`。
+- 带 `reference_ids` 的项目走改图接口。只有一张图时字段名用 `image`，多张时用 `image[]`。
+- 提示词补一句：「多张互不相关的图一次提交。需要统一风格的成套图，先生成一张基准图，再用 generate_images 并引用它。」
+
+### 为什么用一个工具画多张
+
+任务引擎和普通聊天都逐个执行工具调用，恢复、去重和授权也按调用计算。把并发放在一次调用内部，这些逻辑都不用改。
+
+`tools.ts` 的 `invoke` 遇到 `generate_images` 时，用下面的函数同时进行 3 个请求 ✅：
+
+```ts
+async function* pool<T, R>(items: readonly T[], size: number, run: (item: T) => Promise<R>) {
+  const running = new Map<number, Promise<{ index: number; value: R }>>()
+  let next = 0
+  while (next < items.length || running.size) {
+    while (next < items.length && running.size < size) {
+      const index = next++
+      running.set(index, run(items[index]).then(value => ({ index, value })))
+    }
+    const done = await Promise.race(running.values())
+    running.delete(done.index)
+    yield done
+  }
+}
+```
+
+- `run` 不能抛错，失败时返回 `{ error }`，否则一张失败会中断其他图。`auth` 错误和取消要先记下，等已发出的请求结束后再抛出。
+- 遇到额度不足等会停止生图的错误时，不再发新请求，已发出的照常等待。
+- 每完成一张就 `yield { image, imageMeta }`，立即显示。
+- 工具结果按提交顺序写明每一项：
+
+```json
+[{ "index": 1, "image_id": "img4" }, { "index": 2, "error": "HTTP 429 请求过于频繁" }]
+```
+
+- 至少成功一张，本次调用就算完成，恢复时不会整批重做。
+
+### 上限
+
+`state.ts` 的 `limits` 加 `images: 8`、`imageRequests: 12`、`imageParallel: 3`。计数放在 `createToolRun` 里，只对生图 Agent 生效。超出时告诉模型「已达到本问上限」，不发请求。恢复后的任务重新计数。
+
+### 参数合并
+
+在 `imageTask` 校验之后、发请求之前合并用户的选择：
+
+- `format`、`quality`：用户选了就用用户的。
+- `size`：`mergeSize(task.size, options)`。
+- 用户选了 JPEG 而模型要透明背景：去掉 `background`。
+- 改图时未指定的参数不发送。原图是 SVG 且用户没有要求其他格式时，输出仍用 SVG（以 BP 的验证结论为准）。
+
+### 测试
+
+- `pool`：最多同时 3 个、完成顺序、空列表。
+- 5 张中第 2 张失败；中途额度不足；中途停止后不再发请求。
+- 编号与消息中的图片顺序一致，下一问仍一致。
+- 两张参考图时表单含两个 `image[]`；SVG 参考图上传的是 PNG；一张图时字段名仍为 `image`。
+- 用户选择覆盖模型参数的每种组合。
+
+---
+
+## BS 参数面板与图片操作
+
+**独占路径**　新增 `elements/image-options.tsx`、`elements/{chat-tools,image,generated-image}.tsx`、`src/lib/chat-options.tsx`、`src/features/artifacts/grant.ts`、`src/lib/api/client.ts`、`src/runtime/model-adapter.ts`、中英文词表。
+
+### 面板
+
+- 点「创建图像」标签打开，用已有的 `ui/popover.tsx` 和 `ui/select.tsx`，按需加载。手机上同样用弹出框，不加常驻工具栏。
+- 标签显示已选的值，如「创建图像 · SVG · 16:9」。全部为自动时只显示「创建图像」。
+
+| 选项 | 可选值 | 显示条件 |
+|---|---|---|
+| 格式 | 自动、PNG、JPEG、WebP、SVG | SVG 需要 `vector` |
+| 比例 | 自动和 8 种比例 | 没有 `custom` 时只有 1:1、3:2、2:3 |
+| 清晰度 | 自动、1K、2K、4K | 需要 `custom` |
+| 质量 | 自动、低、中、高、极高、最高 | 后两档需要 `extended` |
+| 张数 | 自动、1 到 8 | 总是。只影响新图，不影响改图 |
+
+- 按账号保存在 `storageKey("image-options")`，JSON 格式。读取时逐项校验，换模型后不支持的值按自动处理，不删除。
+- 发送时写入 `runConfig.custom.imageOptions`，任务状态和回答的元数据也保存一份。重试读取当时的值，不读当前面板。
+
+### 图片操作
+
+直接操作沿用 `grant.ts` 的做法：授权只存在于本次运行的内存中，备份和历史不能触发生图。`grantImageEdit(imageId, mask)` 改为 `grantImage(imageId, { mask?, change? })`。`model-adapter.ts:97-104` 据此组成 `imageTask`，`client.ts:68` 直接请求。
+
+| 操作 | 做法 |
+|---|---|
+| 继续修改 | 打开生图模式，把 `runConfig.custom.imageTarget` 设为这张图，输入框上方显示缩略图，可移除。发送后清除 |
+| 重新生成 | 用 `ImageMeta` 原样再请求一次。原来是改图的，按 `refs` 找回参考图 |
+| 换比例 | 同上，替换 `size`。原图没有参考图时，把原图作为参考图，避免画面完全变样 |
+| 框选重画 | 保留现有界面。不支持 GIF。原图是 SVG 时转成 PNG，结果也是 PNG，界面注明 |
+| 下载为 | PNG、JPEG、WebP，用 `rasterize`。SVG 另有原格式 |
+
+- 结果作为新的一问一答追加，原图保留。
+- 「重新生成」和「换比例」放进图片的更多菜单，只在有 `ImageMeta` 且当前没有运行时显示。
+- 参考图已不在当前分支时，按钮停用并说明原因。
+
+### 测试
+
+- 面板：按模型显示选项、键盘操作、刷新后保留、切换账号后互不影响。
+- 运行中修改面板，当前任务的请求不变。
+- 重新生成和换比例只有一次图像请求，没有对话请求。
+- 伪造的 `runConfig` 和导入的备份不能触发直发。
+- 浅色、深色、1280 和 390 像素截图，与示例截图并排核对。
+
+---
+
+## BT 中间预览图与 GIF
+
+**独占路径**　`src/lib/api/{images,image-preview}.ts`、`elements/generated-image.tsx`、`src/config/site.ts`、设置通用页。
+
+### 中间预览图
+
+- 新增功能开关 `imagePreview`，站点默认允许，用户默认关闭（E9）。
+- 开启且格式不是 SVG 或 GIF 时，请求带 `stream: true` 和 `partial_images: 2`。
+- 响应类型是 `text/event-stream` 时用 `sse.ts` 的 `readEvents` 解析，否则按原来的 JSON 处理。不要假定渠道一定返回流。
+
+| 事件 | 处理 |
+|---|---|
+| `image_generation.partial_image`、`image_edit.partial_image` | 取 `b64_json`，更新预览 |
+| `image_generation.completed`、`image_edit.completed` | 取最终图和用量 |
+| 含 `error` 的事件 | 按图像失败处理，保留服务端说明 |
+
+- 流结束仍没有最终图时报错，不能把中间图当结果。
+- 预览只放内存，按消息和请求序号存取，可参照 `image-preview.ts`。不要放进消息内容，否则会随检查点写入历史。
+
+### GIF
+
+- `format` 增加 `gif`，面板增加帧数（2 到 16，默认 9）和每帧时长（默认 200 毫秒，步进 10）。
+- 能力判断与 SVG 相同。上游还要求账号有 GIF 预览权限，失败时显示原因。
+- 改 GIF 时取第一帧作参考图，界面注明。
+
+### 测试
+
+- 正常流、没有最终图的流、中途报错、返回 JSON。
+- 预览不出现在 IndexedDB 和备份中。
+- SVG 和 GIF 的请求体没有 `stream` 和 `partial_images`。
+
+---
+
+## BU 第四版联调与发布验收
+
+按计划中的验收项逐条执行。需要更新的文档：
+
+- `docs/PROJECT.md` §2 功能范围、§3.2 接口、§3.3 任务、§5 清单、§8 安全、§9 界面规范。
+- `docs/DEPLOY.md`：`svgModel`、`imagePreview`、New API 版本、代理超时、改图可上传多张图。
+- `README.md`、`README.en.md` 的功能说明。
+
+若从参考项目拷贝了代码，在 `public/third-party-licenses.txt` 补上 `gpt_image_playground` 和 `Copyright (c) 2026 CookSleep`。本文中的代码是自己写的，不用补。
+
+---
+
+## 附录：对话模型直接写 SVG（未排期）
+
+渠道没有 SVG 权限时的备选，负责人确认后再做。
+
+- `markdown-text.tsx` 中语言为 `svg` 的代码块，回答完成后用 `cleanSvg` 清理并以 `<img>` 显示，可切换源码和下载。做法与 `chart` 代码块相同。
+- 清理失败时显示源码。
+- 不增加图像接口的费用，只计对话模型的输出。
+- 这种图不进入图片编号，不能用 `edit_image` 修改，让模型改代码即可。
