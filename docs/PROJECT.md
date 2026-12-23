@@ -175,9 +175,9 @@ New API 聊天预设使用本站地址加 `#key={key}&url={address}`。控制台
 - 数学公式：`apps/docs/content/docs/guides/latex.mdx`
 - 模型适配器、流式、思考过程：`apps/docs/content/docs/runtimes/custom/local-runtime.mdx`
 
-任务界面复用 `run-activity`、`agent-plan`、`agent-status.aui`、`task-card`、`message-queue` 和 `approval-card`。成果复用 `artifact-card`、`canvas-split`，代码审查复用 `file-tree` 和 `reviewable-diff`。逐项来源和许可证见[第三方声明](../THIRD_PARTY_NOTICES.md)。
+任务界面复用 `run-activity`、`agent-plan`、`agent-status.aui`、`task-card`、`message-queue` 和 `approval-card`。成果复用 `artifact-card`、`canvas-split`，代码审查复用 `file-tree` 和 `reviewable-diff`。许可证见[第三方许可](../public/third-party-licenses.txt)。
 
-第三版从 `@assistant-ui/react@0.15.42` 标签复用 21 个元素文件和 `utils/duration.ts`，包括分工列表、来源、提醒、输入菜单、引用、搜索、研究、图表、小工具、定时卡和运行输出。沿用同一套会话列表、历史适配器、消息队列和草稿管理。完整路径及此前版本的来源均见[第三方声明](../THIRD_PARTY_NOTICES.md)。
+第三版从 `@assistant-ui/react@0.15.42` 标签复用 21 个元素文件和 `utils/duration.ts`，包括分工列表、来源、提醒、输入菜单、引用、搜索、研究、图表、小工具、定时卡和运行输出。沿用同一套会话列表、历史适配器、消息队列和草稿管理。许可证见[第三方许可](../public/third-party-licenses.txt)。
 
 ### 5.2 必须自己写
 
@@ -210,7 +210,8 @@ New API 聊天预设使用本站地址加 `#key={key}&url={address}`。控制台
 new-api-chat/
 ├─ AGENTS.md                  协作规则
 ├─ CLAUDE.md                  指向 AGENTS.md
-├─ THIRD_PARTY_NOTICES.md     第三方代码的版权声明
+├─ LICENSE                    MIT 协议
+├─ public/third-party-licenses.txt  第三方代码的版权声明，随站点发布
 ├─ docs/
 │  ├─ PROJECT.md              项目书（本文件）
 │  ├─ PLAN.md                 工作计划、任务卡、状态表
@@ -367,7 +368,7 @@ export interface ChatSettings {
 
 界面基于 assistant-ui 官方 ChatGPT 示例，项目和侧栏参照用户提供的截图。外壳采用 `apps/docs/components/pages/examples/clone-thread-shell.tsx`，欢迎页、输入框和对话布局采用同目录的 `chatgpt.tsx`。保留示例的结构、类名、间距、圆角和字号，按需适配中英文、接入本站功能、移除没有能力支撑的按钮。
 
-每次改动都要和 `apps/docs/public/screenshot/examples/chatgpt.png` 并排对照。该图展示深色对话页。欢迎页按源码的 `EmptyState` 核对，本站当前效果见[桌面欢迎页截图](design/reference-home.png)。
+每次改动都要和 `apps/docs/public/screenshot/examples/chatgpt.png` 并排对照。该图展示深色对话页。欢迎页按源码的 `EmptyState` 核对，本站当前效果见[桌面截图](design/desktop.png)。
 
 ### 外壳与导航
 

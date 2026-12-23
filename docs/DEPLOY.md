@@ -8,11 +8,10 @@
 
 ```sh
 npm ci
-npm run check
-npm run test:browser
+npm run build
 ```
 
-自动化测试只使用模拟接口。Windows 默认使用本机 Chrome，其他系统首次运行前可执行 `npx playwright install chromium`。已有 Chrome 时可设置 `PW_CHANNEL=chrome`。构建检查首屏 JS 和调度器及其启动接线的 gzip 体积，上限分别为 450,000 和 2,000 字节，并核验大型依赖的加载时机和 Pyodide 文件。单独运行 `npm run test:ui` 或 `npm run test:content` 前需先执行 `npm run build`。
+构建时会检查首屏 JS 体积，超过上限会停止并给出原因。测试代码在 `alpha` 分支，运行 `npm run check` 和 `npm run test:browser`。
 
 ### 本机开发
 
@@ -53,7 +52,7 @@ docker compose up -d
 docker compose ps
 ```
 
-打开 [http://localhost:3000](http://localhost:3000)。`NEW_CHAT_PORT` 指定宿主机端口，容器内固定为 3000。v0.3.1 镜像发布后，如需固定该版本，可设置 `NEW_CHAT_IMAGE=ag471782517/new-chat:v0.3.1`。若服务器安装的是 `docker-compose`，上述命令使用同名的连字符形式即可。
+打开 [http://localhost:3000](http://localhost:3000)。`NEW_CHAT_PORT` 指定宿主机端口，容器内固定为 3000。需要固定版本时可设置 `NEW_CHAT_IMAGE=ag471782517/new-chat:v0.3.1`。若服务器安装的是 `docker-compose`，上述命令使用同名的连字符形式即可。
 
 - **从旧模板迁移**。替换 Compose 文件，或删除原有的 `build`、`pull_policy: build` 和 `./public/config.json:/app/dist/config.json:ro` 挂载。曾通过挂载配置的站点应先把自定义设置转入部署变量。若旧 `.env` 中有 `NEW_CHAT_IMAGE=new-chat:latest`，删除这行或换成带仓库名的镜像地址。执行 `docker compose pull` 后运行 `docker compose up -d --force-recreate`。旧挂载报 `not a directory` 时也可按此方法恢复，无需删除宿主机目录。
 - 只改变量后运行 `docker compose up -d`。更新镜像时先运行 `docker compose pull`。需要自行构建时，在源码目录执行 `docker build -t new-chat:local .`，再用 `NEW_CHAT_IMAGE=new-chat:local docker compose up -d --pull never` 启动。
@@ -265,7 +264,7 @@ sudo nginx -t && sudo nginx -s reload
 | 界面 | 在桌面和手机测试主题、侧栏、输入法和附件预览。启用嵌入时，再从控制台内检查一次 |
 | 工作与编程 | 两种协议分别检查工具兼容性、分工、暂停与停止、真实渠道额度变化、断流后确认恢复，以及只接受一个文件的下载结果 |
 | 本机功能 | 核对多标签页锁定、搜索、记忆、页面导出、定时检查、离线文件及代码隔离。选择可丢弃的测试目录核实冲突文件不会覆盖 |
-| 文件 | 按[第三版验收报告](handoff/ACCEPTANCE-v0.3.0.md)打开导出样例，核对打印分页、表格日期与空值、图片和演示稿字体 |
+| 文件 | 打开导出的文件，核对打印分页、表格日期与空值、图片和演示稿字体 |
 
 ## 5. 任务运行条件
 
@@ -293,4 +292,4 @@ Chrome 模拟检查覆盖父页面、存储、fetch、图片、预取、框架�
 4. **Docker 回退。** 更新前记录正在运行的镜像摘要、端口、回调与公开配置。保留可用旧镜像。将 `NEW_CHAT_IMAGE` 改回已验证的固定版本或镜像摘要并恢复对应公开设置。使用已有镜像时执行 `docker compose up -d --pull never --force-recreate new-chat`，用 `docker compose ps` 核对健康状态、`/config.json` 和普通聊天。只写 `latest` 不能保证取到原镜像。
 5. **保留浏览器数据。** 回退期间不要清空站点数据。使用原浏览器存储、同源站点、原 API 和原账号时，普通对话仍可读取。v0.2 不识别 v0.3 的 PIN 锁定、记忆、页面和定时设置。PIN 只遮挡内容，回退后已锁定对话可能直接可见。避免在旧版覆盖新记录。旧版可能显示选区修订或文件夹任务的恢复入口，这两类任务不能在旧版继续执行。需要这些数据时在支持它们的版本重开或追加导入备份。导入只恢复备份中明确保存的会话模式。v0.2 导出的旧格式没有模式字段，无法据此恢复工作或编程模式。导入不会恢复执行权限，重复导入会产生多份记录。旧版缓存清理脚本不会迁移历史数据。
 
-发布前由负责人在目标站点与容器各演练一次回退，并用实际设备模拟退到后台、断网和刷新。自动化使用模拟接口和模拟目录授权，覆盖范围见[第三版验收报告](handoff/ACCEPTANCE-v0.3.0.md)。真实渠道、目标容器、实体设备和实际目录写回须另行核验。
+发布前由负责人在目标站点与容器各演练一次回退，并用实际设备模拟退到后台、断网和刷新。自动化测试使用模拟接口和模拟目录授权。真实渠道、目标容器、实体设备和实际目录写回须另行核验。

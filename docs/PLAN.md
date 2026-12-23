@@ -95,6 +95,7 @@ F 通用化（1 个 AI）  站点配置、独立部署、界面和文档
 | BK | 修复镜像构建的首屏体积超限 | BJ | Claude | 待合并 |
 | BL | 去掉输入框的工作模式标签 | BK | Claude | 待合并 |
 | BM | 编程模式可直接写新代码及遗留问题 | BL | Claude | 待合并 |
+| BN | 整理说明、许可和正式版分支 | BM | Claude | 待合并 |
 
 T0 到 Q 已合并进 `main`。
 
@@ -348,6 +349,12 @@ T0 到 Q 已合并进 `main`。
 - **独占路径**　`src/features/artifacts/code/changes.ts` 的 `selectedSources`、`src/runtime/tasks/files.ts`、`src/runtime/tasks/engine.ts` 的询问范围、任务卡片、外壳的 `closeFile`、附件提示、相关测试、项目书对应条目、本任务卡和交接说明。
 - **目标**　编程模式没有代码附件时不再报错，可直接写代码、运行和新建文件。修复关闭工作区后焦点被移走、同批附件的超限提示被覆盖。
 - **验收**　两种协议下无附件可写代码和建文件，不开放修改建议。有附件或文件夹时仍逐份审查，已截取的代码仍在请求前拦截。通过 `npm run check` 和 `npm run test:browser`。
+
+### BN 整理说明、许可和正式版分支
+
+- **独占路径**　`README.md`、`README.en.md`、`LICENSE`、`public/third-party-licenses.txt`、关于页、`vitest.config.ts`、`scripts/sync-main.mjs`、`docs/design/`、相关文档引用、本任务卡和交接说明。
+- **目标**　说明精简，项目按 MIT 协议开源，依赖的许可声明集中到一个文件。`main` 只保留构建和部署需要的文件，`alpha` 保留全部内容。
+- **验收**　`alpha` 通过 `npm run check` 和 `npm run test:browser`。`main` 可独立安装、检查类型和构建，文档内链接有效。
 
 ## 5. 发布前核对
 

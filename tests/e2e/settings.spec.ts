@@ -121,9 +121,9 @@ for (const width of [1280, 390]) {
           await screenshot(page, prefix + "settings-" + name)
         }
         expect(api.requests.some(url => /\/backup-/.test(url))).toBe(false)
-        await dialog.getByText("开源许可与第三方声明").click()
-        await expect(dialog.locator("pre")).toContainText("MIT License")
-        await expect(dialog.locator("pre")).toContainText("Apache License")
+        await expect(dialog.getByText(/MIT 协议开源/)).toBeVisible()
+        const licenses = await page.request.get(await dialog.getByRole("link", { name: "第三方许可" }).getAttribute("href") ?? "")
+        expect(await licenses.text()).toMatch(/AgentbaseAI Inc[\s\S]*Apache License/)
         await fits(dialog.getByRole("region", { name: "关于" }))
         await dialog.getByRole("button", { name: "关闭" }).click()
         await expect(dialog).toHaveCount(0)

@@ -42,7 +42,7 @@
 - **依赖版本写死**，不用 `^` 或 `~`。
 - **大的库按需加载**：KaTeX、Shiki、Mermaid、pdfjs-dist、mammoth 不能进首屏。
 - **界面默认简体中文，可切换英文。新增界面词条同时提供两种语言，用户内容、站点自定义文字、上游说明和发给模型的内容保持原文**。
-- **assistant-ui 的代码可以拷**（MIT），拷了就在 `THIRD_PARTY_NOTICES.md` 里登记。**不要拷贝 AGPL 项目的代码**，只借鉴功能。
+- **assistant-ui 的代码可以拷**（MIT），新增其他来源的代码时在 `public/third-party-licenses.txt` 补上版权行和许可证。**不要拷贝 AGPL 项目的代码**，只借鉴功能。
 - **包从 npm 装**。本机克隆只用来看和拷，不要 `import` 克隆里的路径。
 - **不删除正在工作的做法**。要换一种接口或实现时，新旧并存、可切换，等负责人用真实密钥确认新做法可用后再删旧的。模拟接口的测试通过不算确认。
 - **接口报错要让用户看得见**。显示状态码和服务端说明（密钥按 `src/lib/api/errors.ts` 的规则隐藏），不要替换成固定文案。
@@ -55,6 +55,13 @@
 4. **自查**：`npm run check` 必须通过。它依次跑类型检查、lint、单元测试、打包。
 5. **写交接说明**：`docs/handoff/任务号.md`，内容见下。
 6. **提交**：提交说明用中文，一句话说清做了什么。状态表改成「待合并」。不要自己合并到 `main`。
+
+## 分支与发布
+
+- 日常开发都在 `alpha`，包含测试、计划和交接说明。
+- `main` 只放构建和部署需要的文件，由 `node scripts/sync-main.mjs` 从 `alpha` 生成，不要直接修改，也不要用 `git merge` 同步。
+- 新增只供开发使用的文件时，把路径加进该脚本的 `excluded`。
+- 版本标签打在 `main` 上。
 
 ## 通用完成标准
 
@@ -107,5 +114,5 @@
 | assistant-ui 文档 | `<assistant-ui>/apps/docs/content/docs/` |
 | 跑通过的最小骨架 | `docs/reference/verified-skeleton.tsx` |
 | 测试写法 | `docs/reference/verified-stream-test.tsx`、`docs/reference/verified-persist-test.tsx` |
-| 本项目欢迎页截图 | `docs/design/reference-home.png` |
+| 本项目界面截图 | `docs/design/desktop.png`、`docs/design/mobile.png` |
 | New API 对接约定 | `docs/PROJECT.md` §3、`docs/DEPLOY.md` 和 `public/config.json` |

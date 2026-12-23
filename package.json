@@ -2,6 +2,7 @@
   "name": "new-api-chat",
   "private": true,
   "version": "0.3.1",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22.13"
@@ -9,7 +10,7 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc -b",
-    "lint": "oxlint src scripts tests/e2e public/serviceWorker.js vite.config.ts --deny-warnings",
+    "lint": "oxlint src scripts tests/e2e public/serviceWorker.js vite.config.ts vitest.config.ts --deny-warnings",
     "test": "vitest run",
     "build": "vite build",
     "check": "npm run typecheck && npm run lint && npm run test && npm run build",

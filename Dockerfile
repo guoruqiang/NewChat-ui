@@ -4,7 +4,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --replace-registry-host=registry.npmmirror.com --no-audit --no-fund
 
-COPY index.html vite.config.ts tsconfig*.json THIRD_PARTY_NOTICES.md ./
+COPY index.html vite.config.ts tsconfig*.json ./
 COPY scripts/dev-config.ts scripts/public-config.ts scripts/verify-build.ts ./scripts/
 COPY src/ ./src/
 COPY public/ ./public/

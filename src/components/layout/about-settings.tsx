@@ -1,6 +1,5 @@
 import { useT } from "@/i18n"
 import { site } from "@/config/site"
-import notices from "../../../THIRD_PARTY_NOTICES.md?raw"
 
 declare const __APP_VERSION__: string
 
@@ -15,10 +14,10 @@ export default function AboutSettings() {
       <p className="py-4 leading-6">
         {t("通过 New API 与模型对话，使用助手和项目整理资料。对话、项目和附件保存在当前浏览器中，换设备前可在「数据」中导出备份。")}
       </p>
-      <details className="py-4">
-        <summary className="cursor-pointer font-medium">{t("开源许可与第三方声明")}</summary>
-        <pre className="bg-muted mt-3 rounded-xl p-4 font-sans text-xs leading-5 wrap-anywhere whitespace-pre-wrap">{notices}</pre>
-      </details>
+      <div className="flex flex-wrap items-baseline justify-between gap-2 py-4">
+        <p>{t("本项目采用 MIT 协议开源，感谢 assistant-ui 等开源项目。")}</p>
+        <a className="text-muted-foreground text-sm underline" href="/third-party-licenses.txt" target="_blank" rel="noopener noreferrer">{t("第三方许可")}</a>
+      </div>
     </div>
   )
 }
