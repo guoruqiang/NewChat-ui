@@ -4,7 +4,7 @@
 
 行号以 `4c532b8`（v0.3.3）为准，改动后以函数名为准。写法、开关和测试约定沿用 [DEV-v0.3.0.md §0](DEV-v0.3.0.md#0-通用约定)，浏览器测试的新文件要加进 `tests/e2e/playwright.config.ts` 的 `ui` 项目。
 
-标 ✅ 的代码已从本文提取，在 Node 25.8 和 jsdom 中运行，并通过严格类型检查。其余是接线示意，未运行。
+标 ✅ 的代码已从本文提取运行，并通过严格类型检查。用到画布的在 Chrome 中运行，其余在 Node 25.8 和 jsdom 中运行。其余是接线示意，未运行。
 
 ## 0. 全局设计
 
@@ -16,7 +16,7 @@
 | 生图 Agent | 勾选「创建图像」 | `runTask`，`preset: "image"`，最多 24 轮 |
 | 直发 | 点图片下方的按钮 | `client.ts` 中的 `options.imageTask` 分支，不请求对话模型 |
 
-三条路径最后都调用 `requestImage`。格式、清理、超时和用量只在这里处理一次。站点开启图片中继时，也只在这一处改走中继，见 [BV](#bv-图片中继)。
+三条路径最后都调用 `requestImage`。格式、清理、超时和用量只在这里处理一次。图片中继默认开启，也只在这一处接入，见 [BV](#bv-图片中继)。
 
 ### 0.2 新增文件
 
@@ -25,7 +25,7 @@
 | `src/lib/image-data.ts` | 图片地址的正则、生图工具名、图片参数的读写 |
 | `src/lib/image-options.ts` | 模型能力、比例与尺寸表、参数合并 |
 | `src/lib/svg.ts` | SVG 清理 |
-| `src/lib/image-canvas.ts` | 用画布转成 PNG / JPEG / WebP，可限制边长 |
+| `src/lib/image-canvas.ts` | 用画布转成 PNG / JPEG / WebP，可限制边长。框选重画后还原选区外的画面 |
 | `src/runtime/image-refs.ts` | 给当前分支的图片编号 |
 | `src/components/assistant-ui/elements/image-options.tsx` | 参数面板，按需加载 |
 | `src/i18n/en-more.ts` | 首屏用不到的英文词条 |
@@ -67,6 +67,53 @@ export type ImageMeta = {
 | 参考图 | 最多 16 张，PNG / WebP / JPEG，每张小于 50 MB |
 | 表单里的 `svg` | 展开为 `svg[model]` |
 | New API 转发 | `output_format` 在检查过的 rc.40 至 rc.53 中都会转发。JSON 请求里的 `svg` 从 `v1.0.0-rc.49` 起转发。`main` 分支的改图表单原样转发所有文字字段，接受 `image` 和 `image[]` |
+
+---
+
+## BX 修复已知问题
+
+**独占路径**　补丁涉及的 22 个文件，以 `git apply --stat docs/reference/verified-known-bugs.patch` 列出的为准。
+
+### 怎么用
+
+在 `alpha` 上直接应用，之后按正常流程自查和写交接说明：
+
+```sh
+git apply --check docs/reference/verified-known-bugs.patch
+git apply docs/reference/verified-known-bugs.patch
+npm run check
+```
+
+补丁基于 `c0a6cfc` 的代码 ✅。排在 BP 之前，否则 BP、BQ 改过同一处后要手动合并。
+
+### 每一项的原因和改法
+
+| 问题 | 原因 | 改法 |
+|---|---|---|
+| 备份导不回来 | 文件名整段命中密钥规则，扩展名也被隐藏，导入时认不出类型 | `redact.ts` 新增 `redactName`，保留扩展名。隐藏后重名的加序号。只用于有已知扩展名的名称，其他仍整段隐藏 |
+| 旧标签页覆盖置顶、锁定、项目 | `updateCustom` 会写回整个元数据，旧标签页手里是旧值 | `createChatStorage` 记住本页持有的值，写入时只改本页动过的字段。所有调用处都不用改 |
+| 清除 PIN 漏掉别处新锁的对话 | 只处理本页已知的会话 | 先 `threads.reload()` 再解锁 |
+| 恢复后重复生图 | `driver.ts` 不复用限定范围之前的调用 | 生图和改图允许复用。参数由限定后的模型重新写出，结果只有编号，不会带回已撤回的资料 |
+| 打印露出密钥 | 只在解析前脱敏，字符实体在解析时才还原 | 把 `offline.ts` 的做法提成 `src/runtime/redact-tree.ts`，打印也在解析后再脱敏一次 |
+| 页面编辑器丢输入 | 写入期间的手稿不算「未保存」，被其他操作的结果盖掉 | `usePages` 改为按最新视图合并。他页删除时保留正在写的文字并提示 |
+| 误清未读 | 新回答没写进本机时，存储和旧标签页都是旧内容，比较结果相同 | 未读另存回答编号 `unread-answers`，看到这条回答才清除。原来的键不变，旧版能读 |
+| 选中的文字消失 | 首次回答出现后才加载 Markdown 渲染器，加载完替换了整段文字 | 提问后就开始加载 |
+| 回退 v0.2 后续问多出工具 | 运行结果的续问和普通提问算出同一个范围摘要 | `scopeOf` 加入 `runOutput` 和 `reviewDiff`，旧版核对不上就拒绝恢复 |
+
+### 要注意的地方
+
+- 元数据的读取和写入之间没有跨标签页的锁，两个标签页恰好同时写仍可能丢一次。要完全避免得加 Web Locks，本卡不做。
+- 误清未读只处理成功的回答。失败的回答不一定进入历史，仍按原来的方式核对。
+- 升级后，升级前中断的「运行结果续问」和「审查补丁」不能再恢复，会提示范围已变化。普通任务不受影响。
+- 英文首屏增加约 440 字节，还剩约 250 字节。开启记忆的用户在首页会另外加载约 545 字节（v0.3.0 验收时的数字），构建检查不统计，相加后会超出约 300 字节。所以单独发布 BX 之前，要先做 BP 的第零步。
+
+### 已经验证的
+
+在副本里应用同一份补丁后：类型检查、lint 通过，1323 项单元测试通过，Node 24.24.0 打包通过。新增的 8 项单元测试在旧代码上全部失败。跨标签页清除 PIN 的浏览器测试，旧代码失败，新代码通过。
+
+全量浏览器测试 536 项，534 项通过。另外 2 项是副本缺少 PDF 资源造成的，补齐后单独重跑通过。重名加序号是全量之后补的，只重跑了相关单元测试。
+
+选区消失的原因靠记录节点变化确认：旧代码 24 轮里失败 12 轮，每次都是整段文字被替换。改后 24 轮全部成功。
 
 ---
 
@@ -140,7 +187,7 @@ export function imageAbility(model: string) {
 `src/lib/api/images.ts`：
 
 1. `ImageTask` 改为 `{ prompt; images?: string[]; mask?: Blob; size?; quality?; background?; format?; count? }`。`imageEdit` 改名为 `imageTask`，类型同上。
-2. `generate_image` 增加 `format`，可选值为 `png`、`jpeg`、`webp`，`vector` 为真时加 `svg`。说明写「仅当用户要求 SVG、矢量图或指定格式时填写」。
+2. `generate_image` 增加 `format`，可选值为 `png`、`jpeg`、`webp`，`vector` 为真时加 `svg`。说明写「仅当用户要求 SVG、矢量图或指定格式时填写」。工具说明再加一句「用户要 SVG 图片时用本工具，不要自己写 SVG 代码」，普通聊天也因此生效（E15）。
 3. `size` 的可选值按能力给。`custom` 为真时是 `auto` 加 8 种比例的 1K 和 2K，否则保持现有 4 种。4K 只能由用户在面板里选。
 4. 请求体在模型给出格式时才带 `output_format`，否则不带，保证与 v0.3.3 一致。格式为 `svg` 且 `site.svgModel` 非空时带 `svg: { model }`，改图表单用 `svg[model]`。
 5. `jpeg` 与 `transparent` 同时出现时按参数错误交回模型。
@@ -265,7 +312,7 @@ const sent = new Map<object, string>()
 - `available` 为假时（站点或用户关闭工作模式），入口仍调用原来的 `choose("image_generation")`。
 - 与编程、深度研究互斥，选一个就取消另一个。可以与「搜索网页」同时使用。
 - `ComposerMode` 显示「创建图像」标签，点 × 关闭。
-- **E2 若改为只管一条消息**：把状态放进 `runConfig.custom.preset`，由 `useTools().reset()` 清除，其余不变。
+- 状态跟着对话走，发送后不清除，刷新和重开后仍然有效（E2）。新对话默认不勾选。
 
 ### 2. 每一问怎么判断
 
@@ -302,6 +349,7 @@ export function imagePrompt(options: ImageOptions, target?: string) {
     "提示词写完整的画面、风格、构图和文字内容，保留用户原话中的具体要求。修改时写明哪些部分保持不变。",
     "结果不符合明确要求时最多自行重画一次。不要为了更好看而反复生成。失败时说明原因。",
     "图片会自动展示。完成后用一两句话回应，不要输出图片链接或复述提示词。",
+    "用户要 SVG 或矢量图时，在生图工具里把 format 设为 svg。不要在回答里自己写 SVG 代码，也不要用文字或代码代替图片。失败时说明原因，不改用其他格式。",
     target ? "用户指定要修改的图片是 " + target + "。" : "",
     options.count ? "用户本次要 " + options.count + " 张新图。" : "",
   ].filter(Boolean).join("\n")
@@ -357,12 +405,12 @@ function replay(messages: object[]) {
 
 ### 7. 工具名集中
 
-`image-data.ts` 导出 `imageTools = ["generate_image", "edit_image", "generate_images"]`，替换 `driver.ts:206`、`interaction.ts:110,112`、`engine.ts:194`、`task-activity.tsx:30`、`task-recovery.tsx:26` 里写死的名字。漏掉任何一处，都会出现恢复后重复生图，或「不要生图」的限制失效。
+`image-data.ts` 导出 `imageTools = ["generate_image", "edit_image", "generate_images"]`，替换 `driver.ts:206`、`interaction.ts:110,112`、`engine.ts:194`、`task-activity.tsx:30`、`task-recovery.tsx:26` 里写死的名字。漏掉任何一处，都会出现恢复后重复生图，或「不要生图」的限制失效。BX 在 `driver.ts` 里新增的 `drawn` 判断也要换成它。
 
 ### 测试
 
 - `image-refs.test.ts`：多轮、上传与生成混合、切换分支、上下文条数变化时编号不变。
-- `model-adapter.test.tsx`：普通提问只有一次对话请求；第三问改第一张图时上传的是第一张；恢复后沿用 `preset` 和参数。
+- `model-adapter.test.tsx`：普通提问只有一次对话请求；提示词和工具说明都写明不自己写 SVG；第三问改第一张图时上传的是第一张；恢复后沿用 `preset` 和参数。
 - `tools.test.ts`：两种协议下新图只出现在下一次请求；不支持看图时不出现；`view_image` 编号无效时交回错误。
 - `driver` 测试：用假计时器让图像请求等待 5 分钟，任务不中断；对话流 120 秒无数据仍中断。
 - 新增 `tests/e2e/image-agent.spec.ts`：勾选、连续两次改图、刷新后继续改、关闭开关、关闭工作模式后的旧流程、390 像素。
@@ -374,11 +422,16 @@ function replay(messages: object[]) {
 
 **独占路径**　`AGENTS.md`（只加两条例外）、`Dockerfile`、`.dockerignore`、`deploy/{serve-config,start}.mjs`、`scripts/{image-relay,public-env}.ts`、`src/config/site.ts`、`src/lib/api/{relay,images,client}.ts`、`src/lib/{image-jobs,storage}.ts`、`src/app/App.tsx`、`tests/e2e/relay.spec.ts`、配置示例、`docs/{DEPLOY,PROJECT}.md`、中英文 README。
 
-负责人没有同意修改规则之前不要开工。
+中继、默认开启和保留 1 小时都已由负责人确认。`AGENTS.md` 的两段文字还没有确认，开工前先请负责人过目。
 
 ### 1. 现成的原型
 
-中继服务、浏览器端和容器入口已经写好，见 [docs/reference](reference/README.md#图片中继原型)，按表里的位置搬过去 ✅。在 Node 24.24.0 上 16 项测试通过，类型检查和 lint 通过。容器入口配合 `serve@14.2.8` 跑通了静态页面、配置文件、404、取图和退出。没有在 Docker 镜像和真实渠道中运行。
+中继服务、浏览器端、容器入口和配置脚本的改动都已经写好，见 [docs/reference](reference/README.md#图片中继原型)，按表里的位置搬过去 ✅。
+
+- 在 Node 24.24.0 上 21 项测试通过，类型检查和 lint 通过。
+- 容器入口配合 `serve@14.2.8`，跑通了静态页面、边画边传、删除和退出。
+- 配置脚本跑通了六种情况：默认开启、用变量关闭、同源且没填上游、同源且填了上游、上游填错、开关填错。
+- 本机没有 Docker，没有在镜像里运行过，也没有请求过真实渠道。
 
 ### 2. 接口
 
@@ -387,44 +440,64 @@ function replay(messages: object[]) {
 | 请求 | 结果 |
 |---|---|
 | `POST /relay/<编号>/v1/images/generations` 或 `/edits` | `202 pending` 已接收，编号重复时不再请求上游。`413`、`503` 加 `refused` 表示没有接收，可以直连 |
-| `GET /relay/<编号>` | 最多等 25 秒。`202 pending` 还在画，`200 done` 附上游正文，原状态码在 `x-relay-status`，`404 none` 没有这个编号或密钥不符 |
+| `GET /relay/<编号>?from=<字节数>` | 从已收到的位置接着取，最多等 25 秒。返回的状态见下表 |
 | `DELETE /relay/<编号>` | `204 removed`。还在画时一并中断上游请求 |
+
+| `GET` 的 `x-relay` | 含义 |
+|---|---|
+| `202 pending` | 还没有新内容，继续等 |
+| `200 partial` | 到目前为止的完整事件，用于中间预览图。只有上游返回事件流时才会出现 |
+| `200 done` | 最后一段内容，图片已画完 |
+| `200 refused` | 没能连上 New API，请求没有发出，可以直连 |
+| `404 none` | 没有这个编号，或密钥不符 |
+
+原状态码在 `x-relay-status`，原类型在 `x-relay-type`，正文按二进制返回。
 
 | 限制 | 值 |
 |---|---|
 | 单张生成时限 | 10 分钟 |
-| 完成后没人取的保留时间 | 10 分钟（E13） |
+| 完成后没人取的保留时间 | 1 小时（E13） |
 | 单次请求或结果 | 100 MB |
-| 全部暂存 | 512 MB、200 个任务 |
-| 同一密钥 | 6 个任务 |
+| 全部暂存 | 200 个任务，内存取 512 MB 和可用内存四分之一中较小的 |
+| 同一密钥 | 16 个任务，含等待取走的 |
 
+- **接收前先确认上游可用**。第一次提交时不带密钥查询上游的 `/v1/models`，回答是 JSON 才接收，5 秒没有回答就拒绝，60 秒后再试。容器里的 `localhost` 指向容器自己，地址填错时会查到网页，因此能识别出来。
+- 拒绝接收前先读完上传的内容，否则浏览器只会看到网络错误，不知道可以直连。
 - 向上游请求用 `node:http` 和 `node:https`，不用自带的 `fetch`。后者默认 5 分钟等不到响应头就断开，慢图会失败。
+- 事件流只交出完整的事件。上游中途断开时去掉不完整的部分，补一条带说明的错误事件。
 - 只接受两条图像路径，上游地址由部署者写死，浏览器不能指定。
 
 ### 3. 配置
 
 | 名称 | 位置 | 说明 |
 |---|---|---|
-| `imageRelay` | 公开配置，默认 `false` | 告诉浏览器可以使用中继。Docker 变量 `CHAT_IMAGE_RELAY` |
-| `RELAY_UPSTREAM` | 只在服务端 | New API 的内网地址。留空时用 `apiBase`。`apiBase` 是同源路径时必填 |
+| `CHAT_IMAGE_RELAY` | 环境变量，默认开启 | 填 `false` 关闭 |
+| `RELAY_UPSTREAM` | 环境变量，只在服务端使用 | New API 的内网地址。留空时用 `apiBase` |
+| `imageRelay` | 公开配置，由容器启动时写入 | 告诉浏览器可以使用中继。不让部署者手填，写了也会被启动脚本覆盖 |
 
-- `serve-config.mjs` 在开启时把 `{ upstream }` 写进系统临时目录的 `relay.json`，否则删除旧文件。文件里不含密钥。`RELAY_UPSTREAM` 不得写进 `config.json`。
-- `Dockerfile` 复制 `scripts/image-relay.ts` 和 `deploy/start.mjs`，`.dockerignore` 同步放行。启动命令改为：
+- 用户设置里没有这个开关（E14）。
+- `serve-config.mjs` 和 `public-env.ts` 的改动见 [verified-image-relay-deploy.patch](reference/verified-image-relay-deploy.patch) ✅。启用时把 `{ upstream }` 写进系统临时目录的 `relay.json`，不启用时删除旧文件。文件里不含密钥，`RELAY_UPSTREAM` 不会出现在 `config.json` 中。
+- `apiBase` 是同源路径又没填 `RELAY_UPSTREAM` 时，中继不启用，日志提示一次，网站照常启动。不能报错退出，否则现有部署一升级就打不开。`RELAY_UPSTREAM` 填了但格式不对时才报错。
+- `site.ts` 新增 `imageRelay: config.imageRelay === true`。静态托管和本机开发没有这个字段，浏览器直接连 New API，不会白传一次。
+- `Dockerfile` 复制 `scripts/image-relay.ts` 和 `deploy/start.mjs`，`.dockerignore` 同步放行。启动命令改为 ✅：
 
 ```sh
 node deploy/serve-config.mjs && if [ -f /tmp/relay.json ]; then exec node deploy/start.mjs; else exec serve web -l 3000 -c /tmp/serve.json --no-port-switching --no-request-logging; fi
 ```
 
+- `.env.example` 加上两个变量并注明默认开启。`docker-compose.yml` 已用 `env_file` 传入，不用改。
 - CSP 不用改，中继与页面同源。
-- nginx 静态部署默认没有中继。把 `imageRelay` 误设为 `true` 时，提交会得到没有 `x-relay` 的回答，自动改为直连。
 
 ### 4. 浏览器端接线
 
 `client.ts` 的图像请求满足以下条件时先调用 `requestViaRelay`，返回 `undefined` 再直连：`site.imageRelay` 为真，且 `session.apiBase === site.apiBase`。
 
+- 每次请求用新的编号。提交后结果不明时，`requestViaRelay` 会先凭原编号查询，不会直接重发。
+- 上游返回事件流时，取回的也是事件流，可以直接交给 BT 的解析。
 - 错误状态码按直连同样处理：`!response.ok` 时用 `responseError`，401 仍会让登录失效。
 - 走中继时不套用 BP 的 10 分钟计时，由中继计时。页面冻结期间浏览器的计时不准，否则回到前台会立即报超时。
 - 走中继时任务的 30 分钟总限制仍然有效。
+- 只有用户点停止时才让中继删除并中断上游。切换账号、任务到时限或长时间没有数据时保留，回来还能取。原型按中止原因区分，任务层不要把这些原因统一换成 `AbortError`。
 - 改图的 `FormData` 不要手动设置 `Content-Type`。
 
 ### 5. 本机记录
@@ -449,7 +522,8 @@ export type ImageJob = {
 
 - 临时聊天不写记录，收到就确认。
 - `storage.ts` 删除对话时，按键的范围删除记录，并逐个发送 `DELETE`。清空历史已经按账号前缀删除，只需补发 `DELETE`。
-- 用户点停止时删除记录，`requestViaRelay` 会通知中继。
+- 用户点停止时删除记录，`requestViaRelay` 会通知中继。其他原因中止时保留记录。
+- 中间预览图不写进记录，只有最终图写。
 
 ### 6. 刷新后取回
 
@@ -457,7 +531,7 @@ export type ImageJob = {
 
 1. 读取这个会话的记录。`keyId` 与当前密钥不同时跳过并保留。
 2. 用 Web Locks 锁住 `nwafu:relay:<编号>`，`ifAvailable: true`。拿不到说明另一个标签页正在处理。原页面提交前也要持有同一把锁。不支持 Web Locks 时不自动取回。
-3. 没有 `image` 的调用 `collectRelay`，原来的回答下面显示「正在取回图片」。
+3. 没有 `image` 的调用 `collectRelay`，原来的回答下面显示「正在取回图片」。返回的内容和直连相同，可能是 JSON，也可能是事件流，用 `requestImage` 里同一个解析函数处理，因此要把解析部分单独导出。
 4. 在一个写事务里把图片放进 `messageId` 对应的回答。**这条回答可能不存在**：`ReplyDraft.update()` 会过滤绘图状态，只画图、还没有文字时不写存档。此时按 `parentId` 新建，写法参照 `withReplyDraft`。
 5. 当前没有运行时，用 `thread.import()` 刷新界面，写法参照 `schedule/run.ts`。
 
@@ -467,19 +541,21 @@ export type ImageJob = {
 
 ### 7. 部署说明要写的内容
 
-- 开启后，密钥、提示词和参考图会经过聊天服务器，只在内存里停留。README 的隐私一节同步修改。
+- 中继默认开启。密钥、提示词和参考图会经过聊天服务器，只在内存里停留，图片最多留 1 小时。README 开头的「纯静态站点，没有自己的后端」和隐私一节同步修改，写明如何用 `CHAT_IMAGE_RELAY=false` 关闭。
+- 从旧版升级时，New API 与聊天站点同域的部署要填 `RELAY_UPSTREAM`，否则中继不启用。New API 在同一台宿主机上时，不能填 `localhost`，要填容器能访问的地址。
 - 外层代理要允许 100 MB 的请求体，`/relay/` 不要记录请求头。
 - 令牌设了 IP 白名单时，New API 要信任中继的地址才能看到用户的真实 IP。它默认信任内网地址，设置过 `TRUSTED_PROXIES` 的要把中继加进去。
-- 容器内存除 512 MB 暂存外还要留余量，接收完成时会短暂多占一份。
+- 容器至少留出 512 MB 暂存和同样多的余量。内存较小时暂存上限会自动降低，满了就直连。
 - 伪造密钥也能占用暂存，直到 New API 拒绝。公开站点建议在外层代理按 IP 限制 `/relay/` 的频率。
 - 多实例要按用户固定到同一个实例。更新镜像会丢掉正在画的图。
 
 ### 测试
 
-- 中继原有的 16 项，另加 `RELAY_UPSTREAM` 缺失时启动报错、它不出现在 `config.json` 中。
+- 中继原有的 21 项。
+- `public-env.test.ts`：默认开启；`CHAT_IMAGE_RELAY=false` 时不写 `relay.json` 和 `imageRelay`；同源且没填 `RELAY_UPSTREAM` 时照常启动并提示；上游填错时报错且不带出填写的值；`RELAY_UPSTREAM` 不出现在 `config.json` 中；手填的 `imageRelay` 被覆盖。
 - `image-jobs.test.ts`：记录先于提交写入；图片写进本机后才发送 `DELETE`；保存失败时不发送；回答不存在时新建；重复取回不会出现两张图；另一个标签页持锁时跳过；任务中的调用改为完成。
-- `client.test.ts`：关闭中继时地址不变；自定义接口地址不走中继；中继拒绝时直连一次；结果不明时不直连。
-- `relay.spec.ts`：用真实的中继和模拟的 New API，覆盖生图途中刷新、断网恢复、切换会话、点停止、换密钥和删除对话。每个用例都核对上游只收到一次请求，最后中继没有剩余任务。
+- `client.test.ts`：没有 `imageRelay` 时地址不变；切换账号后中继里的图还在；自定义接口地址不走中继；中继拒绝时直连一次；结果不明时不直连。
+- `relay.spec.ts`：用真实的中继和模拟的 New API，覆盖生图途中刷新、断网恢复、切换会话、点停止、换密钥、删除对话，以及预览图边画边显示时断线。每个用例都核对上游只收到一次请求，最后中继没有剩余任务。
 
 ---
 
@@ -536,13 +612,13 @@ async function* pool<T, R>(items: readonly T[], size: number, run: (item: T) => 
 
 ### 上限
 
-`state.ts` 的 `limits` 加 `images: 8`、`imageRequests: 12`、`imageParallel: 3`。计数放在 `createToolRun` 里，只对生图 Agent 生效。超出时告诉模型「已达到本问上限」，不发请求。恢复后的任务重新计数。
+`state.ts` 的 `limits` 加 `images: 8`、`imageRequests: 12`、`imageParallel: 3`（E8）。失败重画算请求，不算张数。计数放在 `createToolRun` 里，只对生图 Agent 生效。超出时告诉模型「已达到本问上限」，不发请求。恢复后的任务重新计数。
 
 ### 参数合并
 
 在 `imageTask` 校验之后、发请求之前合并用户的选择：
 
-- `format`、`quality`：用户选了就用用户的。
+- `format`、`quality`：用户选了就用用户的。选了 SVG 时由图像接口生成，对话模型只负责写提示词（E15）。
 - `size`：`mergeSize(task.size, options)`。
 - 用户选了 JPEG 而模型要透明背景：去掉 `background`。
 - 改图时未指定的参数不发送。原图是 SVG 且用户没有要求其他格式时，输出仍用 SVG（以 BP 的验证结论为准）。
@@ -586,12 +662,47 @@ async function* pool<T, R>(items: readonly T[], size: number, run: (item: T) => 
 | 继续修改 | 打开生图模式，把 `runConfig.custom.imageTarget` 设为这张图，输入框上方显示缩略图，可移除。发送后清除 |
 | 重新生成 | 用 `ImageMeta` 原样再请求一次。原来是改图的，按 `refs` 找回参考图 |
 | 换比例 | 同上，替换 `size`。原图没有参考图时，把原图作为参考图，避免画面完全变样 |
-| 框选重画 | 保留现有界面。不支持 GIF。原图是 SVG 时转成 PNG，结果也是 PNG，界面注明 |
+| 框选重画 | 保留现有界面。收到结果后用 `keepOutside` 还原选区外的画面，见下文。不支持 GIF。原图是 SVG 时转成 PNG，结果也是 PNG，界面注明 |
 | 下载为 | PNG、JPEG、WebP，用 `rasterize`。SVG 另有原格式 |
 
 - 结果作为新的一问一答追加，原图保留。
 - 「重新生成」和「换比例」放进图片的更多菜单，只在有 `ImageMeta` 且当前没有运行时显示。
 - 参考图已不在当前分支时，按钮停用并说明原因。
+
+**选区外保持原图**　接口会重画整张图，遮罩只是提示，所以选区外也会变色。结果回来后，把原图的选区外部分盖回去。放在 `image-canvas.ts` ✅：
+
+```ts
+// 遮罩与 ImageMask 相同：选区外不透明，选区内透明。返回 undefined 时保留接口返回的图。
+export async function keepOutside(original: string, edited: string, mask: string) {
+  const [before, after, area] = await Promise.all([original, edited, mask].map(async src => {
+    const image = new Image()
+    image.src = src
+    await image.decode()
+    return image
+  }))
+  const { naturalWidth: width, naturalHeight: height } = before
+  // 比例不同说明画面被重新构图，盖回去会错位。
+  if (Math.abs(after.naturalWidth / after.naturalHeight / (width / height) - 1) > 0.01) return
+  const canvas = () => Object.assign(document.createElement("canvas"), { width, height })
+  const outside = canvas(), layer = outside.getContext("2d")!
+  layer.drawImage(area, 0, 0, width, height)
+  layer.globalCompositeOperation = "source-in"
+  layer.drawImage(before, 0, 0)
+  const result = canvas(), context = result.getContext("2d")!
+  context.drawImage(after, 0, 0, width, height)
+  // 先清空选区外，避免原图的透明部分露出新图。
+  context.globalCompositeOperation = "destination-out"
+  context.drawImage(area, 0, 0, width, height)
+  context.globalCompositeOperation = "source-over"
+  context.drawImage(outside, 0, 0)
+  return result.toDataURL("image/png")
+}
+```
+
+- 在直发路径里收到图片之后、交给界面之前调用。失败或返回 `undefined` 时用接口返回的图，不能丢掉已经付费的结果。
+- 结果固定为原图的尺寸和 PNG 格式。渠道返回更大的图时会缩小到原图尺寸。
+- 选区边缘是硬边。真实图片上能看出接缝时，再考虑羽化几个像素。
+- 只用于框选重画。用文字改图时没有选区，整张图都可能变化。
 
 ### 测试
 
@@ -599,6 +710,7 @@ async function* pool<T, R>(items: readonly T[], size: number, run: (item: T) => 
 - 运行中修改面板，当前任务的请求不变。
 - 重新生成和换比例只有一次图像请求，没有对话请求。
 - 伪造的 `runConfig` 和导入的备份不能触发直发。
+- 框选重画：选区外的像素与原图相同，选区内是新图；尺寸不同但比例相同时缩放；比例不同时保留接口的图；原图带透明时不露出新图。放进浏览器测试，jsdom 没有画布。
 - 浅色、深色、1280 和 390 像素截图，与示例截图并排核对。
 
 ---
@@ -609,7 +721,7 @@ async function* pool<T, R>(items: readonly T[], size: number, run: (item: T) => 
 
 ### 中间预览图
 
-- 新增功能开关 `imagePreview`，站点默认允许，用户默认关闭（E9）。
+- 新增功能开关 `imagePreview`，站点默认允许，用户默认打开（E9），在「设置 → 通用」里可以关闭。部署变量为 `CHAT_IMAGE_PREVIEW`。
 - 开启且格式不是 SVG 或 GIF 时，请求带 `stream: true` 和 `partial_images: 2`。
 - 响应类型是 `text/event-stream` 时用 `sse.ts` 的 `readEvents` 解析，否则按原来的 JSON 处理。不要假定渠道一定返回流。
 
@@ -620,7 +732,9 @@ async function* pool<T, R>(items: readonly T[], size: number, run: (item: T) => 
 | 含 `error` 的事件 | 按图像失败处理，保留服务端说明 |
 
 - 流结束仍没有最终图时报错，不能把中间图当结果。
-- 走中继时不带 `stream` 和 `partial_images`，中继只在画完后返回整张图。设置里的开关旁注明「本站已开启断线续取，不显示中间图」。
+- **渠道不支持流式**　因为默认打开，不能让原本能用的渠道出错。返回 400 或 422 时去掉 `stream` 和 `partial_images` 再请求一次，走中继时换一个新编号。成功后在本次登录内记住这个图像模型不支持，后面不再尝试。其他状态码不重试，避免重复计费。重试计入每问 12 次的上限。
+- 现有的 `readEvents` 可以直接用。单行 24 MB 的图片数据在本机约 0.6 秒解析完。
+- 走中继时写法相同。中继边画边传，断线后从断开的位置接着取，刷新后从头取，因此不会漏掉或重复。
 - 预览只放内存，按消息和请求序号存取，可参照 `image-preview.ts`。不要放进消息内容，否则会随检查点写入历史。
 
 ### GIF
@@ -632,6 +746,9 @@ async function* pool<T, R>(items: readonly T[], size: number, run: (item: T) => 
 ### 测试
 
 - 正常流、没有最终图的流、中途报错、返回 JSON。
+- 第一次返回 400 时去掉流式参数后成功，下一张不再带；返回 500 时不重试；两次都失败时显示第二次的原因。
+- 直连和走中继各测一遍，断线后预览和最终图都正确。
+- 用户关闭预览后，请求体没有这两个参数。
 - 预览不出现在 IndexedDB 和备份中。
 - SVG 和 GIF 的请求体没有 `stream` 和 `partial_images`。
 
@@ -642,18 +759,7 @@ async function* pool<T, R>(items: readonly T[], size: number, run: (item: T) => 
 按计划中的验收项逐条执行。需要更新的文档：
 
 - `docs/PROJECT.md` §2 功能范围、§3.2 接口、§3.3 任务、§5 清单、§8 安全、§9 界面规范。
-- `docs/DEPLOY.md`：`svgModel`、`imagePreview`、`imageRelay`、`RELAY_UPSTREAM`、New API 版本、代理超时、改图可上传多张图。
+- `docs/DEPLOY.md`：`svgModel`、`imagePreview`、`CHAT_IMAGE_RELAY`、`RELAY_UPSTREAM`、New API 版本、代理超时、改图可上传多张图。
 - `README.md`、`README.en.md` 的功能说明。
 
 若从参考项目拷贝了代码，在 `public/third-party-licenses.txt` 补上 `gpt_image_playground` 和 `Copyright (c) 2026 CookSleep`。本文中的代码是自己写的，不用补。
-
----
-
-## 附录：对话模型直接写 SVG（未排期）
-
-渠道没有 SVG 权限时的备选，负责人确认后再做。
-
-- `markdown-text.tsx` 中语言为 `svg` 的代码块，回答完成后用 `cleanSvg` 清理并以 `<img>` 显示，可切换源码和下载。做法与 `chart` 代码块相同。
-- 清理失败时显示源码。
-- 不增加图像接口的费用，只计对话模型的输出。
-- 这种图不进入图片编号，不能用 `edit_image` 修改，让模型改代码即可。

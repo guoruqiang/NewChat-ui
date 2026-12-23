@@ -1,4 +1,5 @@
 import { anySignal } from "@/lib/compat"
+import { isAbortError } from "@/lib/api/errors"
 import { ApiError } from "@/lib/types"
 
 export type RelayRequest = {
@@ -7,7 +8,8 @@ export type RelayRequest = {
 }
 const relayUrl = (id: string, path = "") => "/relay/" + id + path
 // 中继最多 25 秒回应一次。更久没有数据说明连接已失效，常见于手机切换网络。
-export const timing = { stall: 40_000, period: 5 * 60_000, patience: 20 * 60_000 }
+export const timing = { stall: 40_000, period: 5 * 60_000, patience: 60 * 60_000 }
+const expired = "图片已过期或中继已重启，无法取回。渠道可能已计费。"
 
 async function guarded<T>(signal: AbortSignal, ms: number, run: (signal: AbortSignal, touch: () => void) => Promise<T>) {
   const stalled = new AbortController()
@@ -24,25 +26,26 @@ async function guarded<T>(signal: AbortSignal, ms: number, run: (signal: AbortSi
   }
 }
 
-/** 经中继请求图片。返回 undefined 表示中继没有接收，可以直连。 */
+/** 经中继请求图片。返回 undefined 表示上游没有收到请求，可以直连。 */
 export async function requestViaRelay(request: RelayRequest): Promise<Response | undefined> {
   const { id, authorization, signal } = request
   let unsure: unknown
+  // 只有用户点停止才删除。切换账号（detach）、任务到时限或长时间没有数据时保留，回来还能取。
+  signal.addEventListener("abort", () => {
+    const { reason } = signal
+    if (isAbortError(reason) && !(reason as { detach?: boolean }).detach) void dropRelay(id, authorization)
+  }, { once: true })
   try {
-    try {
-      if (!await submitRelay(request)) return
-    } catch (error) {
-      signal.throwIfAborted()
-      unsure = error
-    }
-    // 提交结果不明时也先查询。不能直连，否则可能重复扣费。
-    const response = await collectRelay(id, authorization, signal)
-    if (!response) throw unsure ?? new ApiError("network", "图片已过期或中继已重启，无法取回。渠道可能已计费。")
-    return response
+    if (!await submitRelay(request)) return
   } catch (error) {
-    if (signal.aborted) void dropRelay(id, authorization)
-    throw error
+    signal.throwIfAborted()
+    unsure = error
   }
+  // 提交结果不明时也先查询。不能直连，否则可能重复扣费。
+  const response = await collectRelay(id, authorization, signal)
+  if (response === "refused") return
+  if (response === "none") throw unsure ?? new ApiError("network", expired)
+  return response
 }
 
 /** 返回 false 表示中继明确没有接收。结果不明时抛错。 */
@@ -68,18 +71,41 @@ export async function submitRelay({ id, path, authorization, signal, body, conte
   }
 }
 
-/** 取回结果，状态码和正文与上游一致。中继没有这个编号时返回 undefined。断线时一直重试，直到持续断线超过 20 分钟。 */
-export async function collectRelay(id: string, authorization: string, signal: AbortSignal) {
+/** 取回结果，状态码、类型和正文与上游一致。事件流边画边返回，断线后从已收到的位置接着取。刷新页面后也用它，从头取。 */
+export async function collectRelay(id: string, authorization: string, signal: AbortSignal): Promise<Response | "none" | "refused"> {
+  let next = await poll(id, authorization, signal, 0)
+  if (next.state === "none" || next.state === "refused") return next.state
+  let offset = 0
+  const { status, type } = next
+  if (next.state === "done" && !next.body.length) return new Response(null, { status, headers: { "content-type": type } })
+  return new Response(new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        if (offset) next = await poll(id, authorization, signal, offset)
+        if (next.state === "none" || next.state === "refused") throw new ApiError("network", expired)
+        if (next.body.length) controller.enqueue(next.body)
+        offset += next.body.length
+        if (next.state === "done") controller.close()
+      } catch (error) {
+        controller.error(error)
+      }
+    },
+  }, { highWaterMark: 0 }), { status, headers: { "content-type": type } })
+}
+
+type Piece = { state: string; status: number; type: string; body: Uint8Array<ArrayBuffer> }
+
+// 等到有新内容或结束。断线时一直重试，直到持续断线超过 1 小时，此时中继也已删除图片。
+async function poll(id: string, authorization: string, signal: AbortSignal, offset: number): Promise<Piece> {
   let failed = 0
   let since = 0
   for (;;) {
     signal.throwIfAborted()
     try {
-      const { state, status, result } = await guarded(signal, timing.stall, async (current, touch) => {
-        const response = await fetch(relayUrl(id), { signal: current, headers: { authorization }, credentials: "omit", cache: "no-store" })
-        const state = response.headers.get("x-relay")
-        if (state !== "done") return { state, status: response.status }
-        // 先读完正文。传到一半断线时按断线处理，重新取。
+      const piece = await guarded(signal, timing.stall, async (current, touch): Promise<Piece> => {
+        const response = await fetch(relayUrl(id, "?from=" + offset), { signal: current, headers: { authorization }, credentials: "omit", cache: "no-store" })
+        const { headers } = response
+        // 先读完这一段。传到一半断线时丢弃，重新取。
         const chunks: Uint8Array[] = []
         const reader = response.body?.getReader()
         for (let part = await reader?.read(); part && !part.done; part = await reader!.read()) {
@@ -87,19 +113,16 @@ export async function collectRelay(id: string, authorization: string, signal: Ab
           touch()
         }
         const body = new Uint8Array(chunks.reduce((sum, chunk) => sum + chunk.length, 0))
-        let offset = 0
+        let start = 0
         for (const chunk of chunks) {
-          body.set(chunk, offset)
-          offset += chunk.length
+          body.set(chunk, start)
+          start += chunk.length
         }
-        return { state, status: response.status, result: new Response(body.length ? body : null, {
-          status: Number(response.headers.get("x-relay-status")),
-          headers: { "content-type": response.headers.get("content-type") ?? "" },
-        }) }
+        const state = headers.get("x-relay")
+        if (!state) throw new ApiError("network", "中继暂时不可用。", response.status)
+        return { state, body, status: Number(headers.get("x-relay-status")), type: headers.get("x-relay-type") ?? "" }
       })
-      if (result) return result
-      if (state === "none") return
-      if (state !== "pending") throw new ApiError("network", "中继暂时不可用。", status)
+      if (piece.state !== "pending") return piece
       failed = 0
       since = 0
     } catch (error) {

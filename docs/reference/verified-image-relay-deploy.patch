@@ -1,0 +1,81 @@
+diff --git a/deploy/serve-config.mjs b/deploy/serve-config.mjs
+index be9886e..48c51a4 100644
+--- a/deploy/serve-config.mjs
++++ b/deploy/serve-config.mjs
+@@ -1,7 +1,7 @@
+-import { writeFileSync } from "node:fs"
++import { rmSync, writeFileSync } from "node:fs"
+ import { tmpdir } from "node:os"
+ import { join } from "node:path"
+-import { readPublicEnv } from "../scripts/public-env.ts"
++import { readFlag, readPublicEnv } from "../scripts/public-env.ts"
+ import { readPublicConfig } from "../scripts/public-config.ts"
+ import { parseSite } from "../src/config/site.ts"
+ 
+@@ -20,6 +20,17 @@ function extraOrigin(name) {
+   return url.origin
+ }
+ 
++// New API 可能部署在子路径下，保留路径。报错只写变量名，不写值。
++function relayUpstream() {
++  const value = process.env.RELAY_UPSTREAM?.trim()
++  if (!value) return new URL(site.apiBase).origin === local ? undefined : site.apiBase
++  const url = URL.parse(value)
++  if (!url || !["https:", "http:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
++    throw new Error("RELAY_UPSTREAM must be an HTTP(S) address.")
++  }
++  return url.href
++}
++
+ function allowedSources(...urls) {
+   const sources = new Set(["'self'"])
+   for (const url of urls) {
+@@ -80,5 +91,17 @@ const config = {
+   ],
+ }
+ 
++// 图片中继默认开启，只有容器能开。静态站点的配置里没有这个字段，浏览器会直连。
++const relayFile = join(tmpdir(), "relay.json")
++rmSync(relayFile, { force: true })
++delete settings.imageRelay
++if (readFlag("CHAT_IMAGE_RELAY") !== false) {
++  const upstream = relayUpstream()
++  if (upstream) {
++    settings.imageRelay = true
++    writeFileSync(relayFile, JSON.stringify({ upstream }))
++  } else console.warn("图片中继未启用。apiBase 是同源路径，请用 RELAY_UPSTREAM 填写 New API 的地址。")
++}
++
+ writeFileSync("web/config.json", JSON.stringify(settings))
+ writeFileSync(join(tmpdir(), "serve.json"), JSON.stringify(config))
+diff --git a/scripts/public-env.ts b/scripts/public-env.ts
+index f431f3b..7d0d88e 100644
+--- a/scripts/public-env.ts
++++ b/scripts/public-env.ts
+@@ -24,6 +24,13 @@ const numbers = {
+   CHAT_MAX_DOCUMENT_CHARS: "maxDocumentChars",
+ }
+ 
++export function readFlag(name: string, env: Record<string, string | undefined> = process.env) {
++  const flag = env[name]?.trim().toLowerCase()
++  if (!flag) return
++  if (flag !== "true" && flag !== "false") throw new Error(`${name} 应为 true 或 false。`)
++  return flag === "true"
++}
++
+ export function readPublicEnv(env: Record<string, string | undefined>) {
+   const overrides: Record<string, unknown> = {}
+   function value(name: string) {
+@@ -31,10 +38,8 @@ export function readPublicEnv(env: Record<string, string | undefined>) {
+   }
+   function readFlags(fields: Record<string, string>, target: Record<string, unknown>) {
+     for (const [name, field] of Object.entries(fields)) {
+-      const flag = value(name)?.toLowerCase()
+-      if (!flag) continue
+-      if (flag !== "true" && flag !== "false") throw new Error(`${name} 应为 true 或 false。`)
+-      target[field] = flag === "true"
++      const flag = readFlag(name, env)
++      if (flag !== undefined) target[field] = flag
+     }
+   }
+   for (const [name, field] of Object.entries(texts)) {

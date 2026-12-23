@@ -1,0 +1,681 @@
+diff --git a/src/components/assistant-ui/elements/deferred-markdown.tsx b/src/components/assistant-ui/elements/deferred-markdown.tsx
+index 1a0f99b..2ffc3f8 100644
+--- a/src/components/assistant-ui/elements/deferred-markdown.tsx
++++ b/src/components/assistant-ui/elements/deferred-markdown.tsx
+@@ -16,8 +16,10 @@ function PlainText() {
+   return <MessagePartPrimitive.Text smooth={false} className="whitespace-pre-wrap" />
+ }
+ 
++export const loadMarkdown = () => import("./markdown-text")
++
+ // 回复与思考过程共享渲染器。首次加载或离线时也能读到原文。
+-const Renderer = lazy<FC<{ interactive?: boolean }>>(() => import("./markdown-text").then(
++const Renderer = lazy<FC<{ interactive?: boolean }>>(() => loadMarkdown().then(
+   ({ MarkdownText }) => ({ default: MarkdownText }),
+   () => ({ default: PlainText }),
+ ))
+diff --git a/src/components/assistant-ui/elements/quote.tsx b/src/components/assistant-ui/elements/quote.tsx
+index 66da436..96f9349 100644
+--- a/src/components/assistant-ui/elements/quote.tsx
++++ b/src/components/assistant-ui/elements/quote.tsx
+@@ -1,7 +1,8 @@
+ import { ComposerPrimitive, MessagePrimitive, SelectionToolbarPrimitive, useAuiState, type TextMessagePartComponent } from "@assistant-ui/react"
+-import type { ComponentProps } from "react"
++import { useEffect, type ComponentProps } from "react"
+ import { XIcon } from "lucide-react"
+ import { useT } from "@/i18n"
++import { loadMarkdown } from "./deferred-markdown"
+ import { fileSegments } from "@/runtime/context"
+ 
+ function AnswerSelection(props: ComponentProps<"div">) {
+@@ -24,6 +25,8 @@ function AnswerSelection(props: ComponentProps<"div">) {
+ }
+ 
+ export function SelectionToolbar() {
++  // 提问后就加载渲染器。等回答出现再加载，会在加载完时替换整段文字，用户刚选中的内容随之丢失。
++  useEffect(() => { void loadMarkdown().catch(() => {}) }, [])
+   return <SelectionToolbarPrimitive.Root asChild><AnswerSelection /></SelectionToolbarPrimitive.Root>
+ }
+ 
+diff --git a/src/features/artifacts/pdf.test.ts b/src/features/artifacts/pdf.test.ts
+new file mode 100644
+index 0000000..1d1966a
+--- /dev/null
++++ b/src/features/artifacts/pdf.test.ts
+@@ -0,0 +1,18 @@
++import { expect, test, vi } from "vitest"
++import { printPdf } from "./pdf"
++
++test("打印 Markdown 时，用字符实体写出的凭据在解析后也被隐藏，普通文字和公式保留", async () => {
++  let printed = ""
++  const append = document.body.appendChild.bind(document.body)
++  vi.spyOn(document.body, "appendChild").mockImplementation(node => {
++    const result = append(node)
++    const view = (node as unknown as HTMLIFrameElement).contentWindow
++    if (view) view.print = () => { printed = view.document.body.innerHTML }
++    return result
++  })
++  await printPdf("正文 sk-plain123456 与 &#115;k-entity123456，`sk&#45;code`，$x^2$", true)
++  expect(printed).toContain("正文")
++  expect(printed).toContain("<math")
++  expect(printed.match(/\[已隐藏\]/g)).toHaveLength(2)
++  expect(printed).not.toMatch(/sk-(?:plain|entity)/)
++})
+diff --git a/src/features/artifacts/pdf.ts b/src/features/artifacts/pdf.ts
+index 72a62bc..1ad52b3 100644
+--- a/src/features/artifacts/pdf.ts
++++ b/src/features/artifacts/pdf.ts
+@@ -6,6 +6,7 @@ import { MarkdownTextPrimitive } from "@assistant-ui/react-markdown"
+ import remarkGfm from "remark-gfm"
+ import { mathPlugins } from "@/components/assistant-ui/elements/markdown-text.math"
+ import { getSession } from "@/lib/api/session"
++import { redactTree } from "@/runtime/redact-tree"
+ import { redactCredentials } from "@/runtime/tasks/redact"
+ 
+ export async function printPdf(text: string, markdown: boolean) {
+@@ -27,10 +28,12 @@ export async function printPdf(text: string, markdown: boolean) {
+       ".katex-html{display:none}.katex-display{display:block;text-align:center}"
+     doc.head.append(policy, style)
+     // 首次打印前同步渲染公式，使用浏览器原生 MathML，避免复制页面字体和样式。
+-    const safe = redactCredentials(text, getSession()?.apiKey)
++    const clean = (value: string) => redactCredentials(value, getSession()?.apiKey)
++    const safe = clean(text)
+     flushSync(() => root.render(markdown ? createElement(TextMessagePartProvider, { text: safe, isRunning: false },
+       createElement(MarkdownTextPrimitive, {
+         ...mathPlugins, remarkPlugins: [remarkGfm, ...mathPlugins.remarkPlugins], smooth: false, skipHtml: true,
++        rehypePlugins: [...mathPlugins.rehypePlugins, redactTree(clean)],
+         urlTransform: (url, key) => key === "src" && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/i.test(url) ? url : undefined,
+         components: {
+           a: ({ children }) => createElement("span", null, children),
+diff --git a/src/features/attention/store.test.ts b/src/features/attention/store.test.ts
+index b300a2c..ea5d26c 100644
+--- a/src/features/attention/store.test.ts
++++ b/src/features/attention/store.test.ts
+@@ -1,6 +1,8 @@
+ import { act, renderHook } from "@testing-library/react"
+ import { expect, test, vi } from "vitest"
++import { set } from "idb-keyval"
+ import { login } from "@/test/chat"
++import { chatStore, prefixFor } from "@/lib/storage"
+ import { forgetThread, markRead, onNotification, report, startAttention, useAttention, useAttentionList, viewThread } from "./store"
+ 
+ test("当前会话完成不记未读，待答保留到继续或停止，失败可读且不重复计数", async () => {
+@@ -163,3 +165,26 @@ test("写入、删除和已读只更新对应编号，保留其他标签页新
+   expect(localStorage.getItem(key)).toBeNull()
+   stop()
+ })
++
++test("新回答没能写入本机时，仍显示旧内容的页面不清除未读，看到这条回答后才清除", async () => {
++  const { accountId } = await login()
++  const key = prefixFor(accountId) + "messages:t"
++  const message = (id: string, phase?: string) => ({ id, content: phase ? [{ type: "data", name: "task", data: { phase } }] : [] }) as never
++  await set(key, JSON.stringify({ headId: "old", messages: [{ message: message("old") }] }), chatStore)
++  const stop = startAttention(accountId)
++  const { result } = renderHook(() => useAttention("t"))
++  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 30)) })
++  act(() => report(accountId, "t", "done", "new"))
++  viewThread("t", message("old"))
++  await settle()
++  expect(result.current?.unread).toBe(true)
++  viewThread("t", message("new", "interrupted"))
++  await settle()
++  expect(result.current?.unread).toBe(true)
++  await set(key, JSON.stringify({ headId: "new", messages: [{ message: message("new", "completed") }] }), chatStore)
++  viewThread("t", message("new", "completed"))
++  await settle()
++  expect(result.current).toBeUndefined()
++  expect(localStorage.getItem(prefixFor(accountId) + "unread-answers")).toBeNull()
++  act(stop)
++})
+diff --git a/src/features/attention/store.ts b/src/features/attention/store.ts
+index 36363db..8139b07 100644
+--- a/src/features/attention/store.ts
++++ b/src/features/attention/store.ts
+@@ -44,7 +44,14 @@ function readUnread() {
+   return saved
+ }
+ 
+-function saveUnread(saved: Map<string, Result>) {
++// 未读对应哪一条回答。单独存放，旧版仍能读懂原来的键。
++function readAnswers(): Record<string, unknown> {
++  try { return Object(JSON.parse(preference(prefixFor(owner) + "unread-answers") || "{}")) } catch { return {} }
++}
++
++function saveUnread(saved: Map<string, Result>, added?: Record<string, string>) {
++  const answers = Object.entries({ ...readAnswers(), ...added }).filter(([id]) => saved.has(id))
++  savePreference(prefixFor(owner) + "unread-answers", answers.length ? JSON.stringify(Object.fromEntries(answers)) : "")
+   savePreference(prefixFor(owner) + "unread", saved.size ? JSON.stringify(Object.fromEntries(saved)) : "")
+ }
+ 
+@@ -108,6 +115,10 @@ export function viewThread(threadId: string, message?: ThreadMessage) {
+   const account = owner
+   const entry = entries.get(threadId)
+   if (!message || !entry?.unread || entry.state === "running" || entry.state === "input") return markRead(account, threadId)
++  // 执行页的回答可能没能写入本机。此时存储和本页都是旧内容，只能靠编号和结果判断用户有没有看到。
++  const answer = readAnswers()[threadId]
++  const shown = message.content.find(part => part.type === "data" && part.name === "task")
++  if (answer && (answer !== message.id || entry.state === "done" && shown?.type === "data" && (shown.data as TaskState).phase !== "completed")) return
+   // 同一个对话可能在另一标签页追加了回答，旧快照不能替用户读掉这条提醒。
+   void storage.getItem(prefixFor(account) + "messages:" + threadId).then(raw => {
+     if (!raw || visible !== threadId || entries.get(threadId) !== entry) return
+@@ -128,7 +139,7 @@ export function viewThread(threadId: string, message?: ThreadMessage) {
+   }).catch(() => historyErrors.dispatchEvent(new Event("error")))
+ }
+ 
+-export function report(account: string, threadId: string, state?: Attention) {
++export function report(account: string, threadId: string, state?: Attention, answer?: string) {
+   if (account !== owner) return
+   const previous = entries.get(threadId)
+   if (state === previous?.state) return
+@@ -137,7 +148,8 @@ export function report(account: string, threadId: string, state?: Attention) {
+     if (unread) {
+       const saved = readUnread()
+       saved.set(threadId, state)
+-      saveUnread(saved)
++      // 失败时回答可能不进入历史，仍按原来的方式核对。
++      saveUnread(saved, answer && state === "done" ? { [threadId]: answer } : undefined)
+     }
+     if (state === "done" && !unread) entries.delete(threadId)
+     else entries.set(threadId, { threadId, state, unread })
+diff --git a/src/features/export/backup.test.ts b/src/features/export/backup.test.ts
+index 0a9e48d..d0b0abb 100644
+--- a/src/features/export/backup.test.ts
++++ b/src/features/export/backup.test.ts
+@@ -346,3 +346,18 @@ test("换密钥后原件名和纯文本中的旧凭据仍阻止导出，普通
+   read.mockResolvedValue(secret)
+   await expect(exportConversations(accountId, true)).rejects.toThrow("原件包含当前密钥")
+ })
++
++test("成果和附件的文件名命中凭据规则时隐藏名称、保留扩展名，整份备份仍能导入", async () => {
++  const account = (await login()).accountId
++  const task = (name: string) => ({ type: "data", name: "task", data: { mode: "code", model: "m", started: 1, phase: "completed",
++    artifacts: [{ id: "f", version: 1, name, kind: "code" }], steps: [], calls: [], events: [], agents: [] } })
++  const file = { id: "f", name: "sk-demo123456.js", messageId: "a", versions: [{ version: 1, text: "1", by: "model", created: 1 }] }
++  const source = { ...conversation, artifacts: [file, { ...file, id: "g", name: "sk-other98765.js" }], messages: conversation.messages.map(({ parentId, message }) =>
++    ({ parentId, message: message.id === "a" ? { ...message, content: [task(file.name), { type: "text", text: "名称 sk-demo123456.js" }] } : message })) }
++  await importConversations(account, JSON.stringify({ format: "new-api-chat/1", conversations: [source] }))
++  const saved = await exportConversations(account)
++  expect(saved).not.toMatch(/sk-(?:demo|other)/)
++  expect(JSON.parse(saved).conversations[0].artifacts.map((item: { name: string }) => item.name).sort()).toEqual(["[已隐藏]-2.js", "[已隐藏].js"])
++  await importConversations(account, saved)
++  expect((await createChatStorage(account).list()).threads).toHaveLength(2)
++})
+diff --git a/src/features/export/backup.ts b/src/features/export/backup.ts
+index 5892ba7..d3881ea 100644
+--- a/src/features/export/backup.ts
++++ b/src/features/export/backup.ts
+@@ -3,7 +3,8 @@ import { memoryLimit, parseMemories, readMemories, validMemory, validText, type
+ import { exportedArtifacts, importArtifacts } from "@/features/artifacts/backup"
+ import { getSession } from "@/lib/api/session"
+ import { readTask } from "./task-record"
+-import { redactCredentials } from "@/runtime/tasks/redact"
++import { redactCredentials, redactName } from "@/runtime/tasks/redact"
++import { fileKind } from "@/features/artifacts/types"
+ import { promisifyRequest } from "idb-keyval"
+ import { createChatStorage, memoryChanges, prefixFor, readMessages, requestPersistence } from "@/lib/storage"
+ import { projectKey, readProjects, refreshProjects, type Project } from "@/lib/projects"
+@@ -166,6 +167,11 @@ function projectFields(value: unknown) {
+   return { name, instructions, files, pinned: pin(value.pinned) }
+ }
+ 
++// 只有带已知扩展名的文件才保留扩展名，其他名称仍整段隐藏。
++function codeName(name: string) {
++  try { return !!fileKind(name) } catch { return false }
++}
++
+ function encode(blob: Blob) {
+   return new Promise<string>((resolve, reject) => {
+     const reader = new FileReader()
+@@ -197,8 +203,14 @@ export async function exportConversations(accountId: string, include = fileOptio
+   const conversations = await Promise.all(threads.map(async ({ title, status, custom, remoteId }, index) => {
+     const data = JSON.parse(await loadScans(accountId, remoteId, repositories[index] ?? '{"messages":[]}'))
+     const project = projects.findIndex(p => p.id === custom?.projectId)
++    const names = new Set<string>()
+     const attached = files.filter(f => f?.threadId === remoteId).map(file => {
+-      const { id, name, messageId, versions, copiedFrom, group, review } = file!
++      const { id, messageId, versions, copiedFrom, group, review } = file!
++      // 不同的文件名隐藏后可能相同，导入会拒绝重名，因此加上序号。
++      const safe = redactName(file!.name, apiKey)
++      let name = safe
++      for (let n = 2; names.has(JSON.stringify([group, name.toLowerCase()])); n++) name = safe.replace(/(?=\.[^.]*$)/, "-" + n)
++      names.add(JSON.stringify([group, name.toLowerCase()]))
+       return { id, name, messageId, versions, copiedFrom, group, review }
+     })
+     return conversation({ custom, artifacts: attached.length ? attached : undefined, title: title ?? "", status, headId: data.headId, messages: data.messages,
+@@ -230,7 +242,7 @@ export async function exportConversations(accountId: string, include = fileOptio
+     if (key === "fileId" && !ids.has(value)) return undefined
+     if ((key === "account" || key === "keyId") && value === "") return undefined
+     if (typeof value !== "string") return value
+-    return redactCredentials(value, apiKey)
++    return key === "name" && codeName(value) ? redactName(value, apiKey) : redactCredentials(value, apiKey)
+   })
+ }
+ 
+diff --git a/src/features/lock/pin.tsx b/src/features/lock/pin.tsx
+index 695b629..17b2d71 100644
+--- a/src/features/lock/pin.tsx
++++ b/src/features/lock/pin.tsx
+@@ -72,6 +72,8 @@ export default function PinSettings({ account }: { account: string }) {
+     setClearing(true)
+     fail(false)
+     try {
++      // 先读出其他标签页新建并锁定的会话，避免清除 PIN 后仍留着锁定标记。
++      await threads.reload()
+       await setThreadLocks(threads, Object.keys(threads.getState().threadItems), false)
+       localStorage.removeItem(pinKey(account))
+       lockNow()
+diff --git a/src/features/pages/store.test.ts b/src/features/pages/store.test.ts
+index 2199448..793a955 100644
+--- a/src/features/pages/store.test.ts
++++ b/src/features/pages/store.test.ts
+@@ -84,3 +84,42 @@ test("另一个标签删除 A 后，新建、冲突和删除其他页均保留
+   expect(result.current.pages).toEqual([b])
+   expect(await readPages(account)).toEqual([b])
+ })
++
++test("编辑写入失败时与新建重叠，或在他页删除后继续编辑，都保留输入", async () => {
++  const account = "overlap"
++  const key = prefixFor(account) + "pages"
++  const a: Page = { id: "a", title: "原稿", blocks: [], updated: 1 }
++  const b = { ...a, id: "b", title: "新建" }
++  await set(key, [a], chatStore)
++  const { result } = renderHook(() => usePages(account))
++  await waitFor(() => expect(result.current.pages).toHaveLength(1))
++  const draft = { ...a, title: "手稿", updated: 2 }
++  vi.spyOn(IDBObjectStore.prototype, "put").mockImplementationOnce(() => { throw new DOMException("", "QuotaExceededError") })
++  await act(async () => { await Promise.all([result.current.change(() => [draft], a), result.current.change(list => [b, ...list])]) })
++  expect(result.current.pages).toEqual([b, draft])
++  expect(result.current.failed).toBe("storage")
++  await set(key, [b], chatStore)
++  const more = { ...draft, title: "手稿继续写", updated: 3 }
++  await act(async () => { await result.current.change(list => list.map(p => p.id === "a" ? more : p), draft) })
++  expect(result.current.failed).toBe("changed")
++  expect(result.current.pages).toEqual([b, more])
++  expect(await readPages(account)).toEqual([b])
++  await act(async () => { await result.current.change(list => list.filter(p => p.id !== "a"), more, false) })
++  expect(result.current.pages).toEqual([b])
++})
++
++test("新建先开始、编辑后开始时，新建完成不会把正在写入的文字换回旧内容", async () => {
++  const account = "pending"
++  const a: Page = { id: "a", title: "原稿", blocks: [], updated: 1 }
++  const b = { ...a, id: "b", title: "新建" }
++  await set(prefixFor(account) + "pages", [a], chatStore)
++  const { result } = renderHook(() => usePages(account))
++  await waitFor(() => expect(result.current.pages).toHaveLength(1))
++  const draft = { ...a, title: "正在写", updated: 2 }
++  await act(async () => { await Promise.all([
++    result.current.change(list => [b, ...list]), result.current.change(list => list.map(p => p.id === "a" ? draft : p), a),
++  ]) })
++  expect(result.current.pages).toEqual([b, draft])
++  expect(result.current.failed).toBeUndefined()
++  expect(await readPages(account)).toEqual([b, draft])
++})
+diff --git a/src/features/pages/store.ts b/src/features/pages/store.ts
+index b8bf275..6494461 100644
+--- a/src/features/pages/store.ts
++++ b/src/features/pages/store.ts
+@@ -1,4 +1,4 @@
+-import { useEffect, useRef, useState } from "react"
++import { useCallback, useEffect, useRef, useState } from "react"
+ import { get, promisifyRequest } from "idb-keyval"
+ import { chatStore, onHistoryRemoval, prefixFor } from "@/lib/storage"
+ import { record } from "@/runtime/tasks/plan"
+@@ -92,46 +92,58 @@ export function nextUpdated(page?: Page) {
+ 
+ export function usePages(account: string) {
+   const [pages, setPages] = useState<Page[]>()
+-  const unsaved = useRef(new WeakMap<Page, number>())
++  const view = useRef<Page[]>([])
++  // 本页改过、还没确认写入的版本。base 是最后一次真正保存的时间，lost 表示写入失败。
++  const unsaved = useRef(new WeakMap<Page, { base: number; lost?: boolean }>())
+   const [failed, fail] = useState<"storage" | "changed">()
++  const show = useCallback((next: Page[]) => {
++    view.current = next
++    setPages(next)
++  }, [])
++  // 手稿只补到本页视图，不写回数据库。每次按当前视图计算，写入期间新产生的手稿也算在内。
++  const merge = useCallback((saved: Page[], except?: string) => {
++    const drafts = view.current.filter(p => p.id !== except && unsaved.current.has(p))
++    return [...saved.map(p => drafts.find(d => d.id === p.id) ?? p), ...drafts.filter(d => !saved.some(p => p.id === d.id))]
++  }, [])
+   useEffect(() => {
+-    const load = () => readPages(account).then(setPages, () => fail("storage"))
++    const load = () => readPages(account).then(saved => show(merge(saved)), () => fail("storage"))
+     void load()
+     pageChanges.addEventListener(account, load)
+-    const stop = onHistoryRemoval(account, undefined, () => setPages([]))
++    const stop = onHistoryRemoval(account, undefined, () => show([]))
+     return () => { stop(); pageChanges.removeEventListener(account, load) }
+-  }, [account])
++  }, [account, merge, show])
+   function change(transform: (pages: Page[]) => Page[], previous?: Page, editing = !!previous) {
++    const base = previous && (unsaved.current.get(previous)?.base ?? previous.updated)
+     // 只有手工编辑需要立即回显。新建、追加和删除均在事务成功后更新列表。
+-    const next = editing ? transform(pages!) : undefined
+-    if (next) setPages(next)
+-    // 他页可能已删除某份未保存的手稿。只将它补到本页视图，不写回数据库。
+-    const drafts = pages!.filter(p => p !== previous && unsaved.current.has(p))
+-    function withDrafts(saved: Page[]) {
+-      const merged = saved.map(p => drafts.find(d => d.id === p.id) ?? p)
+-      for (const draft of drafts) if (!saved.some(p => p.id === draft.id)) merged.push(draft)
+-      return merged
+-    }
++    const next = editing ? transform(view.current) : undefined
++    const edited = next?.find(p => p.id === previous!.id)
++    if (edited) unsaved.current.set(edited, { base: base! })
++    if (next) show(next)
++    const lose = () => { if (edited) unsaved.current.set(edited, { base: base!, lost: true }) }
+     return chatStore("readwrite", async store => {
+       const key = pageKey(account)
+       const saved = parsePages(await promisifyRequest(store.get(key)))
+-      if (previous && saved.find(p => p.id === previous.id)?.updated !== (unsaved.current.get(previous) ?? previous.updated)) {
+-        setPages(withDrafts(saved))
+-        fail("changed")
+-        return false
++      if (previous) {
++        const current = saved.find(p => p.id === previous.id)
++        // 上一次编辑可能刚写成功，也可能失败，两个时间都算本页自己的版本。
++        if (!current || current.updated !== previous.updated && current.updated !== base) {
++          const removing = !transform(view.current).some(p => p.id === previous.id)
++          // 他页改过时以他页为准。他页已删除时没有新内容可显示，保留本页正在写的文字。
++          if (!current) lose()
++          show(merge(saved, current || removing ? previous.id : undefined))
++          fail("changed")
++          return false
++        }
+       }
+       const written = transform(saved)
+       store.put(written, key)
+       await promisifyRequest(store.transaction)
+-      if (!editing) setPages(withDrafts(written))
+-      fail(drafts.length ? "storage" : undefined)
++      if (edited) unsaved.current.delete(edited)
++      else show(merge(written, previous?.id))
++      fail(view.current.some(p => unsaved.current.get(p)?.lost) ? "storage" : undefined)
+       return true
+     }).catch(() => {
+-      // 保留输入，后续编辑仍与最后一次真正保存的版本比较。
+-      if (previous && next) {
+-        const edited = next.find(p => p.id === previous.id)
+-        if (edited) unsaved.current.set(edited, unsaved.current.get(previous) ?? previous.updated)
+-      }
++      lose()
+       fail("storage")
+       return false
+     })
+diff --git a/src/features/share/offline.ts b/src/features/share/offline.ts
+index b2a77f6..832f1c5 100644
+--- a/src/features/share/offline.ts
++++ b/src/features/share/offline.ts
+@@ -3,8 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server"
+ import { TextMessagePartProvider, type ThreadMessage } from "@assistant-ui/react"
+ import { MarkdownTextPrimitive } from "@assistant-ui/react-markdown"
+ import remarkGfm from "remark-gfm"
+-import type { Root } from "hast"
+-import { visit } from "unist-util-visit"
++import { redactTree } from "@/runtime/redact-tree"
+ import katexCSS from "katex/dist/katex.min.css?raw"
+ import { bundledLanguages } from "shiki/langs"
+ import { bundledThemes } from "shiki/themes"
+@@ -48,17 +47,7 @@ export async function offline(title: string, content: Content, kind: Kind = "mar
+     return h("pre", null, tokens.map((line, i) => h("code", { key: i }, line.map((token, j) =>
+       h("span", { key: j, style: { color: token.color } }, token.content)), "\n")))
+   }
+-  // Markdown 会还原实体和转义字符，因此文本及属性须在解析后再次脱敏。
+-  function redact() {
+-    return (tree: Root) => visit(tree, node => {
+-      if (node.type === "text") node.value = safe(node.value, key)
+-      if (node.type === "element") {
+-        for (const [name, value] of Object.entries(node.properties)) {
+-          if (typeof value === "string") node.properties[name] = safe(value, key)
+-        }
+-      }
+-    })
+-  }
++  const redact = redactTree(text => safe(text, key))
+   function markdown(text: string) {
+     return h(TextMessagePartProvider, { text: safe(text, key), isRunning: false },
+       h(MarkdownTextPrimitive, {
+diff --git a/src/lib/storage.test.ts b/src/lib/storage.test.ts
+index d535fcc..41c44e5 100644
+--- a/src/lib/storage.test.ts
++++ b/src/lib/storage.test.ts
+@@ -48,3 +48,18 @@ test("导入备份后申请持久化", async () => {
+   ] }))
+   expect(persist).toHaveBeenCalledOnce()
+ })
++
++test("旧标签页写会话元数据时只改自己动过的字段", async () => {
++  const account = "stale"
++  const mine = createChatStorage(account)
++  await mine.initialize("t", undefined as never)
++  await mine.updateCustom!("t", { locked: true, projectId: "p" })
++  await mine.list()
++  const other = createChatStorage(account)
++  await other.list()
++  await other.updateCustom!("t", { locked: true, projectId: "p", pinned: 9 })
++  await mine.updateCustom!("t", { projectId: "p", lastMessageAt: 5 })
++  expect((await other.fetch("t")).custom).toEqual({ projectId: "p", pinned: 9, lastMessageAt: 5 })
++  await mine.updateCustom!("t", { lastMessageAt: 6 })
++  expect((await mine.fetch("t")).custom).toEqual({ pinned: 9, lastMessageAt: 6 })
++})
+diff --git a/src/lib/storage.ts b/src/lib/storage.ts
+index 8f099f5..c03dc01 100644
+--- a/src/lib/storage.ts
++++ b/src/lib/storage.ts
+@@ -104,9 +104,22 @@ export function saveReplyDraft(account: string, thread: string, draft: ReplyDraf
+ export const chatStore = createStore("keyval-store", "keyval")
+ export const prefixFor = (accountId: string) => `new-api-chat:${accountId}:`
+ 
++type Custom = Record<string, unknown>
++
++// 只写本页改过的字段，其余保留存储里的最新值，避免旧标签页覆盖别处刚加的置顶、锁定或项目。
++export function mergeCustom(before: Custom, next: Custom, latest: Custom) {
++  const merged = { ...latest }
++  for (const key of new Set([...Object.keys(before), ...Object.keys(next)])) {
++    if (JSON.stringify(before[key]) === JSON.stringify(next[key])) continue
++    if (next[key] === undefined) delete merged[key]
++    else merged[key] = next[key]
++  }
++  return merged
++}
++
+ export function createChatStorage(accountId: string) {
+   const title = createSimpleTitleAdapter()
+-  return createLocalStorageAdapter({
++  const adapter = createLocalStorageAdapter({
+     storage,
+     prefix: prefixFor(accountId),
+     titleGenerator: { generateTitle(messages) {
+@@ -116,6 +129,27 @@ export function createChatStorage(accountId: string) {
+       return title.generateTitle([{ ...user, content }])
+     } },
+   })
++  // 界面当前持有的元数据，与存储比较后才知道本页改了什么。
++  const known = new Map<string, Custom>()
++  return {
++    ...adapter,
++    async list() {
++      const result = await adapter.list()
++      for (const { remoteId, custom } of result.threads) known.set(remoteId, custom ?? {})
++      return result
++    },
++    async fetch(id: string) {
++      const thread = await adapter.fetch(id)
++      known.set(id, thread.custom ?? {})
++      return thread
++    },
++    async updateCustom(id: string, custom: Custom | undefined) {
++      const next = custom ?? {}
++      const latest = await adapter.fetch(id).then(thread => thread.custom ?? {}, () => undefined)
++      await adapter.updateCustom!(id, latest ? mergeCustom(known.get(id) ?? latest, next, latest) : next)
++      known.set(id, next)
++    },
++  }
+ }
+ 
+ export async function clearChatStorage(accountId: string): Promise<void> {
+diff --git a/src/runtime/model-adapter.ts b/src/runtime/model-adapter.ts
+index 7dae03e..4b00ae6 100644
+--- a/src/runtime/model-adapter.ts
++++ b/src/runtime/model-adapter.ts
+@@ -195,7 +195,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
+         draft?.update(content, draftCustom)
+         yield { metadata: { custom: { mode: "chat", effort: request.effort } }, content }
+       }
+-      if (threadId && !abortSignal.aborted) report(session.accountId, threadId, "done")
++      if (threadId && !abortSignal.aborted) report(session.accountId, threadId, "done", unstable_assistantMessageId)
+     } catch (error) {
+       if (threadId && !abortSignal.aborted) report(session.accountId, threadId, isAbortError(error) ? undefined : "failed")
+       if (isAbortError(error)) return
+diff --git a/src/runtime/redact-tree.ts b/src/runtime/redact-tree.ts
+new file mode 100644
+index 0000000..4a92b6a
+--- /dev/null
++++ b/src/runtime/redact-tree.ts
+@@ -0,0 +1,14 @@
++import type { Root } from "hast"
++import { visit } from "unist-util-visit"
++
++// Markdown 会还原实体和转义字符，因此文本及属性须在解析后再次脱敏。
++export function redactTree(safe: (text: string) => string) {
++  return () => (tree: Root) => visit(tree, node => {
++    if (node.type === "text") node.value = safe(node.value)
++    if (node.type === "element") {
++      for (const [name, value] of Object.entries(node.properties)) {
++        if (typeof value === "string") node.properties[name] = safe(value)
++      }
++    }
++  })
++}
+diff --git a/src/runtime/tasks/driver.ts b/src/runtime/tasks/driver.ts
+index 35c117f..4b4287b 100644
+--- a/src/runtime/tasks/driver.ts
++++ b/src/runtime/tasks/driver.ts
+@@ -202,7 +202,9 @@ export class Driver implements TaskDriver {
+           continue
+         }
+         const call: Invocation = { id, name, signature, stepId, phase: "running", started: Date.now() }
+-        const reused = allowed && this.state.resumedFrom && this.calls.find(c => c.signature === signature && !this.priorScope?.has(c.id) &&
++        // 参数由限定后的模型重新写出，且生图结果只有图片编号，不含已撤回的资料，可以复用，避免重复计费。
++        const drawn = name === "generate_image" || name === "edit_image"
++        const reused = allowed && this.state.resumedFrom && this.calls.find(c => c.signature === signature && (drawn || !this.priorScope?.has(c.id)) &&
+           c.phase === "completed" && ["web_run", "generate_image", "edit_image", "calculate", "count_text", "write_file", "propose_change", "run_code"].includes(name))
+         if (reused) call.reusedFrom = reused.id
+         this.calls.push(call)
+diff --git a/src/runtime/tasks/engine.ts b/src/runtime/tasks/engine.ts
+index 4499eb1..8c4513d 100644
+--- a/src/runtime/tasks/engine.ts
++++ b/src/runtime/tasks/engine.ts
+@@ -281,7 +281,7 @@ export async function* runTask(input: TaskInput): AsyncGenerator<ChatModelRunRes
+   const task = new Task(input, () => {
+     const { phase, threadId, account } = task.state
+     if (!input.temporary) report(account, threadId, phase === "input" ? "input" : phase === "completed" ? "done"
+-      : phase === "failed" || phase === "interrupted" ? "failed" : phase === "cancelled" ? undefined : "running")
++      : phase === "failed" || phase === "interrupted" ? "failed" : phase === "cancelled" ? undefined : "running", task.state.messageId)
+     dirty = true
+     checkpoint?.update()
+     wake?.()
+diff --git a/src/runtime/tasks/recovery.test.ts b/src/runtime/tasks/recovery.test.ts
+index 699b4d5..3963934 100644
+--- a/src/runtime/tasks/recovery.test.ts
++++ b/src/runtime/tasks/recovery.test.ts
+@@ -266,3 +266,26 @@ test("仅选区和目录授权改变兼容范围，旧版不能按普通任务
+     expect(bodies).toHaveLength(0)
+   }
+ })
++
++test("限定只采用附件后恢复，相同参数的生图复用已有图片，资料类调用仍重新执行", async () => {
++  const input = await taskInput("responses", { enabledTools: ["image_generation"], imageModel: "gpt-image-1" })
++  const png = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAIAAACDRijCAAAAI0lEQVR4nGNMmHSGgRqAiSqmMIwaRAwYDWzCYDSMCIPBF0YAPQAB3pMZjrIAAAAASUVORK5CYII="
++  const draw = (id: string) => call("generate_image", id, { prompt: "兰花" })
++  const bodies = mockTurns("responses", [draw("draw")], Response.json({ data: [{ b64_json: png }] }),
++    new Response("data: [DONE]\n\n", { headers: { "Content-Type": "text/event-stream" } }), [draw("again")], "图片已保存")
++  const prev = await collectTask(input)
++  prev.state.denied.push("project")
++  const next = await collectTask({ ...input, messageId: "new", recovery: { ...prev, release() {} } })
++  expect(next.state.phase).toBe("completed")
++  expect(next.state.calls[1].reusedFrom).toBe("draw")
++  expect(next.content.filter(p => p.type === "image")).toHaveLength(1)
++  expect(bodies).toHaveLength(5)
++})
++
++test("运行结果和审查补丁的续问使用单独的范围摘要", async () => {
++  const input = await taskInput()
++  const scope = (custom: object) => scopeOf({ ...input, messages: input.messages.map(m => ({ ...m, metadata: { custom } })) as never })
++  const all = await Promise.all([scope({}), scope({ runOutput: true }), scope({ reviewDiff: true })])
++  expect(new Set(all).size).toBe(3)
++  expect(all[0]).toBe(await scopeOf(input))
++})
+diff --git a/src/runtime/tasks/recovery.ts b/src/runtime/tasks/recovery.ts
+index dcbda06..b9d7c73 100644
+--- a/src/runtime/tasks/recovery.ts
++++ b/src/runtime/tasks/recovery.ts
+@@ -46,6 +46,7 @@ export function scopeOf(input: TaskInput) {
+     project?.id, project?.review, !project?.review && [project?.instructions, project?.files.map(f => [f.fileId, f.name, f.text])],
+     // 旧版只识别普通授权。选区或目录不能在回退后按整稿恢复。
+     ...input.revision ? ["partial"] : [], ...input.folder ? ["folder"] : [],
++    ...question?.metadata.custom.runOutput ? ["runOutput"] : [], ...question?.metadata.custom.reviewDiff ? ["reviewDiff"] : [],
+   ])
+ }
+ 
+diff --git a/src/runtime/tasks/redact.ts b/src/runtime/tasks/redact.ts
+index 2b965b8..66bf072 100644
+--- a/src/runtime/tasks/redact.ts
++++ b/src/runtime/tasks/redact.ts
+@@ -22,6 +22,13 @@ export function redactCredentials(text: string, key?: string) {
+     .replace(/((?<![\w-])(?:api[-_]?key|(?:access|refresh|id)[-_]?token|token|authorization|password)(?:\\?["'])?\s*[:=]\s*)(\\?["'`])(?:(?!\2)(?:\\.|[^\\\r\n]))+/gi, "$1$2" + hidden)
+ }
+ 
++// 文件名整段命中规则时保留扩展名，否则备份无法识别类型，整份都导不回来。
++export function redactName(name: string, key?: string) {
++  const safe = redactCredentials(name, key)
++  const suffix = /\.[a-z]{1,8}$/i.exec(name)?.[0] ?? ""
++  return safe === name || safe.endsWith(suffix) ? safe : safe + suffix
++}
++
+ // 来源和 Markdown 可以指向站外，含凭据时保留正文，禁止整个链接或图片地址。
+ export function credentialUrl(value: string, key?: string) {
+   if (redactCredentials(value, key) !== value) return true
+diff --git a/tests/e2e/organize.spec.ts b/tests/e2e/organize.spec.ts
+index cfc74b1..ffafdca 100644
+--- a/tests/e2e/organize.spec.ts
++++ b/tests/e2e/organize.spec.ts
+@@ -705,3 +705,36 @@ for (const reject of [false, true]) test(reject ? "清除 PIN 写入失败保留
+   expect(api.chats).toHaveLength(2)
+   await other.close()
+ })
++
++test("旧标签页清除 PIN 时，解锁另一标签页后来新建的对话，保留它后来加的置顶", async ({ page, context, api }) => {
++  await setup(page, 1280, "light", "")
++  await open(page, "数据")
++  await page.getByLabel("PIN", { exact: true }).fill("9876")
++  await button(settings(page), "设置 PIN").click()
++  await expect(button(settings(page), "清除 PIN 并解锁全部对话")).toBeVisible()
++  await close(page)
++  api.reply = "先有的回答"
++  await ask(page, "先有的对话")
++  await waitForSavedReply(page, api.reply)
++  await more(page, "先有的对话", "锁定对话")
++  const other = await context.newPage()
++  await other.goto("/")
++  await button(nav(other), "已锁定的对话").click()
++  await other.getByLabel("PIN", { exact: true }).fill("9876")
++  await button(other, "解锁").click()
++  await more(other, "先有的对话", "置顶")
++  await button(nav(other), "新对话").click()
++  api.reply = "后来的回答"
++  await ask(other, "后来的对话")
++  await waitForSavedReply(other, api.reply)
++  await more(other, "后来的对话", "锁定对话")
++  await expect.poll(async () => (await storage(other, "threads")).filter((row: { custom?: { locked?: boolean } }) => row.custom?.locked).length).toBe(2)
++  await open(page, "数据")
++  await button(settings(page), "清除 PIN 并解锁全部对话").click()
++  await button(settings(page), "确认清除 PIN").click()
++  await expect(button(settings(page), "设置 PIN")).toBeVisible()
++  const rows: { title: string; custom: { locked?: boolean; pinned?: number } }[] = await storage(page, "threads")
++  expect(rows.map(row => row.custom.locked)).toEqual([undefined, undefined])
++  expect(rows.find(row => row.title === "先有的对话")!.custom.pinned).toBeGreaterThan(0)
++  await other.close()
++})

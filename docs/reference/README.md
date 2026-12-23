@@ -24,11 +24,16 @@
 
 ## 图片中继原型
 
-供 v0.4.0 的 BV 使用，方案见 [DEV-v0.4.0.md](../DEV-v0.4.0.md#bv-图片中继)。只请求过本机的模拟接口，没有在项目镜像和真实渠道中运行。
+供 v0.4.0 的 BV 使用，方案见 [DEV-v0.4.0.md](../DEV-v0.4.0.md#bv-图片中继)。默认开启，能边画边传。只请求过本机的模拟接口，没有在项目镜像和真实渠道中运行。
 
 | 文件 | 搬到 | 内容 |
 |---|---|---|
 | `verified-image-relay.ts` | `scripts/image-relay.ts` | 中继服务，只用 Node 自带模块 |
 | `verified-image-relay-client.ts` | `src/lib/api/relay.ts` | 浏览器端的提交、取回、重连和确认删除 |
 | `verified-image-relay-start.mjs` | `deploy/start.mjs` | 开启中继时的容器入口 |
-| `verified-image-relay-test.ts` | `scripts/image-relay.test.ts` | 16 项测试，搬过去后改导入路径 |
+| `verified-image-relay-deploy.patch` | 用 `git apply` 应用 | 启动脚本和环境变量的改动，默认开启，用 `CHAT_IMAGE_RELAY=false` 关闭 |
+| `verified-image-relay-test.ts` | `scripts/image-relay.test.ts` | 21 项测试，搬过去后改导入路径 |
+
+## 已知问题的修复补丁
+
+`verified-known-bugs.patch` 供 v0.4.0 的 BX 使用，含修复和回归测试，说明见 [DEV-v0.4.0.md](../DEV-v0.4.0.md#bx-修复已知问题)。用 `git apply` 应用，基于 `c0a6cfc` 的代码。应用并提交后可以删掉这个文件。
