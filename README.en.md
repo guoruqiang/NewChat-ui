@@ -1,4 +1,4 @@
-# NwafuChat
+# NewChat-ui
 
 [简体中文](README.md) · **English**
 
@@ -34,6 +34,8 @@ Requires Docker and Compose.
    ```
 
 Serve the site over HTTPS in production and allow its origin in New API. See the [deployment guide](docs/DEPLOY.md) (Chinese) for OAuth, version pinning, static hosting, and rollback.
+
+The site name defaults to NewChat-ui. Set `CHAT_SITE_NAME` to change it, then run `docker compose up -d` again.
 
 > `CHAT_*` settings are visible to the browser. Never put an API key in `.env`.
 
