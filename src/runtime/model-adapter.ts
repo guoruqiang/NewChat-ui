@@ -1,3 +1,4 @@
+import { validImageOptions } from "@/lib/image-options"
 import { imageRefs } from "./image-refs"
 import { picturePart } from "@/lib/image-data"
 import { parseUsage, recordUsage } from "@/features/usage/store"
@@ -79,14 +80,13 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       const revision = grant?.revision
       let imageEdit: ChatRequest["imageTask"]
       if (grant?.imageEdit || runConfig.custom?.imageEdit) {
-        const { branchImage } = await import("@/lib/api/images")
-        const image = grant?.imageEdit && branchImage(messages, grant.imageEdit.imageId)
+        const { directImageTask } = await import("@/lib/api/images")
         const part = messages.at(-1)?.content[0]
-        if (!grant?.imageEdit || !image || part?.type !== "text" || !enabled.image_generation)
+        if (!grant?.imageEdit || part?.type !== "text" || !enabled.image_generation)
           throw new ApiError("server", "请回到图片预览重新框选区域。")
-        imageEdit = { images: [image], mask: grant.imageEdit.mask, prompt: part.text }
+        imageEdit = await directImageTask(grant.imageEdit, imageRefs(messages), part.text)
       }
-      const selectedMode = taskMode(preset ? "work" : runConfig.custom?.mode)
+      const selectedMode = imageEdit ? undefined : taskMode(preset ? "work" : runConfig.custom?.mode)
       if (preset && (!selectedMode || preset === "image" && !enabled.image_generation)) throw new ApiError("server", "当前模型未启用该工具，请切换模型或关闭工具。")
       if (!imageEdit && (runConfig.custom?.revision || isPartialRevision(messages, messages.length - 1)) &&
           (!revision || selectedMode !== "work")) throw new ApiError("server", unavailable)
@@ -109,15 +109,22 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       }
       const refs = !isolated && enabled.image_generation
         ? imageRefs(runOutput || reviewDiff ? messages.slice(-1) : messages, recovery?.content) : undefined
+      const imageModel = recovery?.state.imageModel ?? (preset === "image" && typeof runConfig.custom?.imageModel === "string"
+        ? runConfig.custom.imageModel : getImageModel())
+      const imageOptions = preset === "image" ? validImageOptions(recovery ? recovery.state.imageOptions
+        : runConfig.custom?.imageOptions, imageModel) : undefined
+      const target = preset === "image" && runConfig.custom?.imageTarget
+      const imageTarget = recovery?.state.imageTarget ?? (target ? refs?.find(ref => ref.imageId === target)?.id : undefined)
+      if (target && !imageTarget) throw new ApiError("server", "原图已不在当前对话分支，请重新选择。")
       const request: ChatRequest = {
         model,
         protocol: enabled.protocol,
         imageTask: imageEdit, enabledTools: isolated ? [] : enabled.enabledTools,
-        imageModel: getImageModel(),
+        imageModel,
         builtinSearch,
         onSearchMode: mode.setValue,
         editableImages: refs?.map(ref => ({ ...ref, current: ref.imageId.startsWith(messages.at(-1)?.id + ":") })), imageTotal: refs?.length, imageAgent: preset === "image",
-        imageTarget: recovery?.state.imageTarget, imageOptions: recovery?.state.imageOptions,
+        imageTarget, imageOptions,
         viewImages: preset === "image" && supportsImages(model),
         requiredTools: required,
         threadId: threadId || undefined,

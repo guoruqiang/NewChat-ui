@@ -81,16 +81,18 @@ export type ImageFormat = "png" | "jpeg" | "webp" | "svg" | "gif"
 export type ImageOptions = {
   format?: ImageFormat; ratio?: string; resolution?: string; quality?: string; count?: number; frameCount?: number; frameDuration?: number
 }
+export type ImageRegion = { x: number; y: number; width: number; height: number }
 /** 随图片保存，供改图、重新生成和重试使用。refs 是本分支的图片编号。 */
 export type ImageMeta = {
   prompt: string; model: string; format?: ImageFormat; size?: string; quality?: string; background?: string; refs?: string[]
-  frameCount?: number; frameDuration?: number; job?: string
+  frameCount?: number; frameDuration?: number; job?: string; region?: ImageRegion
 }
 
 export type ImageTask = Omit<ImageMeta, "model"> & {
   model?: string
   images?: string[]
   mask?: Blob
+  originalId?: string
   callId?: string
   index?: number
   batchSize?: number
@@ -126,7 +128,7 @@ export interface ChatRequest {
   imageTarget?: string
   imageReply?: { parentId: string; messageId: string }
   imageTotal?: number
-  editableImages?: readonly { id?: string; current?: boolean; image: string; role: "user" | "assistant" }[]
+  editableImages?: readonly { id?: string; imageId?: string; current?: boolean; image: string; role: "user" | "assistant" }[]
   /** 渠道没有独立搜索接口时，直接用对话接口自带的搜索。 */
   builtinSearch?: boolean
   /** 本次提问发现独立搜索接口不可用，通知界面记住。 */

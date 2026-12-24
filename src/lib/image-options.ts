@@ -1,3 +1,5 @@
+import type { ImageOptions } from "./types"
+
 export const ratios = ["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16", "21:9"]
 export const resolutions = ["1K", "2K", "4K"]
 // 均为 16 的倍数，边长和总像素在官方限制内，比例误差小于 1%。
@@ -33,4 +35,25 @@ export function imageAbility(model: string) {
     extended: version !== undefined && version >= 205,
     custom: version !== undefined && version >= 200,
   }
+}
+
+export function imageChoices(model: string) {
+  const ability = imageAbility(model)
+  return {
+    format: ["png", "jpeg", "webp", ...ability.vector ? ["svg"] : []],
+    ratio: ability.custom ? ratios : ratios.slice(0, 3),
+    resolution: ability.custom ? resolutions : [],
+    quality: ["low", "medium", "high", ...ability.extended ? ["xhigh", "max"] : []],
+    count: [1, 2, 3, 4, 5, 6, 7, 8],
+  }
+}
+
+export function validImageOptions(value: unknown, model: string): ImageOptions {
+  const selected: ImageOptions = {}
+  if (!value || typeof value !== "object") return selected
+  const body = value as Record<string, unknown>
+  for (const [field, choices] of Object.entries(imageChoices(model))) {
+    if ((choices as unknown[]).includes(body[field])) Object.assign(selected, { [field]: body[field] })
+  }
+  return selected
 }

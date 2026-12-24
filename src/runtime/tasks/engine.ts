@@ -100,7 +100,7 @@ export class Task {
       ...this.state.calls.map(call => taskCallPart(call, this.state.agents)), ...this.extra,
     ]
     if (this.answer) content.push({ type: "text", text: clean(this.answer, this.input.session) })
-    const metadata = { custom: { mode: this.state.mode, preset: this.state.preset, imageTarget: this.state.imageTarget, imageOptions: this.state.imageOptions, effort: this.state.effort } }
+    const metadata = { custom: { mode: this.state.mode, preset: this.state.preset, imageTarget: this.state.targetId, imageModel: this.state.imageModel, imageOptions: this.state.imageOptions, effort: this.state.effort } }
     return this.state.phase === "cancelled"
       ? { content, metadata, status: { type: "incomplete", reason: "cancelled" } } : { content, metadata }
   }

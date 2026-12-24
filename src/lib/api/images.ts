@@ -1,3 +1,5 @@
+import type { ImageGrant } from "@/features/artifacts/grant"
+import type { ImageRef } from "@/runtime/image-refs"
 import type { ThreadMessage } from "@assistant-ui/react"
 import { getSession } from "./session"
 import { parseUsage } from "@/features/usage/store"
@@ -133,6 +135,33 @@ export function branchImage(messages: readonly ThreadMessage[], imageId: string)
     return part.image
 }
 
+// 只接受本次操作的一次性授权。重新从当前分支取图及参数，不能用备份传入请求体。
+export async function directImageTask(grant: ImageGrant, refs: ImageRef[], prompt: string): Promise<ImageTask> {
+  const target = refs.find(ref => ref.imageId === grant.imageId && ref.role === "assistant")
+  if (!target) throw new ApiError("server", "原图已不在当前对话分支，请重新选择。")
+  if (grant.mask && !target.image.startsWith("data:image/gif;")) {
+    return { images: [target.image], mask: grant.mask, prompt, refs: [target.id],
+      originalId: target.imageId, region: grant.region, format: target.image.startsWith("data:image/svg+xml;") ? "png" : undefined }
+  }
+  const meta = imageMeta(target.meta)
+  if (!grant.change || !meta) throw new ApiError("server", "请从图片菜单重新选择操作。")
+  const { ratio } = grant.change
+  if (ratio) {
+    if (!ratios.includes(ratio)) throw new ApiError("server", "请从图片菜单重新选择操作。")
+    meta.size = mergeSize(meta.size, { ratio })
+    if (!meta.refs?.length) meta.refs = [target.id]
+  }
+  if (!meta.refs?.length) return meta
+  const sources = meta.refs.map(id => {
+    const source = refs.find(ref => ref.id === id)
+    if (!source || refs.indexOf(source) > refs.indexOf(target) || source === target && target.meta?.refs?.length)
+      throw new ApiError("server", "参考图已不在当前分支。")
+    return source
+  })
+  const mask = meta.region ? await (await import("../image-canvas")).regionMask(sources[0].image, meta.region) : undefined
+  return { ...meta, images: sources.map(ref => ref.image), mask, originalId: sources[0].imageId }
+}
+
 async function editBody(images: string[], fields: Record<string, string>, mask?: Blob) {
   const body = new FormData()
   for (const [name, value] of Object.entries(fields)) body.append(name, value)
@@ -213,6 +242,19 @@ export function imageResult(result: Awaited<ReturnType<typeof parseImage>>, meta
   return { image, usage, imageMeta: meta, ...activity && { activity } }
 }
 
+export async function restoreRegion(delta: ChatDelta, original?: string, mask?: Blob) {
+  if (!delta.image || !original || (!mask && !delta.imageMeta?.region)) return delta
+  try {
+    const { keepOutside, regionMask } = await import("../image-canvas")
+    const url = URL.createObjectURL(mask ?? await regionMask(original, delta.imageMeta!.region!))
+    try {
+      const image = await keepOutside(original, delta.image, url)
+      if (image) delta.image = image
+    } finally { URL.revokeObjectURL(url) }
+  } catch { /* 解码失败时仍交付已经收到的结果 */ }
+  return delta
+}
+
 export async function requestImage(task: ImageTask, options: ChatRequest, endpoints?: ImageEndpoints): Promise<ChatDelta> {
   if (!endpoints) throw new Error("缺少图像接口。")
   const key = getSession()?.apiKey
@@ -236,7 +278,7 @@ export async function requestImage(task: ImageTask, options: ChatRequest, endpoi
     const response = await (images?.length ? endpoints.edit : endpoints.generate)(body, signal, meta)
     result = await parseImage(response, signal, key)
     signal.throwIfAborted()
-    return imageResult(result, meta)
+    return await restoreRegion(imageResult(result, meta), images?.[0], mask)
   } catch (error) {
     if (timeout.aborted && !options.signal.aborted) {
       throw new ApiError("network", "图像生成超过 10 分钟，已停止等待。渠道可能仍会计费。")

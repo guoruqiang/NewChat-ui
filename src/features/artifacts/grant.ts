@@ -1,11 +1,16 @@
 import type { RunConfig, ThreadMessage } from "@assistant-ui/react"
+import type { ImageRegion } from "@/lib/types"
 import type { Revision } from "./selection"
 import type { ArtifactRef } from "./types"
 
 // 只有工作区的明确操作能授权本次修订。外部备份、历史元数据和模型参数均不能授予读取权限。
-const grants = new WeakMap<RunConfig, { target?: ArtifactRef; revision?: Revision; imageEdit?: { imageId: string; mask: Blob } }>()
+export type ImageGrant = { imageId: string; mask?: Blob; region?: ImageRegion; change?: { ratio?: string } }
+const grants = new WeakMap<RunConfig, { target?: ArtifactRef; revision?: Revision; imageEdit?: ImageGrant }>()
 export function grantImageEdit(imageId: string, mask: Blob) {
-  const imageEdit = { imageId, mask }
+  return grantImage(imageId, { mask })
+}
+export function grantImage(imageId: string, action: Omit<ImageGrant, "imageId">) {
+  const imageEdit = { imageId, ...action }
   const run = { custom: {} }
   Object.defineProperty(run.custom, "imageEdit", { value: imageEdit, enumerable: false })
   grants.set(run, { imageEdit })

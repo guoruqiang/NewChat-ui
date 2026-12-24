@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test"
-import { openComposerMenu } from "./controls"
-import { site, storage, test, waitForSavedReply } from "./mock-api"
-import { ask, call, calculate, completions, responses, setup, shot, turn, useCompletions } from "./task-fixtures"
+import { openComposerMenu, selectCategory } from "./controls"
+import { home, loginLink, site, storage, test, waitForSavedReply } from "./mock-api"
+import { ask, call, calculate, completions, latch, responses, setup, shot, turn, useCompletions } from "./task-fixtures"
 
 const png = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAIAAACDRijCAAAAI0lEQVR4nGNMmHSGgRqAiSqmMIwaRAwYDWzCYDSMCIPBF0YAPQAB3pMZjrIAAAAASUVORK5CYII="
 const generate = call("generate_image", "draw", { prompt: "一只猫" })
@@ -127,4 +127,161 @@ test("一次五张乱序完成，单张失败、逐张显示、按显示顺序�
   expect(["size", "quality", "background", "output_format"].map(k => form.get(k))).toEqual(["1536x1024", "medium", "opaque", "png"])
   await expect(page.getByText("合成完成", { exact: true })).toBeVisible()
   expect((await storage(page, "usage")).filter((u: { model: string }) => u.model === "gpt-image-2.6-flare")).toMatchObject([{ requests: 6, output: 30 }])
+})
+
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
+const menu = (page: Page, name: string) => page.getByRole("menuitem", { name, exact: true })
+const panel = (page: Page) => button(page, "图像设置")
+const select = (page: Page, name: string) => page.getByRole("combobox", { name, exact: true })
+async function choose(page: Page, field: string, name: string) {
+  await select(page, field).click()
+  await page.getByRole("option", { name, exact: true }).click()
+}
+
+for (const width of [1280, 390]) {
+  test("生图参数面板键盘操作、模型能力、刷新和账号隔离 " + width, async ({ page }) => {
+    await setup(page, width, width === 390 ? "dark" : "light", "")
+    await enable(page)
+    await panel(page).press("Enter")
+    await choose(page, "格式", "SVG")
+    await choose(page, "比例", "16:9")
+    await choose(page, "清晰度", "4K")
+    await choose(page, "质量", "最高")
+    await select(page, "张数").press("Enter")
+    await page.keyboard.press("End")
+    await page.keyboard.press("Enter")
+    await expect(select(page, "张数")).toContainText("8")
+    await shot(page, "v04/options-" + width)
+    await page.keyboard.press("Escape")
+    await expect(panel(page)).toHaveText("创建图像 · SVG · 16:9 · 4K · 最高 · × 8")
+    await page.reload()
+    await enable(page)
+    await expect(panel(page)).toContainText("SVG · 16:9")
+    async function setModel(value: string) {
+      await (await openComposerMenu(page)).getByRole("menuitem", { name: "对话设置" }).click()
+      const dialog = await selectCategory(page, "模型")
+      await dialog.getByRole("textbox", { name: "图像模型" }).fill(value)
+      await dialog.getByRole("button", { name: "关闭", exact: true }).click()
+    }
+    await setModel("gpt-image-1")
+    await expect(panel(page)).toHaveText("创建图像 · × 8")
+    await panel(page).click()
+    await expect(select(page, "清晰度")).toHaveCount(0)
+    await select(page, "格式").click()
+    await expect(page.getByRole("option", { name: "SVG" })).toHaveCount(0)
+    await page.keyboard.press("Escape")
+    await page.keyboard.press("Escape")
+    await setModel("")
+    await expect(panel(page)).toContainText("SVG · 16:9")
+    await page.goto(loginLink("sk-browser-other"))
+    await page.reload()
+    await enable(page)
+    await expect(panel(page)).toHaveText("创建图像")
+    await page.goto(home)
+    await page.reload()
+    await enable(page)
+    await expect(panel(page)).toContainText("SVG · 16:9")
+    await panel(page).click()
+    await button(page, "恢复自动").click()
+    await expect(panel(page)).toHaveText("创建图像")
+  })
+}
+
+test("生图参数在发送时确定，运行中修改只影响下一问，重试沿用旧参数", async ({ page }) => {
+  await setup(page, 1280, "light", "")
+  await enable(page)
+  const gate = latch()
+  let round = 0
+  const bodies: object[] = []
+  await page.route(responses, async route => {
+    round++
+    if (round === 1) await gate.ready
+    return route.fulfill(turn("responses", round % 2 ? [call("generate_image", "paint", {
+      prompt: "水彩画", size: "1024x1024", quality: "low", format: "jpeg" })] : "完成" + round))
+  })
+  await page.route(site.apiBase + "/v1/images/generations", route => {
+    bodies.push(route.request().postDataJSON())
+    return route.fulfill({ json: { data: [{ b64_json: png }] } })
+  })
+  await panel(page).click()
+  await choose(page, "格式", "PNG")
+  await choose(page, "比例", "16:9")
+  await choose(page, "质量", "高")
+  await page.keyboard.press("Escape")
+  await ask(page, "画水彩画")
+  await expect.poll(() => round).toBe(1)
+  await panel(page).click()
+  await button(page, "恢复自动").click()
+  await page.keyboard.press("Escape")
+  gate.release()
+  await waitForSavedReply(page, "完成2")
+  await button(page, "重新生成").last().click()
+  await waitForSavedReply(page, "完成4")
+  await ask(page, "再来一张")
+  await waitForSavedReply(page, "完成6")
+  expect(bodies).toHaveLength(3)
+  expect(bodies[0]).toMatchObject({ output_format: "png", size: "1664x928", quality: "high" })
+  expect(bodies[1]).toEqual(bodies[0])
+  expect(bodies[2]).toMatchObject({ output_format: "jpeg", size: "1024x1024", quality: "low" })
+})
+
+test("图片菜单沿用原始参数、参考图和模型，改比例、下载与继续修改", async ({ page }) => {
+  await setup(page, 1280, "light", "")
+  const chats: string[] = []
+  const generations: object[] = []
+  const edits: FormData[] = []
+  await page.route(responses, async route => {
+    chats.push(route.request().postData()!)
+    return route.fulfill(turn("responses", chats.length === 1 ? [generate] : "成功" + chats.length))
+  })
+  await page.route(site.apiBase + "/v1/images/generations", route => {
+    generations.push(route.request().postDataJSON())
+    return route.fulfill({ json: { data: [{ b64_json: png }] } })
+  })
+  await page.route(site.apiBase + "/v1/images/edits", async route => {
+    const req = route.request()
+    edits.push(await new Response(new Uint8Array(req.postDataBuffer()!), { headers: { "content-type": req.headers()["content-type"] } }).formData())
+    return route.fulfill({ json: { data: [{ b64_json: png }] } })
+  })
+  await ask(page, "画一只猫")
+  await waitForSavedReply(page, "成功2")
+  const buttons = button(page, "图片操作")
+  await buttons.first().click()
+  await menu(page, "重新生成图片").click()
+  await expect(buttons).toHaveCount(2)
+  expect(generations).toHaveLength(2)
+  expect(generations[0]).toEqual(generations[1])
+  await buttons.first().click()
+  await menu(page, "换比例").hover()
+  await menu(page, "16:9").click()
+  await expect(buttons).toHaveCount(3)
+  await buttons.last().click()
+  await menu(page, "重新生成图片").click()
+  await expect(buttons).toHaveCount(4)
+  expect(edits).toHaveLength(2)
+  for (const form of edits) {
+    expect(form.get("size")).toBe("1664x928")
+    expect(form.get("prompt")).toBe("一只猫")
+    expect(Buffer.from(await (form.get("image") as File).arrayBuffer()).toString("base64")).toBe(png)
+  }
+  for (const type of ["JPEG", "WebP", "PNG"]) {
+    await buttons.first().click()
+    await menu(page, "下载为").hover()
+    const download = page.waitForEvent("download")
+    await menu(page, type).click()
+    expect((await download).suggestedFilename().split(".").pop()).toBe(type === "JPEG" ? "jpg" : type.toLowerCase())
+  }
+  expect(chats).toHaveLength(2)
+  expect(generations).toHaveLength(2)
+  expect(edits).toHaveLength(2)
+  for (const i of [0, 1]) {
+    await buttons.nth(i).click()
+    await menu(page, "继续修改").click()
+    await expect(page.getByRole("img", { name: "待修改的图片" })).toBeVisible()
+    if (!i) await button(page, "移除参考图").click()
+  }
+  await ask(page, "修改这张")
+  await waitForSavedReply(page, "成功3")
+  expect(chats[2]).toContain("用户指定要修改的图片是 img2。")
+  await expect(button(page, "移除参考图")).toHaveCount(0)
 })

@@ -105,8 +105,8 @@ F 通用化（1 个 AI）  站点配置、独立部署、界面和文档
 | BQ | 生图 Agent 模式 | BP | Codex | 待合并 |
 | BV | 图片中继 | BQ，规则文字须先由负责人过目 | Codex | 待合并 |
 | BR | 多图、多参考图与改图参数 | BQ | Codex | 待合并 |
-| BS | 参数面板与图片操作 | BR | Codex | 进行中 |
-| BT | 中间预览图与 GIF | BS | | 待领 |
+| BS | 参数面板与图片操作 | BR | Codex | 待合并 |
+| BT | 中间预览图与 GIF | BS | Codex | 进行中 |
 | BU | 第四版联调与发布验收 | BX、BP 至 BT、BV，只有 GIF 可推迟 | | 待领 |
 | BW | 保存对话时申请持久化存储 | BO | Claude | 待合并 |
 

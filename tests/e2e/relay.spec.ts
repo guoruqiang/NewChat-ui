@@ -188,3 +188,64 @@ test("刷新后删除正在取回的会话，中断上游并清空记录", async
   expect(server.calls).toHaveLength(1)
   expect(server.relay.usage()).toEqual({ jobs: 0, bytes: 0 })
 })
+
+for (const mode of ["direct", "relay", "reload"]) {
+  test("框选重画逐像素核对同宽高比缩放、透明背景和原图保留 " + mode, async ({ page }) => {
+    const [original, edited] = await page.evaluate(() => [1, 2].map(scale => {
+      const canvas = Object.assign(document.createElement("canvas"), { width: 48 * scale, height: 32 * scale })
+      const ctx = canvas.getContext("2d")!
+      ctx.fillStyle = scale === 1 ? "red" : "blue"
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      if (scale === 1) ctx.clearRect(0, 0, 6, 32)
+      return canvas.toDataURL().split(",")[1]
+    }))
+    const result = (data: string) => ({ data: [{ b64_json: data }] })
+    let count = 0
+    const server = mode === "direct" ? undefined : await fixture(page, "region")
+    if (server) {
+      await expect.poll(() => server.calls.length).toBe(1)
+      server.pending[0].writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(result(original)))
+    } else {
+      await setup(page, 1280, "light", "")
+      await page.route(responses, route => route.fulfill(turn("responses", ++count === 1 ? [draw] : "已经画好")))
+      await page.route(site.apiBase + "/v1/images/generations", route => route.fulfill({ json: result(original) }))
+      await page.route(site.apiBase + "/v1/images/edits", route => route.fulfill({ json: result(edited) }))
+      await ask(page, prompt)
+    }
+    await expect(page.getByText("已经画好", { exact: true })).toBeVisible()
+    await picture(page).click()
+    await page.getByRole("button", { name: "编辑区域" }).click()
+    await page.locator('canvas[aria-label="编辑区域"]').press("ArrowRight")
+    await page.getByRole("textbox", { name: "描述要做的修改" }).fill("改蓝")
+    await page.getByRole("button", { name: "局部重画" }).click()
+    if (server) {
+      await expect.poll(() => server.calls).toEqual(["/v1/images/generations", "/v1/images/edits"])
+      if (mode === "reload") {
+        const pending = JSON.stringify(await records(page))
+        expect(pending).not.toContain(original)
+        expect(pending).not.toContain("mask")
+        await page.reload()
+        await thread(page).click()
+        await expect(page.getByText("正在取回图片")).toBeVisible()
+      }
+      server.pending[1].writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(result(edited)))
+    }
+    await expect(picture(page)).toHaveCount(2)
+    await expect(picture(page).first()).toHaveAttribute("src", "data:image/png;base64," + original)
+    const actual = await picture(page).last().evaluate(async (el: HTMLImageElement) => {
+      await el.decode()
+      const canvas = Object.assign(document.createElement("canvas"), { width: el.naturalWidth, height: el.naturalHeight })
+      const ctx = canvas.getContext("2d")!
+      ctx.drawImage(el, 0, 0)
+      const pixels = ctx.getImageData(0, 0, 48, 32).data
+      let wrong = 0
+      for (let y = 0; y < 32; y++) for (let x = 0; x < 48; x++) {
+        const expected = x < 6 ? [0, 0, 0, 0] : x >= 12 && x < 36 && y >= 8 && y < 24 ? [0, 0, 255, 255] : [255, 0, 0, 255]
+        if (expected.some((v, i) => pixels[(48 * y + x) * 4 + i] !== v)) wrong++
+      }
+      return [el.naturalWidth, el.naturalHeight, wrong]
+    })
+    expect(actual).toEqual([48, 32, 0])
+    expect(server?.chats.length ?? count).toBe(2)
+  })
+}

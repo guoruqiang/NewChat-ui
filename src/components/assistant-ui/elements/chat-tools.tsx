@@ -8,6 +8,7 @@ import {
 import { useFeature, useTaskMode, useTools } from "@/lib/chat-options"
 import { useProjects } from "@/lib/projects"
 
+const ImageOptions = lazy(() => import("./image-options"))
 const ProjectDialog = lazy(() => import("@/components/layout/project-dialog"))
 
 const modes = {
@@ -55,7 +56,7 @@ export function ToolItems() {
         <BookOpenIcon />{t("深度研究")}<span className="text-muted-foreground text-xs">{t(searchLabel)}</span>
       </DropdownMenuCheckboxItem>}
       {image.available && <DropdownMenuCheckboxItem className="min-h-9 gap-2.5 rounded-lg pl-3"
-        checked={image.active} closeOnClick onCheckedChange={image.choose}>
+        checked={image.active} closeOnClick onCheckedChange={on => image.choose(on)}>
         <ImageIcon />{t("创建图像")}
       </DropdownMenuCheckboxItem>}
       {!!once.length && <><DropdownMenuSeparator />
@@ -91,10 +92,7 @@ export function ComposerMode() {
         <span className="truncate">{current.name}{current.review ? t(" · 核对后启用资料") : ""}</span>
         <PencilIcon className="size-3.5 shrink-0" />
       </button>}
-      {image.active && <button type="button" aria-label={t("关闭{tool}", { tool: t("创建图像") })} onClick={() => image.choose(false)}
-        className="flex items-center gap-1 rounded-full bg-blue-500/10 px-3 py-1 text-blue-600 dark:text-blue-300">
-        <ImageIcon className="size-4" />{t("创建图像")}<XIcon className="size-3.5" />
-      </button>}
+      {image.active && <Suspense><ImageOptions close={() => image.choose(false)} /></Suspense>}
       {mode.research && <button type="button" aria-label={t("取消深度研究")} aria-pressed="true" aria-description={t(mode.searchLabel)} onClick={mode.toggleResearch}
         className="flex items-center gap-1 rounded-full bg-blue-500/10 px-3 py-1 text-blue-600 dark:text-blue-300">
         <BookOpenIcon className="size-4" />{t("深度研究")} · {t(mode.searchLabel)}<XIcon className="size-3.5" />

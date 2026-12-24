@@ -46,7 +46,7 @@ export type TaskInput = {
 export type TaskState = {
   folder?: boolean
   preset?: Preset
-  imageBudget?: ImageBudget; imageOptions?: ImageOptions; imageTarget?: string
+  imageBudget?: ImageBudget; imageOptions?: ImageOptions; imageTarget?: string; imageModel?: string; targetId?: string
   id: string; mode: TaskMode; account: string; keyId: string; threadId: string; messageId: string
   parentId: string; projectId?: string; files: string[]; model: string; effort?: string; protocol: "chat" | "responses"
   enabled: NonNullable<ChatRequest["enabledTools"]>; required: NonNullable<ChatRequest["requiredTools"]>
@@ -65,6 +65,8 @@ export function initialState(input: TaskInput): TaskState {
   return {
     id: crypto.randomUUID(), mode, target: input.target, temporary: input.temporary, messageId, threadId, started,
     imageBudget: input.preset === "image" ? { images: 0, requests: 0, created: 0 } : undefined,
+    targetId: request.editableImages?.find(ref => ref.id === request.imageTarget)?.imageId,
+    imageModel: input.preset === "image" ? request.imageModel : undefined,
     imageOptions: request.imageOptions, imageTarget: request.imageTarget,
     preset: input.preset, partial: !!input.revision, folder: input.folder ? true : undefined,
     account: session.accountId, keyId: session.keyId ?? session.accountId, projectId: project?.id,

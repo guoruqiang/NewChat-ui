@@ -1,17 +1,17 @@
 import { del, get, promisifyRequest, set } from "idb-keyval"
 import { authStore, expireSession } from "@/features/auth/auth-store"
 import { addUsage, recordUsage, usageChanges } from "@/features/usage/store"
-import { imageResult, parseImage } from "./api/images"
+import { branchImage, imageResult, parseImage, restoreRegion } from "./api/images"
 import { collectRelay, dropRelay, expired, relayReady, requestViaRelay, userStopped } from "./api/relay"
 import { getSession } from "./api/session"
 import { anySignal } from "./compat"
 import { showCollection } from "./image-progress"
-import { chatStore, historyErrors, onHistoryRemoval, prefixFor } from "./storage"
+import { chatStore, historyErrors, onHistoryRemoval, prefixFor, readMessages } from "./storage"
 import { ApiError, type ChatRequest, type ImageMeta, type ImageTask, type Session } from "./types"
 
 export type ImageJob = {
   id: string; threadId: string; parentId: string; messageId: string; keyId: string; created: number
-  callId?: string; index?: number; batchSize?: number
+  callId?: string; index?: number; batchSize?: number; originalId?: string
   meta: ImageMeta; counted?: boolean; image?: string; activity?: string
 }
 
@@ -56,7 +56,7 @@ export async function relayImage(session: Session, options: ChatRequest, body: o
   const threadId = options.threadId
   const job: ImageJob | undefined = threadId && options.imageReply ? {
     id, threadId, ...options.imageReply, keyId: owner(session), created: Date.now(),
-    callId: task.callId, index: task.index, batchSize: task.batchSize, meta: { ...meta, job: id },
+    originalId: task.originalId, callId: task.callId, index: task.index, batchSize: task.batchSize, meta: { ...meta, job: id },
   } : undefined
   const submit = async () => {
     if (session !== getSession()) throw detached()
@@ -89,7 +89,7 @@ export async function relayImage(session: Session, options: ChatRequest, body: o
       received = true
       result = await parseImage(response, signal, session.apiKey)
       signal.throwIfAborted()
-      const delta = imageResult(result, job?.meta ?? meta)
+      const delta = await restoreRegion(imageResult(result, job?.meta ?? meta), task.images?.[0], task.mask)
       if (job && persisted && delta.image) {
         job.image = delta.image
         job.activity = delta.activity
@@ -163,6 +163,13 @@ export async function recoverImages(session: Session, thread: string, signal: Ab
             if (typeof response === "string") throw new ApiError("network", expired)
             result = await parseImage(response, active, session.apiKey)
             const delta = imageResult(result, job.meta)
+            if (job.meta.region && job.originalId) {
+              try {
+                const [raw] = await readMessages(session.accountId, [thread])
+                const messages = raw && JSON.parse(raw).messages.map(({ message }: { message: unknown }) => message)
+                if (messages) await restoreRegion(delta, branchImage(messages, job.originalId))
+              } catch { /* 原图丢失时保留本次结果 */ }
+            }
             job.image = delta.image
             job.activity = delta.image ? delta.activity : "图片未保存到本机"
           } catch (error) {

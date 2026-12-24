@@ -6,7 +6,7 @@ import { isPartialRevision } from "@/features/artifacts/grant"
 import type { Folder } from "@/features/workspace-folder/folder"
 import type { Memory } from "@/lib/memories"
 import { getSession } from "@/lib/api/session"
-import { featureEnabled, modelEffort, requiredTools, runMode, taskMode, toolOptions, useImageMode, useCurrentModel, useEffort, useFeature, useMemories, useTaskMode } from "@/lib/chat-options"
+import { featureEnabled, getImageModel, getImageOptions, modelEffort, requiredTools, runMode, taskMode, toolOptions, useImageMode, useCurrentModel, useEffort, useFeature, useMemories, useTaskMode } from "@/lib/chat-options"
 import { modelCatalog } from "@/lib/model-catalog"
 import { readProjects, useProjects, type Project } from "@/lib/projects"
 import { contextCharacters, contextHistory, contextSettings, draftMessage, queuedQuestions, rememberContext, sameDraft } from "@/runtime/context"
@@ -77,6 +77,11 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
       : original ? (original.preset === "research" || original.preset === "image" ? original.preset : undefined)
       : draftResearch ? "research"
       : threadImage && taskMode("work") && info?.tools !== false && toolOptions(info).image_generation ? "image" : undefined
+    const image = preset === "image" ? {
+      imageOptions: original ? original.imageOptions : getImageOptions(),
+      imageTarget: original ? original.imageTarget : draft.runConfig.custom?.imageTarget,
+      imageModel: original?.imageModel ?? getImageModel(),
+    } : {}
     const selected = preset ? taskMode("work") : requested
     if ((review || folder) && selected !== "code") return
 
@@ -130,7 +135,7 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
       const source = action === "send" ? draft.runConfig.custom : reload?.metadata.custom
       const custom = direct ? {} : reload || action === "edit"
         ? { recentOnly, requiredTools: requiredTools(source) } : draft.runConfig.custom
-      const runConfig = { custom: { ...custom, preset, mode: selected, effort: level?.id } }
+      const runConfig = { custom: { ...custom, ...image, preset, mode: selected, effort: level?.id } }
       rememberContext(runConfig, { settings, project, model, folder, queued: queue ? { question, limit } : undefined })
       if (direct) {
         const { content, metadata, attachments } = direct
@@ -140,7 +145,7 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
         if (restored && reload.id === last?.id && action !== "reload") composer.setText("")
         // 原样发送走 reload，无法触发普通发送时清空必用工具的 composer.send 事件。
         if (action === "send") {
-          const { requiredTools: _tools, tool: _tool, restoredMessage: _restored, preset: _preset, code: _code, imageTarget: _target, imageOptions: _options, ...custom } = draft.runConfig.custom ?? {}
+          const { requiredTools: _tools, tool: _tool, restoredMessage: _restored, preset: _preset, code: _code, imageTarget: _target, imageOptions: _options, imageModel: _model, ...custom } = draft.runConfig.custom ?? {}
           composer.setRunConfig({ custom })
         }
         aui.thread.message({ id: reload.id }).reload({ runConfig })

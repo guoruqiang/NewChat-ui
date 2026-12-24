@@ -1,7 +1,8 @@
 import { expect, test, vi } from "vitest"
-import { grantImageEdit, takeRevision } from "@/features/artifacts/grant"
+import { grantImage, grantImageEdit, takeRevision } from "@/features/artifacts/grant"
 import type { ThreadMessage } from "@assistant-ui/react"
-import { branchImage, requestImage } from "./images"
+import { validImageOptions } from "@/lib/image-options"
+import { branchImage, directImageTask, requestImage } from "./images"
 import { parseSite } from "@/config/site"
 import { login, sse } from "@/test/chat"
 import { legacyBrowser } from "@/test/legacy"
@@ -615,4 +616,32 @@ test.each(["temporary", "quota", "twice"])("失败当前张并按错误类型决
   const result = await collect(run.execute([1, 2, 3].map(i => ({ ...draw, call_id: "d" + i })), 1))
   expect(generate).toHaveBeenCalledTimes(kind === "quota" ? 1 : 2)
   expect(result.some(d => d.image)).toBe(kind === "temporary")
+})
+
+test("图像选项按当前模型逐项过滤，保留存储值，拒绝类型错误和额外参数", () => {
+  const value = { quality: "max", format: "svg", ratio: "16:9", count: 3, resolution: "4K", model: "伪造" }
+  expect(validImageOptions(value, "gpt-image-1")).toEqual({ count: 3 })
+  expect(validImageOptions(value, "gpt-image-2.5")).toEqual({ count: 3, quality: "max", ratio: "16:9", resolution: "4K" })
+  expect(validImageOptions(value, "gpt-image-2.6")).toEqual({ count: 3, quality: "max", format: "svg", ratio: "16:9", resolution: "4K" })
+  expect(validImageOptions({ ratio: "toString", count: "8", quality: 9, resolution: "5K", format: "html" }, "custom")).toEqual({})
+})
+
+test("重新生成只接受本轮未序列化的操作，原参数和参考图来自当前分支，缺图时禁止继续", async () => {
+  const run = grantImage("reply:0", { change: {} })
+  expect(takeRevision(JSON.parse(JSON.stringify(run)))).toBeUndefined()
+  expect(takeRevision({ custom: { imageEdit: { imageId: "reply:0", change: {} } } })).toBeUndefined()
+  const grant = takeRevision(run)!.imageEdit!
+  expect(takeRevision(run)).toBeUndefined()
+  const first = { id: "img1", imageId: "q:a:0", image, role: "user" as const }
+  const target = { id: "img2", role: "assistant" as const, imageId: "reply:0", image,
+    meta: { model: "original-model", refs: ["img1"], prompt: "原提示", quality: "auto", job: "外部编号", size: "2048x2048" } }
+  await expect(directImageTask(grant, [first, target], "显示文字")).resolves.toEqual({
+    images: [image], refs: ["img1"], model: "original-model", originalId: first.imageId, prompt: "原提示", quality: "auto", size: "2048x2048",
+  })
+  await expect(directImageTask({ ...grant, change: { ratio: "16:9" } }, [first, target], "显示文字"))
+    .resolves.toMatchObject({ size: "2720x1536", images: [image] })
+  await expect(directImageTask(grant, [target], "文字")).rejects.toThrow(/参考图/)
+  await expect(directImageTask(grant, [target, first], "文字")).rejects.toThrow(/参考图/)
+  await expect(directImageTask(grant, [first], "文字")).rejects.toThrow(/原图/)
+  await expect(directImageTask(grant, [{ ...target, meta: undefined }], "文字")).rejects.toThrow(/图片菜单/)
 })

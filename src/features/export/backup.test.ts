@@ -72,7 +72,7 @@ test("备份往返仅保留用户引用的原文和消息编号，剔除额外�
 })
 
 test("导入局部修订只保留禁止重发的标记，不恢复选区和授权", async () => {
-  const custom = { partialRevision: true, revision: { text: "原文" } }
+  const custom = { partialRevision: true, revision: { text: "原文" }, imageEdit: { imageId: "a:0", change: {} }, imageAction: true }
   const messages = [{ ...conversation.messages[0], message: { ...user, metadata: { custom } }, runConfig: { custom } }]
   const data = { format: "new-api-chat/1", conversations: [{ ...conversation, messages, headId: user.id }] }
   await importConversations("selection", JSON.stringify(data))

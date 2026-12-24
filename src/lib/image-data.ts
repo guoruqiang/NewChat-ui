@@ -21,6 +21,12 @@ export function imageMeta(value: unknown, key?: string): ImageMeta | undefined {
     if (data.refs.length > 16 || !data.refs.every(ref => typeof ref === "string" && /^img[1-9]\d*$/.test(ref))) return
     meta.refs = [...data.refs]
   }
+  if (data.region && typeof data.region === "object") {
+    const { x, y, width, height } = data.region as NonNullable<ImageMeta["region"]>
+    if (meta.refs?.length !== 1 || ![x, y, width, height].every(Number.isSafeInteger) ||
+        x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > 16384 || y + height > 16384) return
+    meta.region = { x, y, width, height }
+  }
   if (meta.format === "gif") {
     const { frameCount: n, frameDuration: ms } = data
     if (typeof n === "number" && Number.isInteger(n) && n >= 2 && n <= 16) meta.frameCount = n

@@ -6,7 +6,8 @@ import type { Memory } from "./memories"
 import { memoryChanges, prefixFor } from "./storage"
 import { getSession } from "./api/session"
 import { modelCatalog } from "./model-catalog"
-import type { ChatRequest, ChatTool, ModelInfo, TaskMode } from "./types"
+import { validImageOptions } from "./image-options"
+import type { ChatRequest, ImageOptions, ChatTool, ModelInfo, TaskMode } from "./types"
 
 export const efforts = [
   { id: "low", name: "轻度" }, { id: "medium", name: "中" },
@@ -107,6 +108,30 @@ export function useSearchMode(model?: string) {
   return { value: useSyncExternalStore(subscribe, read), setValue, temporary }
 }
 
+function rawImageOptions(value: string) {
+  try {
+    const saved = JSON.parse(value)
+    if (saved && typeof saved === "object" && !Array.isArray(saved)) return saved as ImageOptions
+  } catch { /* 损坏的选项按自动处理 */ }
+  return {}
+}
+
+export function getImageOptions() {
+  return validImageOptions(rawImageOptions(preference(storageKey("image-options"))), getImageModel())
+}
+
+export function useImageOptions() {
+  const key = storageKey("image-options")
+  const raw = useSyncExternalStore(subscribe, () => preference(key))
+  const model = useSyncExternalStore(subscribe, getImageModel)
+  const selected = validImageOptions(rawImageOptions(raw), model)
+  function change(field: keyof ImageOptions, value?: number | string) {
+    // 只更新当前字段，换模型时保留临时不可用的选项。
+    savePreference(key, JSON.stringify({ ...rawImageOptions(preference(key)), [field]: value }))
+  }
+  return { selected, model, change, clear: () => savePreference(key, "") }
+}
+
 export function useImageModel() {
   const value = useSyncExternalStore(subscribe, imageOverride)
   return { value, placeholder: site.imageModel, setValue: (next: string) => savePreference(storageKey("image-model"), next) }
@@ -150,18 +175,20 @@ export function useImageMode() {
   const { disabled } = useToolPreferences()
   const available = work && model?.tools !== false && toolOptions(model, disabled).image_generation
   const active = useAuiState(s => s.threads.threadItems.find(i => i.id === s.threads.mainThreadId)?.custom?.image === true)
-  function choose(on: boolean) {
+  function choose(on: boolean, target?: string) {
+    const composer = aui.thread.composer()
     const item = aui.threads.item("main")
     const { image: _image, ...other } = item.getState().custom ?? {}
     if (on && other.mode === "code") delete other.mode
     item.updateCustom(on ? { ...other, image: true } : other)
-    const { tool: _tool, requiredTools: _required, imageTarget: _target, ...draft } = aui.composer.getState().runConfig.custom ?? {}
-    const required = requiredTools(aui.composer.getState().runConfig.custom).filter(t => t !== "image_generation")
+    const { tool: _tool, requiredTools: _required, imageTarget: _target, ...draft } = composer.getState().runConfig.custom ?? {}
+    const required = requiredTools(composer.getState().runConfig.custom).filter(t => t !== "image_generation")
     if (on) {
+      if (target) draft.imageTarget = target
       delete draft.code
       delete draft.preset
     }
-    aui.composer.setRunConfig({ custom: required.length ? { ...draft, requiredTools: required } : draft })
+    composer.setRunConfig({ custom: required.length ? { ...draft, requiredTools: required } : draft })
     document.querySelector<HTMLTextAreaElement>("[data-chat-input]")?.focus()
   }
   return { active: available && active, available, choose }
@@ -196,7 +223,7 @@ export function useTools() {
   function reset() {
     const custom = aui.composer.getState().runConfig.custom
     if (custom && (custom.code || custom.preset || custom.imageTarget || custom.imageOptions || requiredTools(custom).length)) {
-      const { code: _code, preset: _preset, imageTarget: _target, imageOptions: _options, tool: _tool, requiredTools: _required, ...other } = custom
+      const { code: _code, preset: _preset, imageTarget: _target, imageOptions: _options, imageModel: _model, tool: _tool, requiredTools: _required, ...other } = custom
       aui.composer.setRunConfig({ custom: other })
     }
   }
