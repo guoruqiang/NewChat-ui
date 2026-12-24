@@ -1,6 +1,8 @@
 import { act, renderHook } from "@testing-library/react"
 import { expect, test, vi } from "vitest"
+import { set } from "idb-keyval"
 import { login } from "@/test/chat"
+import { chatStore, prefixFor } from "@/lib/storage"
 import { forgetThread, markRead, onNotification, report, startAttention, useAttention, useAttentionList, viewThread } from "./store"
 
 test("当前会话完成不记未读，待答保留到继续或停止，失败可读且不重复计数", async () => {
@@ -162,4 +164,27 @@ test("写入、删除和已读只更新对应编号，保留其他标签页新�
   viewThread("second")
   expect(localStorage.getItem(key)).toBeNull()
   stop()
+})
+
+test("新回答没能写入本机时，仍显示旧内容的页面不清除未读，看到这条回答后才清除", async () => {
+  const { accountId } = await login()
+  const key = prefixFor(accountId) + "messages:t"
+  const message = (id: string, phase?: string) => ({ id, content: phase ? [{ type: "data", name: "task", data: { phase } }] : [] }) as never
+  await set(key, JSON.stringify({ headId: "old", messages: [{ message: message("old") }] }), chatStore)
+  const stop = startAttention(accountId)
+  const { result } = renderHook(() => useAttention("t"))
+  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 30)) })
+  act(() => report(accountId, "t", "done", "new"))
+  viewThread("t", message("old"))
+  await settle()
+  expect(result.current?.unread).toBe(true)
+  viewThread("t", message("new", "interrupted"))
+  await settle()
+  expect(result.current?.unread).toBe(true)
+  await set(key, JSON.stringify({ headId: "new", messages: [{ message: message("new", "completed") }] }), chatStore)
+  viewThread("t", message("new", "completed"))
+  await settle()
+  expect(result.current).toBeUndefined()
+  expect(localStorage.getItem(prefixFor(accountId) + "unread-answers")).toBeNull()
+  act(stop)
 })

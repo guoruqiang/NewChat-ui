@@ -72,6 +72,8 @@ export default function PinSettings({ account }: { account: string }) {
     setClearing(true)
     fail(false)
     try {
+      // 先读出其他标签页新建并锁定的会话，避免清除 PIN 后仍留着锁定标记。
+      await threads.reload()
       await setThreadLocks(threads, Object.keys(threads.getState().threadItems), false)
       localStorage.removeItem(pinKey(account))
       lockNow()

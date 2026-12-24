@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { get, promisifyRequest } from "idb-keyval"
 import { chatStore, onHistoryRemoval, prefixFor } from "@/lib/storage"
 import { record } from "@/runtime/tasks/plan"
@@ -92,46 +92,58 @@ export function nextUpdated(page?: Page) {
 
 export function usePages(account: string) {
   const [pages, setPages] = useState<Page[]>()
-  const unsaved = useRef(new WeakMap<Page, number>())
+  const view = useRef<Page[]>([])
+  // 本页改过、还没确认写入的版本。base 是最后一次真正保存的时间，lost 表示写入失败。
+  const unsaved = useRef(new WeakMap<Page, { base: number; lost?: boolean }>())
   const [failed, fail] = useState<"storage" | "changed">()
+  const show = useCallback((next: Page[]) => {
+    view.current = next
+    setPages(next)
+  }, [])
+  // 手稿只补到本页视图，不写回数据库。每次按当前视图计算，写入期间新产生的手稿也算在内。
+  const merge = useCallback((saved: Page[], except?: string) => {
+    const drafts = view.current.filter(p => p.id !== except && unsaved.current.has(p))
+    return [...saved.map(p => drafts.find(d => d.id === p.id) ?? p), ...drafts.filter(d => !saved.some(p => p.id === d.id))]
+  }, [])
   useEffect(() => {
-    const load = () => readPages(account).then(setPages, () => fail("storage"))
+    const load = () => readPages(account).then(saved => show(merge(saved)), () => fail("storage"))
     void load()
     pageChanges.addEventListener(account, load)
-    const stop = onHistoryRemoval(account, undefined, () => setPages([]))
+    const stop = onHistoryRemoval(account, undefined, () => show([]))
     return () => { stop(); pageChanges.removeEventListener(account, load) }
-  }, [account])
+  }, [account, merge, show])
   function change(transform: (pages: Page[]) => Page[], previous?: Page, editing = !!previous) {
+    const base = previous && (unsaved.current.get(previous)?.base ?? previous.updated)
     // 只有手工编辑需要立即回显。新建、追加和删除均在事务成功后更新列表。
-    const next = editing ? transform(pages!) : undefined
-    if (next) setPages(next)
-    // 他页可能已删除某份未保存的手稿。只将它补到本页视图，不写回数据库。
-    const drafts = pages!.filter(p => p !== previous && unsaved.current.has(p))
-    function withDrafts(saved: Page[]) {
-      const merged = saved.map(p => drafts.find(d => d.id === p.id) ?? p)
-      for (const draft of drafts) if (!saved.some(p => p.id === draft.id)) merged.push(draft)
-      return merged
-    }
+    const next = editing ? transform(view.current) : undefined
+    const edited = next?.find(p => p.id === previous!.id)
+    if (edited) unsaved.current.set(edited, { base: base! })
+    if (next) show(next)
+    const lose = () => { if (edited) unsaved.current.set(edited, { base: base!, lost: true }) }
     return chatStore("readwrite", async store => {
       const key = pageKey(account)
       const saved = parsePages(await promisifyRequest(store.get(key)))
-      if (previous && saved.find(p => p.id === previous.id)?.updated !== (unsaved.current.get(previous) ?? previous.updated)) {
-        setPages(withDrafts(saved))
-        fail("changed")
-        return false
+      if (previous) {
+        const current = saved.find(p => p.id === previous.id)
+        // 上一次编辑可能刚写成功，也可能失败，两个时间都算本页自己的版本。
+        if (!current || current.updated !== previous.updated && current.updated !== base) {
+          const removing = !transform(view.current).some(p => p.id === previous.id)
+          // 他页改过时以他页为准。他页已删除时没有新内容可显示，保留本页正在写的文字。
+          if (!current) lose()
+          show(merge(saved, current || removing ? previous.id : undefined))
+          fail("changed")
+          return false
+        }
       }
       const written = transform(saved)
       store.put(written, key)
       await promisifyRequest(store.transaction)
-      if (!editing) setPages(withDrafts(written))
-      fail(drafts.length ? "storage" : undefined)
+      if (edited) unsaved.current.delete(edited)
+      else show(merge(written, previous?.id))
+      fail(view.current.some(p => unsaved.current.get(p)?.lost) ? "storage" : undefined)
       return true
     }).catch(() => {
-      // 保留输入，后续编辑仍与最后一次真正保存的版本比较。
-      if (previous && next) {
-        const edited = next.find(p => p.id === previous.id)
-        if (edited) unsaved.current.set(edited, unsaved.current.get(previous) ?? previous.updated)
-      }
+      lose()
       fail("storage")
       return false
     })

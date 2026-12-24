@@ -104,9 +104,22 @@ export function saveReplyDraft(account: string, thread: string, draft: ReplyDraf
 export const chatStore = createStore("keyval-store", "keyval")
 export const prefixFor = (accountId: string) => `new-api-chat:${accountId}:`
 
+type Custom = Record<string, unknown>
+
+// 只写本页改过的字段，其余保留存储里的最新值，避免旧标签页覆盖别处刚加的置顶、锁定或项目。
+export function mergeCustom(before: Custom, next: Custom, latest: Custom) {
+  const merged = { ...latest }
+  for (const key of new Set([...Object.keys(before), ...Object.keys(next)])) {
+    if (JSON.stringify(before[key]) === JSON.stringify(next[key])) continue
+    if (next[key] === undefined) delete merged[key]
+    else merged[key] = next[key]
+  }
+  return merged
+}
+
 export function createChatStorage(accountId: string) {
   const title = createSimpleTitleAdapter()
-  return createLocalStorageAdapter({
+  const adapter = createLocalStorageAdapter({
     storage,
     prefix: prefixFor(accountId),
     titleGenerator: { generateTitle(messages) {
@@ -116,6 +129,27 @@ export function createChatStorage(accountId: string) {
       return title.generateTitle([{ ...user, content }])
     } },
   })
+  // 界面当前持有的元数据，与存储比较后才知道本页改了什么。
+  const known = new Map<string, Custom>()
+  return {
+    ...adapter,
+    async list() {
+      const result = await adapter.list()
+      for (const { remoteId, custom } of result.threads) known.set(remoteId, custom ?? {})
+      return result
+    },
+    async fetch(id: string) {
+      const thread = await adapter.fetch(id)
+      known.set(id, thread.custom ?? {})
+      return thread
+    },
+    async updateCustom(id: string, custom: Custom | undefined) {
+      const next = custom ?? {}
+      const latest = await adapter.fetch(id).then(thread => thread.custom ?? {}, () => undefined)
+      await adapter.updateCustom!(id, latest ? mergeCustom(known.get(id) ?? latest, next, latest) : next)
+      known.set(id, next)
+    },
+  }
 }
 
 export async function clearChatStorage(accountId: string): Promise<void> {

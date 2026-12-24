@@ -195,7 +195,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
         draft?.update(content, draftCustom)
         yield { metadata: { custom: { mode: "chat", effort: request.effort } }, content }
       }
-      if (threadId && !abortSignal.aborted) report(session.accountId, threadId, "done")
+      if (threadId && !abortSignal.aborted) report(session.accountId, threadId, "done", unstable_assistantMessageId)
     } catch (error) {
       if (threadId && !abortSignal.aborted) report(session.accountId, threadId, isAbortError(error) ? undefined : "failed")
       if (isAbortError(error)) return

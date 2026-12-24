@@ -281,7 +281,7 @@ export async function* runTask(input: TaskInput): AsyncGenerator<ChatModelRunRes
   const task = new Task(input, () => {
     const { phase, threadId, account } = task.state
     if (!input.temporary) report(account, threadId, phase === "input" ? "input" : phase === "completed" ? "done"
-      : phase === "failed" || phase === "interrupted" ? "failed" : phase === "cancelled" ? undefined : "running")
+      : phase === "failed" || phase === "interrupted" ? "failed" : phase === "cancelled" ? undefined : "running", task.state.messageId)
     dirty = true
     checkpoint?.update()
     wake?.()

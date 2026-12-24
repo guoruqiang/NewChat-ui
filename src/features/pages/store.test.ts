@@ -84,3 +84,42 @@ test("另一个标签删除 A 后，新建、冲突和删除其他页均保留�
   expect(result.current.pages).toEqual([b])
   expect(await readPages(account)).toEqual([b])
 })
+
+test("编辑写入失败时与新建重叠，或在他页删除后继续编辑，都保留输入", async () => {
+  const account = "overlap"
+  const key = prefixFor(account) + "pages"
+  const a: Page = { id: "a", title: "原稿", blocks: [], updated: 1 }
+  const b = { ...a, id: "b", title: "新建" }
+  await set(key, [a], chatStore)
+  const { result } = renderHook(() => usePages(account))
+  await waitFor(() => expect(result.current.pages).toHaveLength(1))
+  const draft = { ...a, title: "手稿", updated: 2 }
+  vi.spyOn(IDBObjectStore.prototype, "put").mockImplementationOnce(() => { throw new DOMException("", "QuotaExceededError") })
+  await act(async () => { await Promise.all([result.current.change(() => [draft], a), result.current.change(list => [b, ...list])]) })
+  expect(result.current.pages).toEqual([b, draft])
+  expect(result.current.failed).toBe("storage")
+  await set(key, [b], chatStore)
+  const more = { ...draft, title: "手稿继续写", updated: 3 }
+  await act(async () => { await result.current.change(list => list.map(p => p.id === "a" ? more : p), draft) })
+  expect(result.current.failed).toBe("changed")
+  expect(result.current.pages).toEqual([b, more])
+  expect(await readPages(account)).toEqual([b])
+  await act(async () => { await result.current.change(list => list.filter(p => p.id !== "a"), more, false) })
+  expect(result.current.pages).toEqual([b])
+})
+
+test("新建先开始、编辑后开始时，新建完成不会把正在写入的文字换回旧内容", async () => {
+  const account = "pending"
+  const a: Page = { id: "a", title: "原稿", blocks: [], updated: 1 }
+  const b = { ...a, id: "b", title: "新建" }
+  await set(prefixFor(account) + "pages", [a], chatStore)
+  const { result } = renderHook(() => usePages(account))
+  await waitFor(() => expect(result.current.pages).toHaveLength(1))
+  const draft = { ...a, title: "正在写", updated: 2 }
+  await act(async () => { await Promise.all([
+    result.current.change(list => [b, ...list]), result.current.change(list => list.map(p => p.id === "a" ? draft : p), a),
+  ]) })
+  expect(result.current.pages).toEqual([b, draft])
+  expect(result.current.failed).toBeUndefined()
+  expect(await readPages(account)).toEqual([b, draft])
+})

@@ -346,3 +346,18 @@ test("换密钥后原件名和纯文本中的旧凭据仍阻止导出，普通�
   read.mockResolvedValue(secret)
   await expect(exportConversations(accountId, true)).rejects.toThrow("原件包含当前密钥")
 })
+
+test("成果和附件的文件名命中凭据规则时隐藏名称、保留扩展名，整份备份仍能导入", async () => {
+  const account = (await login()).accountId
+  const task = (name: string) => ({ type: "data", name: "task", data: { mode: "code", model: "m", started: 1, phase: "completed",
+    artifacts: [{ id: "f", version: 1, name, kind: "code" }], steps: [], calls: [], events: [], agents: [] } })
+  const file = { id: "f", name: "sk-demo123456.js", messageId: "a", versions: [{ version: 1, text: "1", by: "model", created: 1 }] }
+  const source = { ...conversation, artifacts: [file, { ...file, id: "g", name: "sk-other98765.js" }], messages: conversation.messages.map(({ parentId, message }) =>
+    ({ parentId, message: message.id === "a" ? { ...message, content: [task(file.name), { type: "text", text: "名称 sk-demo123456.js" }] } : message })) }
+  await importConversations(account, JSON.stringify({ format: "new-api-chat/1", conversations: [source] }))
+  const saved = await exportConversations(account)
+  expect(saved).not.toMatch(/sk-(?:demo|other)/)
+  expect(JSON.parse(saved).conversations[0].artifacts.map((item: { name: string }) => item.name).sort()).toEqual(["[已隐藏]-2.js", "[已隐藏].js"])
+  await importConversations(account, saved)
+  expect((await createChatStorage(account).list()).threads).toHaveLength(2)
+})

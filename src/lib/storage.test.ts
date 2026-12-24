@@ -48,3 +48,18 @@ test("导入备份后申请持久化", async () => {
   ] }))
   expect(persist).toHaveBeenCalledOnce()
 })
+
+test("旧标签页写会话元数据时只改自己动过的字段", async () => {
+  const account = "stale"
+  const mine = createChatStorage(account)
+  await mine.initialize("t", undefined as never)
+  await mine.updateCustom!("t", { locked: true, projectId: "p" })
+  await mine.list()
+  const other = createChatStorage(account)
+  await other.list()
+  await other.updateCustom!("t", { locked: true, projectId: "p", pinned: 9 })
+  await mine.updateCustom!("t", { projectId: "p", lastMessageAt: 5 })
+  expect((await other.fetch("t")).custom).toEqual({ projectId: "p", pinned: 9, lastMessageAt: 5 })
+  await mine.updateCustom!("t", { lastMessageAt: 6 })
+  expect((await mine.fetch("t")).custom).toEqual({ pinned: 9, lastMessageAt: 6 })
+})

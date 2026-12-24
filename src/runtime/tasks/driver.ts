@@ -202,7 +202,9 @@ export class Driver implements TaskDriver {
           continue
         }
         const call: Invocation = { id, name, signature, stepId, phase: "running", started: Date.now() }
-        const reused = allowed && this.state.resumedFrom && this.calls.find(c => c.signature === signature && !this.priorScope?.has(c.id) &&
+        // 参数由限定后的模型重新写出，且生图结果只有图片编号，不含已撤回的资料，可以复用，避免重复计费。
+        const drawn = name === "generate_image" || name === "edit_image"
+        const reused = allowed && this.state.resumedFrom && this.calls.find(c => c.signature === signature && (drawn || !this.priorScope?.has(c.id)) &&
           c.phase === "completed" && ["web_run", "generate_image", "edit_image", "calculate", "count_text", "write_file", "propose_change", "run_code"].includes(name))
         if (reused) call.reusedFrom = reused.id
         this.calls.push(call)

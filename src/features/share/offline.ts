@@ -3,8 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { TextMessagePartProvider, type ThreadMessage } from "@assistant-ui/react"
 import { MarkdownTextPrimitive } from "@assistant-ui/react-markdown"
 import remarkGfm from "remark-gfm"
-import type { Root } from "hast"
-import { visit } from "unist-util-visit"
+import { redactTree } from "@/runtime/redact-tree"
 import katexCSS from "katex/dist/katex.min.css?raw"
 import { bundledLanguages } from "shiki/langs"
 import { bundledThemes } from "shiki/themes"
@@ -48,17 +47,7 @@ export async function offline(title: string, content: Content, kind: Kind = "mar
     return h("pre", null, tokens.map((line, i) => h("code", { key: i }, line.map((token, j) =>
       h("span", { key: j, style: { color: token.color } }, token.content)), "\n")))
   }
-  // Markdown 会还原实体和转义字符，因此文本及属性须在解析后再次脱敏。
-  function redact() {
-    return (tree: Root) => visit(tree, node => {
-      if (node.type === "text") node.value = safe(node.value, key)
-      if (node.type === "element") {
-        for (const [name, value] of Object.entries(node.properties)) {
-          if (typeof value === "string") node.properties[name] = safe(value, key)
-        }
-      }
-    })
-  }
+  const redact = redactTree(text => safe(text, key))
   function markdown(text: string) {
     return h(TextMessagePartProvider, { text: safe(text, key), isRunning: false },
       h(MarkdownTextPrimitive, {

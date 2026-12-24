@@ -266,3 +266,26 @@ test("仅选区和目录授权改变兼容范围，旧版不能按普通任务�
     expect(bodies).toHaveLength(0)
   }
 })
+
+test("限定只采用附件后恢复，相同参数的生图复用已有图片，资料类调用仍重新执行", async () => {
+  const input = await taskInput("responses", { enabledTools: ["image_generation"], imageModel: "gpt-image-1" })
+  const png = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAIAAACDRijCAAAAI0lEQVR4nGNMmHSGgRqAiSqmMIwaRAwYDWzCYDSMCIPBF0YAPQAB3pMZjrIAAAAASUVORK5CYII="
+  const draw = (id: string) => call("generate_image", id, { prompt: "兰花" })
+  const bodies = mockTurns("responses", [draw("draw")], Response.json({ data: [{ b64_json: png }] }),
+    new Response("data: [DONE]\n\n", { headers: { "Content-Type": "text/event-stream" } }), [draw("again")], "图片已保存")
+  const prev = await collectTask(input)
+  prev.state.denied.push("project")
+  const next = await collectTask({ ...input, messageId: "new", recovery: { ...prev, release() {} } })
+  expect(next.state.phase).toBe("completed")
+  expect(next.state.calls[1].reusedFrom).toBe("draw")
+  expect(next.content.filter(p => p.type === "image")).toHaveLength(1)
+  expect(bodies).toHaveLength(5)
+})
+
+test("运行结果和审查补丁的续问使用单独的范围摘要", async () => {
+  const input = await taskInput()
+  const scope = (custom: object) => scopeOf({ ...input, messages: input.messages.map(m => ({ ...m, metadata: { custom } })) as never })
+  const all = await Promise.all([scope({}), scope({ runOutput: true }), scope({ reviewDiff: true })])
+  expect(new Set(all).size).toBe(3)
+  expect(all[0]).toBe(await scopeOf(input))
+})

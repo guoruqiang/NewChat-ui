@@ -46,6 +46,7 @@ export function scopeOf(input: TaskInput) {
     project?.id, project?.review, !project?.review && [project?.instructions, project?.files.map(f => [f.fileId, f.name, f.text])],
     // 旧版只识别普通授权。选区或目录不能在回退后按整稿恢复。
     ...input.revision ? ["partial"] : [], ...input.folder ? ["folder"] : [],
+    ...question?.metadata.custom.runOutput ? ["runOutput"] : [], ...question?.metadata.custom.reviewDiff ? ["reviewDiff"] : [],
   ])
 }
 
