@@ -143,7 +143,32 @@ export function useCurrentModel() {
     () => catalog?.snapshot().models.find(m => m.id === id))
 }
 
+export function useImageMode() {
+  const aui = useAui()
+  const [work] = useFeature("work")
+  const model = useCurrentModel()
+  const { disabled } = useToolPreferences()
+  const available = work && model?.tools !== false && toolOptions(model, disabled).image_generation
+  const active = useAuiState(s => s.threads.threadItems.find(i => i.id === s.threads.mainThreadId)?.custom?.image === true)
+  function choose(on: boolean) {
+    const item = aui.threads.item("main")
+    const { image: _image, ...other } = item.getState().custom ?? {}
+    if (on && other.mode === "code") delete other.mode
+    item.updateCustom(on ? { ...other, image: true } : other)
+    const { tool: _tool, requiredTools: _required, imageTarget: _target, ...draft } = aui.composer.getState().runConfig.custom ?? {}
+    const required = requiredTools(aui.composer.getState().runConfig.custom).filter(t => t !== "image_generation")
+    if (on) {
+      delete draft.code
+      delete draft.preset
+    }
+    aui.composer.setRunConfig({ custom: required.length ? { ...draft, requiredTools: required } : draft })
+    document.querySelector<HTMLTextAreaElement>("[data-chat-input]")?.focus()
+  }
+  return { active: available && active, available, choose }
+}
+
 export function useTools() {
+  const image = useImageMode()
   const aui = useAui()
   const id = useAuiState(s => s.modelContext.modelName)
   const custom = useAuiState(s => s.composer.runConfig.custom)
@@ -162,6 +187,7 @@ export function useTools() {
   }, [id, required, selected, update])
 
   function choose(key: ChatTool, on = true) {
+    if (key === "image_generation" && image.available) return image.choose(on)
     const next = required.filter(item => item !== key)
     if (on && enabled[key]) next.push(key)
     update(next)
@@ -169,12 +195,12 @@ export function useTools() {
   }
   function reset() {
     const custom = aui.composer.getState().runConfig.custom
-    if (custom && (custom.code || custom.preset || requiredTools(custom).length)) {
-      const { code: _code, preset: _preset, tool: _tool, requiredTools: _required, ...other } = custom
+    if (custom && (custom.code || custom.preset || custom.imageTarget || custom.imageOptions || requiredTools(custom).length)) {
+      const { code: _code, preset: _preset, imageTarget: _target, imageOptions: _options, tool: _tool, requiredTools: _required, ...other } = custom
       aui.composer.setRunConfig({ custom: other })
     }
   }
-  return { required, choose, enabled, reset } as const
+  return { required, choose, enabled, reset, image } as const
 }
 
 
@@ -246,6 +272,7 @@ export function useTaskMode() {
     if (once) toggleCode()
     const item = aui.threads.item("main")
     const { mode: _previous, ...other } = item.getState().custom ?? {}
+    if (mode === "code") delete other.image
     item.updateCustom(mode ? { ...other, mode } : other)
     document.querySelector<HTMLTextAreaElement>("[data-chat-input]")?.focus()
   }
@@ -256,8 +283,16 @@ export function useTaskMode() {
   const preset = useAuiState(s => s.composer.runConfig.custom?.preset)
   const canResearch = work && !!model && model.tools !== false && toolOptions(model, disabled).web_search && selected !== "code"
   const research = canResearch && preset === "research"
+  function exitImage() {
+    const item = aui.threads.item("main")
+    if (item.getState().custom?.image) {
+      const { image: _image, ...other } = item.getState().custom!
+      item.updateCustom(other)
+    }
+  }
   function toggleResearch() {
-    const { preset: _preset, ...other } = aui.composer.getState().runConfig.custom ?? {}
+    if (!research) exitImage()
+    const { preset: _preset, imageTarget: _target, ...other } = aui.composer.getState().runConfig.custom ?? {}
     aui.composer.setRunConfig({ custom: research ? other : { ...other, preset: "research" } })
     document.querySelector<HTMLTextAreaElement>("[data-chat-input]")?.focus()
   }
@@ -268,7 +303,8 @@ export function useTaskMode() {
     }
   }, [aui, model, canResearch, preset])
   function toggleCode() {
-    const { code: _code, preset: _preset, ...other } = aui.composer.getState().runConfig.custom ?? {}
+    if (!once) exitImage()
+    const { code: _code, preset: _preset, imageTarget: _target, ...other } = aui.composer.getState().runConfig.custom ?? {}
     aui.composer.setRunConfig({ custom: once ? other : { ...other, code: true } })
   }
   function clear() {

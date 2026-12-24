@@ -24,6 +24,11 @@ export function mergeArguments(previous: unknown, next: unknown, append = false)
   return append ? (previous ?? "") + next : next
 }
 
+const viewImage = {
+  name: "view_image", strict: true, description: "仅在需要核对画面时按编号查看一张已有的图片，不会修改原图。",
+  parameters: { type: "object", additionalProperties: false, required: ["image_id"], properties: { image_id: { type: "string" } } },
+}
+
 const localTools = [
   {
     name: "calculate", strict: true,
@@ -150,7 +155,10 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
   let imageFailures = 0
   let generated = 0
   let imageLimit: number | undefined
-  const refs = new Map((options.editableImages ?? []).map((ref, i) => ["img" + (i + 1), ref]))
+  const refs = new Map((options.editableImages ?? []).map((ref, i) => [ref.id ?? "img" + (i + 1), ref]))
+  let total = options.imageTotal ?? refs.size
+  const shown = new Map<string, string>()
+  let fresh: object | undefined
   let previews = 0
   let drew = false
   let hasImage = false
@@ -171,7 +179,8 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
     // 搜索回退可能多占一轮。在最后一个工具轮一并提供剩下的必用组，仍逐项检查是否完成。
     const combine = round === maxRounds - 1 && required === "local" && pending.has("image_generation")
     const image = (!required || required === "image_generation" || combine) && enabled.has("image_generation") && !imageUnavailable
-    const functions = [...(web ? [webRun] : []), ...local, ...(image ? imageFunctions(refs, options.imageModel) : [])]
+    const functions: { name: string }[] = [...(web ? [webRun] : []), ...local, ...(image ? imageFunctions(refs, options.imageModel) : [])]
+    if (options.viewImages && refs.size && !required) functions.push(viewImage)
     return { required, web, hosted, functions }
   }
 
@@ -268,6 +277,13 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
   function prepare(call: FunctionCall) {
     if (typeof call.arguments !== "string") throw new ApiError("server", "工具参数无效，请用 JSON 字符串传入参数。")
     if (isWebRun(call)) return { search: searchArguments(call.arguments) }
+    if (call.name === viewImage.name) {
+      let args
+      try { args = JSON.parse(call.arguments) } catch { /* 非法参数交给模型修正 */ }
+      const ref = refs.get(args?.image_id)
+      if (!ref || Object.keys(args).length !== 1) throw new ApiError("server", "图片编号无效，请重新指定图片。")
+      return { view: { id: String(args.image_id), image: ref.image } }
+    }
     const draw = imageTask(call, refs, options.imageModel)
     if (draw) return { draw }
     return { label: call.name === "calculate" ? "计算器" : "字数统计", output: localOutput(call) }
@@ -317,6 +333,12 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
   }
 
   async function* invoke(task: ReturnType<typeof prepare>, id: string): AsyncGenerator<ChatDelta, string> {
+    if (task.view) {
+      drew = true
+      shown.set(task.view.id, task.view.image)
+      successful.add(id)
+      return "已请求查看 " + task.view.id
+    }
     if (task.draw) {
       pending.delete("image_generation")
       if (!task.draw.images) {
@@ -334,7 +356,8 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
           options.signal.throwIfAborted()
           let imageId
           if (result.image) {
-            imageId = "img" + (refs.size + 1)
+            imageId = "img" + (++total)
+            if (options.viewImages) shown.set(imageId, result.image)
             refs.set(imageId, { image: result.image, role: "assistant" })
           } else {
             imageId = "临时图片" + (++previews) + "（仅可预览，未保存到本机）"
@@ -401,11 +424,36 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
     }
   }
 
+  // 只在紧接着的核对轮发送缩略图，原图不写入工具结果、检查点和调用记录。
+  async function appendImages(messages: object[]) {
+    if (!shown.size) return
+    const content: object[] = []
+    const text = (value: string) => ({ type: chat ? "text" : "input_text", text: value })
+    for (const [id, image] of shown) {
+      options.signal.throwIfAborted()
+      try {
+        const { rasterize } = await import("@/lib/image-canvas")
+        const url = await rasterize(image, { type: "webp", side: 1024 })
+        content.push(text(id + " 的画面，仅供核对。"), chat
+          ? { type: "image_url", image_url: { url } }
+          : { type: "input_image", image_url: url })
+      } catch {
+        content.push(text(id + " 的缩略图不可用，不要因此重新生成。"))
+      }
+    }
+    shown.clear()
+    fresh = { role: "user", content }
+    messages.push(fresh)
+  }
+
   // 图像调用后的续答保留用户文字和函数结果，已看过的附件无需反复传输。
   function replay(messages: object[]) {
+    const keep = fresh
+    fresh = undefined
     const off = unavailable || blocked
     if (!drew && !off) return messages
     return messages.map(message => {
+      if (message === keep) return message
       if (off && "type" in message && message.type === "function_call_output" &&
           "output" in message && message.output === useBuiltin) return { ...message, output: noSearch }
       if (!drew || !("role" in message) || message.role !== "user" || !("content" in message) || !Array.isArray(message.content)) {
@@ -421,7 +469,7 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
   }
 
   return {
-    parameters, execute, finish, source, replay, searched, failFallback, failHosted, interruptedSearch,
+    parameters, execute, finish, source, replay, appendImages, searched, failFallback, failHosted, interruptedSearch,
     succeeded: (id: string) => successful.has(id),
     // 只供任务模式逐轮调用。限定期间撤掉本次必用的搜索，撤销后可再次声明，不改变渠道不可用的判断。
     blockSearch(value: boolean) {

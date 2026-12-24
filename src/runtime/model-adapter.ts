@@ -1,4 +1,5 @@
-import { picturePart, savedImage } from "@/lib/image-data"
+import { imageRefs } from "./image-refs"
+import { picturePart } from "@/lib/image-data"
 import { parseUsage, recordUsage } from "@/features/usage/store"
 import { onHistoryRemoval } from "@/lib/storage"
 import { report } from "@/features/attention/store"
@@ -16,7 +17,6 @@ import { modelCatalog } from "@/lib/model-catalog"
 import { featureEnabled, getImageModel, requiredTools, searchMode, taskMode, toolOptions } from "@/lib/chat-options"
 import { readProjects } from "@/lib/projects"
 import { supportsImages } from "@/features/attachments/models"
-import type { DocumentMeta } from "@/features/attachments/limits"
 import { apiClient } from "@/lib/api/client"
 import { apiError, emptyResultError, isAbortError, isCallFailure, readJson, serverDetail } from "@/lib/api/errors"
 import { ApiError, type ChatRequest, type Session } from "@/lib/types"
@@ -38,25 +38,6 @@ function recentText(messages: readonly ThreadMessage[], count = messages.length)
     input.unshift({ role: message.role, text: message.role === "assistant" ? text.slice(-2000) : text })
   }
   return input
-}
-
-// 只遍历当前对话分支。按出现顺序编号，切换上下文条数时不会把同一个编号指向另一张图。
-function editableImages(messages: readonly ThreadMessage[]) {
-  const images: NonNullable<ChatRequest["editableImages"]>[number][] = []
-  for (const message of messages) {
-    if (message.role === "system") continue
-    const attachments = message.attachments?.flatMap(file => {
-      const { info } = file as DocumentMeta
-      if (info?.scanned || info?.scanPages || file.contentType === "application/pdf" || /\.pdf$/i.test(file.name)) return []
-      return file.content
-    }) ?? []
-    for (const part of [...message.content, ...attachments]) {
-      if (part.type === "image" && savedImage.test(part.image)) {
-        images.push({ role: message.role, image: part.image })
-      }
-    }
-  }
-  return images
 }
 
 export function modelForRun({ runConfig, context }: Pick<Parameters<ChatModelAdapter["run"]>[0], "runConfig" | "context">) {
@@ -85,8 +66,10 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
     const required = requiredTools(runConfig.custom)
     const reviewDiff = messages.at(-1)?.metadata.custom.reviewDiff === true
     const runOutput = messages.at(-1)?.metadata.custom.runOutput === true
-    const preset = !reviewDiff && runConfig.custom?.preset === "research" && runConfig.custom.mode !== "code" ? "research" : undefined
-    if (preset && !required.includes("web_search")) required.push("web_search")
+    const choice = recovery ? recovery.state.preset : runConfig.custom?.preset
+    const preset = !reviewDiff && !runOutput && runConfig.custom?.mode !== "code" &&
+      (choice === "research" || choice === "image") ? choice : undefined
+    if (preset === "research" && !required.includes("web_search")) required.push("web_search")
     let draft: ReplyDraft | undefined
     try {
       if (!model) throw new ApiError("model", "请先选择可用模型。")
@@ -104,7 +87,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
         imageEdit = { images: [image], mask: grant.imageEdit.mask, prompt: part.text }
       }
       const selectedMode = taskMode(preset ? "work" : runConfig.custom?.mode)
-      if (preset && !selectedMode) throw new ApiError("server", "当前模型未启用该工具，请切换模型或关闭工具。")
+      if (preset && (!selectedMode || preset === "image" && !enabled.image_generation)) throw new ApiError("server", "当前模型未启用该工具，请切换模型或关闭工具。")
       if (!imageEdit && (runConfig.custom?.revision || isPartialRevision(messages, messages.length - 1)) &&
           (!revision || selectedMode !== "work")) throw new ApiError("server", unavailable)
       // 导入的只读标记只能收窄授权。轻度重试仍用普通请求，仅提交本轮差异。
@@ -124,6 +107,8 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       if (!supportsImages(model) && history.some(({ content }) => Array.isArray(content))) {
         throw new VisionRequiredError()
       }
+      const refs = !isolated && enabled.image_generation
+        ? imageRefs(runOutput || reviewDiff ? messages.slice(-1) : messages, recovery?.content) : undefined
       const request: ChatRequest = {
         model,
         protocol: enabled.protocol,
@@ -131,7 +116,9 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
         imageModel: getImageModel(),
         builtinSearch,
         onSearchMode: mode.setValue,
-        editableImages: !isolated && enabled.image_generation ? editableImages(selectedMode || runOutput ? messages.slice(-1) : messages) : undefined,
+        editableImages: refs, imageTotal: refs?.length, imageAgent: preset === "image",
+        imageTarget: recovery?.state.imageTarget, imageOptions: recovery?.state.imageOptions,
+        viewImages: preset === "image" && supportsImages(model),
         requiredTools: required,
         threadId: threadId || undefined,
         searchId: unstable_threadId || messages[0]?.id,

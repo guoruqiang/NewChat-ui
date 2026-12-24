@@ -60,14 +60,14 @@ test("资料读取失败后显示提示并结束加载", async () => {
   expect(screen.queryByText("正在读取资料…")).toBeNull()
 })
 
-test("输入命令只修改本轮配置，保留其他选项，重复编程可取消", async () => {
+test("图像命令保留本轮搜索，不再强制生图，重复编程可取消", async () => {
   const { input, user, composer, run } = await renderTriggers(false)
   act(() => composer.setRunConfig({ custom: { effort: "medium" } }))
   for (const [command, options] of [
     ["search", { requiredTools: ["web_search"] }],
-    ["image", { requiredTools: ["web_search", "image_generation"] }],
-    ["code", { requiredTools: ["web_search", "image_generation"], code: true }],
-    ["code", { requiredTools: ["web_search", "image_generation"] }],
+    ["image", { requiredTools: ["web_search"] }],
+    ["code", { requiredTools: ["web_search"], code: true }],
+    ["code", { requiredTools: ["web_search"] }],
   ] as const) {
     await user.type(input, "/" + command)
     await user.click(await screen.findByRole("option", { name: new RegExp("/" + command) }))

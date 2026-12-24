@@ -3,7 +3,7 @@ import { readTask } from "@/features/export/task-record"
 import { apiClient } from "@/lib/api/client"
 import { maxRounds } from "@/lib/api/tools"
 import { sse } from "@/test/chat"
-import { add, call, collectTask, mockTurns, taskInput } from "@/test/tasks"
+import { add, call, collectTask, deferred, mockTurns, taskInput, turn } from "@/test/tasks"
 import { limits } from "./state"
 
 const start = call("update_plan", "p1", { steps: [{ id: "A", title: "核对数字", status: "in_progress", resultCallId: "" }] })
@@ -309,4 +309,58 @@ test("无调用号的已完成自带搜索可用于单章，报告交付后附�
   expect(error).toBeUndefined()
   expect(state.phase).toBe("completed")
   expect(requests[1]).toContain(state.steps[0].resultCallId)
+})
+
+const picture = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAIAAACDRijCAAAAI0lEQVR4nGNMmHSGgRqAiSqmMIwaRAwYDWzCYDSMCIPBF0YAPQAB3pMZjrIAAAAASUVORK5CYII="
+const draw = call("generate_image", "draw", { prompt: "两只猫" })
+test.each(["chat", "responses"] as const)("%s 生图任务能只回答文字，非视觉模型不接收生成的图", async protocol => {
+  const input = await taskInput(protocol, { enabledTools: ["image_generation"], imageAgent: true, viewImages: false })
+  input.preset = "image"
+  const text = mockTurns(protocol, "答复")
+  expect((await collectTask(input)).state.phase).toBe("completed")
+  expect(text).toHaveLength(1)
+  expect(text[0]).toContain("不要在回答里自己写 SVG 代码")
+  expect(text[0]).not.toMatch(/tool_choice|run_code|spawn_agent|write_file/)
+  const bodies = mockTurns(protocol, [draw], Response.json({ data: [{ b64_json: picture }] }), "猫")
+  expect((await collectTask(input)).state.phase).toBe("completed")
+  expect(bodies).toHaveLength(3)
+  expect(bodies[2]).not.toMatch(/base64|view_image/)
+})
+
+test("看图编号无效时交回错误，不提交图片", async () => {
+  const input = await taskInput("responses", { enabledTools: ["image_generation"], viewImages: true, imageAgent: true,
+    editableImages: [{ id: "img5", image: "data:image/png;base64," + picture, role: "assistant" }] })
+  input.preset = "image"
+  const bodies = mockTurns("responses", [call("view_image", "bad", { image_id: "img4" })], "请重新选择")
+  const result = await collectTask(input)
+  expect(result.state.calls[0]).toMatchObject({ phase: "failed", output: expect.stringContaining("图片编号无效") })
+  expect(bodies[1]).not.toContain("base64")
+})
+
+test.each([5, 10])("生图等待 %i 分钟不受对话流空闲时间影响，十分钟超时有说明", async minutes => {
+  const input = await taskInput("responses", { enabledTools: ["image_generation"], imageAgent: true })
+  input.preset = "image"
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => {
+    const controller = new AbortController()
+    setTimeout(() => controller.abort(new DOMException("expired", "TimeoutError")), ms)
+    return controller.signal
+  })
+  try {
+    const start = deferred<AbortSignal>()
+    const finish = deferred<Response>()
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(turn("responses", [draw]))
+      .mockImplementationOnce((_url, init) => {
+        start.resolve(init.signal)
+        init.signal.addEventListener("abort", () => finish.reject(init.signal.reason))
+        return finish.promise
+      }).mockResolvedValueOnce(turn("responses", "结果")))
+    const pending = collectTask(input)
+    const signal = await start.promise
+    await vi.advanceTimersByTimeAsync(minutes * 60_000)
+    expect(signal.aborted).toBe(minutes === 10)
+    finish.resolve(Response.json({ data: [{ b64_json: picture }] }))
+    const { state } = await pending
+    expect(state.calls[0].output).toContain(minutes === 5 ? "已生成 img1" : "超过 10 分钟")
+  } finally { timeout.mockRestore(); vi.useRealTimers() }
 })

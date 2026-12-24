@@ -112,7 +112,11 @@ export interface ChatRequest {
   imageModel?: string
   imageTask?: ImageTask
   imageOptions?: ImageOptions
-  editableImages?: readonly { image: string; role: "user" | "assistant" }[]
+  imageAgent?: boolean
+  viewImages?: boolean
+  imageTarget?: string
+  imageTotal?: number
+  editableImages?: readonly { id?: string; image: string; role: "user" | "assistant" }[]
   /** 渠道没有独立搜索接口时，直接用对话接口自带的搜索。 */
   builtinSearch?: boolean
   /** 本次提问发现独立搜索接口不可用，通知界面记住。 */

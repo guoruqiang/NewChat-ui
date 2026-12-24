@@ -1,3 +1,4 @@
+import { imageTools } from "@/lib/image-data"
 import type { QuoteInfo } from "@assistant-ui/react"
 import { quotedText } from "../context"
 import { defineTool } from "./agent-tools"
@@ -28,6 +29,10 @@ const attachmentsOnly = [
   new RegExp("^" + lead + "(?:只|仅)(?:采用|用|看|依据|参考|使用|根据)?(?:本次|这些|上传的)?附件(?:中|里)?(?:的)?(?:内容|资料|数据|信息)?(?:即可|就行|就好)?" + end),
   /^(?:please )?(?:only use|use only|only rely on|rely only on)(?: the)? attachments?(?: only)?[.!,;\n]?$/i,
   /^(?:please )?attachments? only[.!,;\n]?$/i,
+]
+const noImage = [
+  new RegExp("^" + lead + "(?:不再|禁止|不要|不用|停止|不得|别|无需|不需要)再?(?:生图|改图|画图|生成图片|生成图像|修改图片|修改图像)了?" + end),
+  /^(?:please )?(?:do not|don't|never) (?:generate|create|edit|draw) (?:any )?(?:images?|pictures?)[.!,;\n]?$/i,
 ]
 const noWeb = [
   new RegExp("^" + lead + "(?:不再|禁止|不要|不用|停止|不得|别|关闭|无需|不需要)再?(?:使用|进行|去)?(?:联网搜索|联网|上网|网络搜索|网页搜索|搜索网页|搜索)(?:了|查询|查找)?" + end),
@@ -107,15 +112,17 @@ export class Interaction {
   allowed(name: string) {
     const denied = [...this.state.denied, ...this.renew]
     if (denied.includes("operation") && !["update_plan", "wait_agent", "close_agent", "request_user_input"].includes(name)) return false
-    if (this.state.uncertain?.includes(name) && ["web_run", "generate_image", "edit_image", "write_file", "propose_change", "run_code"].includes(name)) return false
+    if (imageTools.includes(name) && this.state.uncertain?.some(item => imageTools.includes(item))) return false
+    if (this.state.uncertain?.includes(name) && ["web_run", "write_file", "propose_change", "run_code"].includes(name)) return false
     if (name === "web_run") return !denied.includes("web_search")
-    if (name === "generate_image" || name === "edit_image") return !denied.includes("image_generation")
+    if (imageTools.includes(name)) return !denied.includes("image_generation")
     if (name === "spawn_agent" || name === "send_input") return !denied.includes("delegate")
     if (name === "propose_change") return !denied.includes("write_file") && !denied.includes(name)
     return !denied.includes(name)
   }
 
   private applyLimits(text: string) {
+    if (says(text, noImage)) this.deny("image_generation", true)
     if (says(text, attachmentsOnly)) {
       this.deny("project", true)
       const count = this.input.messages.at(-1)?.attachments?.length ?? 0

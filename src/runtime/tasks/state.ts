@@ -1,7 +1,7 @@
 import type { ArtifactRef } from "@/features/artifacts/types"
 import type { Revision } from "@/features/artifacts/selection"
 import type { ThreadAssistantMessagePart } from "@assistant-ui/react"
-import type { ChatDelta, ChatRequest, Session, TaskMode } from "@/lib/types"
+import type { ChatDelta, ChatRequest, ImageOptions, Preset, Session, TaskMode } from "@/lib/types"
 import type { Project } from "@/lib/projects"
 import type { ThreadMessage } from "@assistant-ui/react"
 import { ApiError } from "@/lib/types"
@@ -32,7 +32,7 @@ export type TaskEvent = {
 export type TaskInput = {
   reviewDiff?: boolean
   folder?: import("@/features/workspace-folder/folder").Folder
-  preset?: "research"
+  preset?: Preset
   target?: ArtifactRef
   revision?: Revision
   persistent?: boolean
@@ -42,7 +42,8 @@ export type TaskInput = {
 }
 export type TaskState = {
   folder?: boolean
-  preset?: "research"
+  preset?: Preset
+  imageOptions?: ImageOptions; imageTarget?: string
   id: string; mode: TaskMode; account: string; keyId: string; threadId: string; messageId: string
   parentId: string; projectId?: string; files: string[]; model: string; effort?: string; protocol: "chat" | "responses"
   enabled: NonNullable<ChatRequest["enabledTools"]>; required: NonNullable<ChatRequest["requiredTools"]>
@@ -60,6 +61,7 @@ export function initialState(input: TaskInput): TaskState {
   const started = Date.now()
   return {
     id: crypto.randomUUID(), mode, target: input.target, temporary: input.temporary, messageId, threadId, started,
+    imageOptions: request.imageOptions, imageTarget: request.imageTarget,
     preset: input.preset, partial: !!input.revision, folder: input.folder ? true : undefined,
     account: session.accountId, keyId: session.keyId ?? session.accountId, projectId: project?.id,
     parentId: messages.at(-1)?.id ?? "",

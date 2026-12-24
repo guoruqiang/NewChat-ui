@@ -176,6 +176,7 @@ test("真实运行时将正文和附件传给适配器，按本轮设置组装�
         { type: "input_text", text: "介绍样本" },
         { type: "input_image", image_url: image },
         { type: "input_text", text: "样本说明" },
+        { type: "input_text", text: "［用户上传 img1］" },
       ] },
     ],
   })

@@ -1,6 +1,7 @@
 import type { Phrase } from "./zh-CN"
 
 export default {
+  "查看图片": "View image",
   "在浏览器中运行代码": "Run code in the browser",
   "运行代码": "Run code",
   "未运行": "Not run",

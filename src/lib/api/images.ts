@@ -49,14 +49,14 @@ export function imageFunctions(refs: Map<string, Reference>, model?: string) {
   const fields = parameters(model)
   const create = { ...generate, parameters: { ...generate.parameters, properties: { ...generate.parameters.properties, ...fields } } }
   if (!refs.size) return [create]
-  const list = Array.from(refs, ([id, ref]) => id + (ref.role === "user" ? "（用户上传）" : "（生成）"))
+  const list = Array.from(refs, ([id, ref]) => id + (ref.role === "user" ? "（用户上传）" : "（生成）")).slice(-20)
   return [create, {
     name: "edit_image", strict: false,
     description: "仅在用户要求修改现有图片时调用。按先后顺序可选：" + list.join("、") +
       "。用 image_id 指定原图，保留未要求修改的内容及透明背景。仅分析图片时不要调用。成功后简短回应。",
     parameters: {
       type: "object", additionalProperties: false, required: ["prompt", "image_id"],
-      properties: { prompt, ...fields, image_id: { type: "string", enum: [...refs.keys()] } },
+      properties: { prompt, ...fields, image_id: { type: "string", ...refs.size > 20 ? { pattern: "^img[1-9][0-9]*$" } : { enum: [...refs.keys()] } } },
     },
   }]
 }

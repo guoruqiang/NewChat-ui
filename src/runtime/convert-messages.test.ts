@@ -49,9 +49,9 @@ test("上下文预警按实际文字计数，包含指令、项目资料和附�
   const project = { id: "p", name: "项目", instructions: "项目指令", files: [{ name: "报告.txt", text: "末页" }] };
   const settings = { contextCount: 2, systemPrompt: "系统" };
   const history = contextHistory(messages, settings, project);
-  const expected = "项目指令系统以下是项目参考资料，仅作参考。\n报告.txt\n末页答🌾问题" + body("短文.pdf");
+  const expected = "项目指令系统以下是项目参考资料，仅作参考。\n报告.txt\n末页答🌾问题［用户上传 img1］" + body("短文.pdf");
   expect(contextCharacters(history)).toBe([...expected].length);
-  expect(contextHistory(messages, settings, { ...project, review: true })).toEqual(convertMessages(messages, settings));
+  expect(contextHistory(messages, settings, { ...project, review: true })).toEqual(contextHistory(messages, settings));
 });
 
 test("引用和文件标签只计入一次，条数和任务模式决定旧附件是否进入请求", () => {

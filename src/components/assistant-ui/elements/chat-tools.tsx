@@ -43,19 +43,24 @@ export function ModeItems() {
 
 export function ToolItems() {
   const t = useT()
-  const { required, enabled, choose } = useTools()
+  const { required, enabled, choose, image } = useTools()
   const { research, canResearch, toggleResearch, searchLabel } = useTaskMode()
   const keys = (Object.keys(modes) as (keyof typeof modes)[]).filter(key => enabled[key])
   if (!keys.length) return null
+  const once = keys.filter(key => key !== "image_generation" || !image.available)
   return (
     <DropdownMenuGroup>
       {canResearch && <DropdownMenuCheckboxItem className="min-h-9 gap-2.5 rounded-lg pl-3"
         checked={research} closeOnClick onCheckedChange={toggleResearch}>
         <BookOpenIcon />{t("深度研究")}<span className="text-muted-foreground text-xs">{t(searchLabel)}</span>
       </DropdownMenuCheckboxItem>}
-      <DropdownMenuSeparator />
-      <DropdownMenuLabel className="px-3">{t("本次必用")}{keys.length > 1 && t(" · 可多选")}</DropdownMenuLabel>
-      {keys.map(key => {
+      {image.available && <DropdownMenuCheckboxItem className="min-h-9 gap-2.5 rounded-lg pl-3"
+        checked={image.active} closeOnClick onCheckedChange={image.choose}>
+        <ImageIcon />{t("创建图像")}
+      </DropdownMenuCheckboxItem>}
+      {!!once.length && <><DropdownMenuSeparator />
+        <DropdownMenuLabel className="px-3">{t("本次必用")}{once.length > 1 && t(" · 可多选")}</DropdownMenuLabel></>}
+      {once.map(key => {
         const { icon: Icon, title } = modes[key]
         const selected = required.includes(key)
         return (
@@ -71,20 +76,24 @@ export function ToolItems() {
 
 export function ComposerMode() {
   const t = useT()
-  const { required, choose, reset } = useTools()
+  const { required, choose, reset, image } = useTools()
   useAuiEvent("composer.send", ({ messageId }) => { if (!messageId) reset() })
   const { current } = useProjects()
   const [editing, edit] = useState(false)
   const mode = useTaskMode()
   const [agents] = useFeature("agents")
-  const selected = mode.automatic ? undefined : mode.selected
-  if (!required.length && !current && !selected && !mode.research) return null
+  const selected = image.active || mode.automatic ? undefined : mode.selected
+  if (!required.length && !current && !selected && !mode.research && !image.active) return null
   return (
     <div className="flex flex-wrap items-center gap-2 px-2 py-1 text-sm">
       {current && <button type="button" className="bg-muted flex max-w-full items-center gap-1 rounded-full px-3 py-1"
         onClick={() => edit(true)} title={t("项目设置")}>
         <span className="truncate">{current.name}{current.review ? t(" · 核对后启用资料") : ""}</span>
         <PencilIcon className="size-3.5 shrink-0" />
+      </button>}
+      {image.active && <button type="button" aria-label={t("关闭{tool}", { tool: t("创建图像") })} onClick={() => image.choose(false)}
+        className="flex items-center gap-1 rounded-full bg-blue-500/10 px-3 py-1 text-blue-600 dark:text-blue-300">
+        <ImageIcon className="size-4" />{t("创建图像")}<XIcon className="size-3.5" />
       </button>}
       {mode.research && <button type="button" aria-label={t("取消深度研究")} aria-pressed="true" aria-description={t(mode.searchLabel)} onClick={mode.toggleResearch}
         className="flex items-center gap-1 rounded-full bg-blue-500/10 px-3 py-1 text-blue-600 dark:text-blue-300">

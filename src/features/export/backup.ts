@@ -159,11 +159,12 @@ function conversation(value: unknown) {
   if (custom !== undefined) record(custom)
   const mode = custom?.mode
   check(mode === undefined || mode === "work" || mode === "code")
+  const image = mode !== "code" && custom?.image === true ? true : undefined
   const pinned = pin(custom?.pinned)
   const locked = custom?.locked
   check(locked === undefined || typeof locked === "boolean")
   return { title, status, headId, messages, projectIndex, artifacts: value.artifacts,
-    custom: mode || pinned || locked ? { mode, pinned, locked } : undefined }
+    custom: mode || pinned || locked || image ? { mode, pinned, locked, image } : undefined }
 }
 
 function projectFields(value: unknown) {

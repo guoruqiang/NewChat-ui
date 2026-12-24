@@ -102,8 +102,8 @@ F 通用化（1 个 AI）  站点配置、独立部署、界面和文档
 | BO | 项目改名为 NewChat-ui | BN | Claude | 待合并 |
 | BX | 修复已知问题 | BW | Codex | 待合并 |
 | BP | 图像接口基础与 SVG | BX | Codex | 待合并 |
-| BQ | 生图 Agent 模式 | BP | Codex | 进行中 |
-| BV | 图片中继 | BQ，规则文字须先由负责人过目 | | 待领 |
+| BQ | 生图 Agent 模式 | BP | Codex | 待合并 |
+| BV | 图片中继 | BQ，规则文字须先由负责人过目 | Codex | 进行中 |
 | BR | 多图、多参考图与改图参数 | BQ | | 待领 |
 | BS | 参数面板与图片操作 | BR | | 待领 |
 | BT | 中间预览图与 GIF | BS | | 待领 |

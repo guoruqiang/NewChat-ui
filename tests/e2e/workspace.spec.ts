@@ -138,12 +138,11 @@ test("生图后可从资料库复用图片，本机工具调用后继续回答",
   })
   await page.goto(home)
   await expect(page.getByRole("combobox")).toBeVisible()
-  await (await openComposerMenu(page)).getByRole("menuitem", { name: "创建图像" }).click()
+  await (await openComposerMenu(page)).getByRole("menuitemcheckbox", { name: "创建图像" }).click()
   await ask(page, "画一个圆点")
   await expect(page.getByRole("button", { name: "下载图片" })).toBeVisible()
-  expect(JSON.parse(requests[0])).toMatchObject({
-    tool_choice: "required", tools: [{ type: "function", name: "generate_image" }],
-  })
+  expect(JSON.parse(requests[0])).not.toHaveProperty("tool_choice")
+  expect(JSON.parse(requests[0]).tools).toContainEqual(expect.objectContaining({ type: "function", name: "generate_image" }))
   await waitForSavedReply(page, "圆点画好了")
   await page.reload()
   await page.getByRole("button", { name: "资料库" }).click()

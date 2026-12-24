@@ -166,5 +166,6 @@ export async function* streamChatCompletions(options: ChatRequest, post: Post, s
       }),
     })
     for (const result of results) messages.push({ role: "tool", tool_call_id: result.call_id, content: result.output })
+    await tools.appendImages(messages)
   }
 }

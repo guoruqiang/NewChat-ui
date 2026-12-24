@@ -163,7 +163,8 @@ test("同一对话先生成再连续改图两次，第二次编辑上传上次�
   await expect(page.getByRole("img", { name: "生成的图像" })).toHaveCount(3)
 })
 
-test("手机编辑上传图片，引用绑定到用户附件，编辑后只回传结果和编号", async ({ page }) => {
+test("关闭工作模式，手机编辑上传图片，引用绑定到用户附件，编辑后只回传结果和编号", async ({ page }) => {
+  await page.route("**/config.json", route => route.fulfill({ json: { ...testConfig, features: { work: false } } }))
   await page.setViewportSize({ width: 390, height: 844 })
   await page.emulateMedia({ colorScheme: "dark" })
   const requests = await conversation(page, edit, answer("编辑完成。"))
@@ -322,7 +323,7 @@ test("有原图时关闭总开关同时隐藏生成和编辑函数", async ({ pa
   await dialog.getByRole("button", { name: "关闭", exact: true }).click()
   const chosen = page.waitForEvent("filechooser")
   const menu = await openComposerMenu(page)
-  await expect(menu.getByRole("menuitem", { name: "创建图像" })).toHaveCount(0)
+  await expect(menu.getByText("创建图像", { exact: true })).toHaveCount(0)
   await menu.getByRole("menuitem", { name: "上传图片和文件" }).click()
   await (await chosen).setFiles({ name: "图片.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") })
   await expect(page.locator(".aui-composer-attachments img").first()).toBeVisible()
@@ -331,7 +332,8 @@ test("有原图时关闭总开关同时隐藏生成和编辑函数", async ({ pa
   expect(JSON.parse(api.chats[0]).tools.map((fn: { name: string }) => fn.name)).toEqual(["web_run", "calculate", "count_text"])
 })
 
-test("模型保留 web.run 名称时，指定生图后直接追问改图，自动工具和续答不冲突", async ({ page }) => {
+test("关闭工作模式，模型保留 web.run 名称时，指定生图后直接追问改图，自动工具和续答不冲突", async ({ page }) => {
+  await page.route("**/config.json", route => route.fulfill({ json: { ...testConfig, features: { work: false } } }))
   const requests: Request[] = []
   const outputs = [draw, answer("已画好。"), edit, answer("颜色已更新。")]
   await page.route(responses, route => {

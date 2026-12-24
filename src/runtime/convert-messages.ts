@@ -17,7 +17,7 @@ function recentMessages(messages: readonly ThreadMessage[], count?: number) {
   return count === undefined ? messages : messages.slice(-Math.max(1, count))
 }
 
-function assemble(messages: readonly ThreadMessage[], systemPrompt?: string, replacements?: Map<Attachment, Parts>) {
+function assemble(messages: readonly ThreadMessage[], systemPrompt?: string, replacements?: Map<Attachment, Parts>, labels?: Map<ThreadMessage, string>) {
   const result: PreparedMessage[] = []
   if (systemPrompt?.trim()) result.push({ role: "system", content: systemPrompt })
   for (const message of messages) {
@@ -39,6 +39,8 @@ function assemble(messages: readonly ThreadMessage[], systemPrompt?: string, rep
         append(attachment.content.slice(0, site.maxScanPages))
       } else append(attachment.content)
     }
+    const label = labels?.get(message)
+    if (label) parts.push({ type: "text", text: label })
     // SimpleTextAttachmentAdapter 已经包装了带文件名的正文。
     const content = parts.every(p => p.type === "text") ? parts.map(p => p.text).join("\n") : parts
     if (content.length) result.push({ role: message.role, content })
@@ -51,9 +53,10 @@ const scanLabel = (name: string) => "扫描件「" + name.replace(/[\r\n]/g, " "
 export function convertMessages(
   messages: readonly ThreadMessage[],
   { systemPrompt, contextCount }: ChatSettings = {},
+  labels?: Map<ThreadMessage, string>,
 ): WireMessage[] {
   // 不传替换表的同步路径只能产生文字和图片。
-  return assemble(recentMessages(messages, contextCount), systemPrompt) as WireMessage[]
+  return assemble(recentMessages(messages, contextCount), systemPrompt, undefined, labels) as WireMessage[]
 }
 
 type Options = { model: string; signal?: AbortSignal; wired?: boolean; forceImages?: boolean }

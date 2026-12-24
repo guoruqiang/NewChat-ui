@@ -628,8 +628,8 @@ test("从加号选择助手、取消或保存自定义提示词，草稿与后�
   const menu = await openComposerMenu(page)
   const research = menu.getByRole("menuitemcheckbox", { name: /深度研究/ })
   await expect(research).not.toBeChecked()
-  await expect(menu.getByRole("menuitem").or(research)).toHaveText([
-    "上传图片和文件", "深度研究分工检索", "搜索网页", "创建图像", "本机工具", /选择助手.*默认助手/, "自定义提示词", "对话设置",
+  await expect(menu.getByRole("menuitem").or(research).or(menu.getByRole("menuitemcheckbox", { name: "创建图像" }))).toHaveText([
+    "上传图片和文件", "深度研究分工检索", "创建图像", "搜索网页", "本机工具", /选择助手.*默认助手/, "自定义提示词", "对话设置",
   ])
   await page.screenshot({ path: info.outputPath("composer-menu.png"), animations: "disabled" })
   await menu.getByRole("menuitem", { name: /选择助手/ }).click()
