@@ -270,6 +270,8 @@ test("图片菜单沿用原始参数、参考图和模型，改比例、下载�
     expect(Buffer.from(await (form.get("image") as File).arrayBuffer()).toString("base64")).toBe(png)
   }
   for (const type of ["JPEG", "WebP", "PNG"]) {
+    // 上一个菜单还在退场时会同时匹配到两个菜单。
+    await expect(page.getByRole("menu")).toHaveCount(0)
     await buttons.first().click()
     await menu(page, "下载为").hover()
     const download = page.waitForEvent("download")
@@ -289,6 +291,26 @@ test("图片菜单沿用原始参数、参考图和模型，改比例、下载�
   await waitForSavedReply(page, "成功3")
   expect(chats[2]).toContain("用户指定要修改的图片是 img2。")
   await expect(button(page, "移除参考图")).toHaveCount(0)
+})
+
+test("浏览器不能编码 WebP 时不显示该下载格式", async ({ page }) => {
+  await page.addInitScript(() => {
+    const encode = HTMLCanvasElement.prototype.toDataURL
+    HTMLCanvasElement.prototype.toDataURL = function (type, quality) {
+      return encode.call(this, type === "image/webp" ? "image/png" : type, quality)
+    }
+  })
+  await setup(page, 1280, "light", "")
+  const actions = [[generate], "画好了"]
+  await page.route(responses, route => route.fulfill(turn("responses", actions.shift()!)))
+  await page.route(site.apiBase + "/v1/images/generations", route => route.fulfill({ json: { data: [{ b64_json: png }] } }))
+  await ask(page, "画一只猫")
+  await waitForSavedReply(page, "画好了")
+  await button(page, "图片操作").click()
+  await menu(page, "下载为").hover()
+  await expect(menu(page, "JPEG")).toBeVisible()
+  await expect(menu(page, "PNG")).toBeVisible()
+  await expect(menu(page, "WebP")).toHaveCount(0)
 })
 
 test("GIF 帧参数与第一帧改图，保留原格式、隐藏框选、界面标注", async ({ page }) => {

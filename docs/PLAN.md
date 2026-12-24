@@ -109,6 +109,7 @@ F 通用化（1 个 AI）  站点配置、独立部署、界面和文档
 | BT | 中间预览图与 GIF | BS | Codex | 完成 |
 | BU | 第四版联调与发布验收 | BX、BP 至 BT、BV，只有 GIF 可推迟 | Codex | 完成 |
 | BW | 保存对话时申请持久化存储 | BO | Claude | 待合并 |
+| CA | 第四版复核与 iPhone 模拟器实测 | BU | Claude | 待合并 |
 
 T0 到 Q 已合并进 `main`。
 

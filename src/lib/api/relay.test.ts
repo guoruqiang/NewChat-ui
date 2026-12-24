@@ -345,3 +345,36 @@ test.each(["restart", "header"])("提交后 %s 也只发送一次，不允许自
   expect(posts).toBe(1)
   expect(calls).toHaveLength(1)
 })
+
+test("外层代理限制请求体而回 413 时，中继没有收到，改为直连", async () => {
+  const methods: string[] = []
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    methods.push(init.method ?? "GET")
+    return new Response("<h1>413 Request Entity Too Large</h1>", { status: 413, headers: { "content-type": "text/html" } })
+  })
+  expect(await requestViaRelay(job(randomUUID()))).toBeUndefined()
+  expect(methods).toEqual(["POST"])
+})
+
+test("下载静态文件中途断开时，释放到静态服务的连接", async () => {
+  let closed = false
+  const site = await open(createServer((_req, res) => {
+    res.once("close", () => { closed = true })
+    res.writeHead(200)
+    const fill = () => { while (!res.destroyed && res.write(Buffer.alloc(64 * 1024))); }
+    res.on("drain", fill)
+    fill()
+  }))
+  const front = serveWithRelay(upstream, site, 0, options) as Server
+  servers.push(front)
+  await new Promise(done => front.once("listening", done))
+  const { port } = front.address() as { port: number }
+  await new Promise<void>(done => {
+    const download = request({ host: "127.0.0.1", port, path: "/big.wasm", agent: false }, res => {
+      res.once("data", () => { download.destroy(); done() })
+    })
+    download.on("error", () => {})
+    download.end()
+  })
+  await expect.poll(() => closed, { timeout: 2000 }).toBe(true)
+})

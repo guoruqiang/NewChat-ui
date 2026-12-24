@@ -72,7 +72,9 @@ export async function submitRelay({ id, path, authorization, signal, body, conte
     fetch(relayUrl(id, path), { method: "POST", signal: current, headers, body, credentials: "omit", redirect: "error" }))
   const state = response.headers.get("x-relay")
   if (state === "pending" && response.status === 202) return true
-  if (state === "refused" && [413, 503].includes(response.status)) return false
+  if (state === "refused" && response.status === 503) return false
+  // 外层代理也会因请求体过大直接回 413，此时没有中继的响应头。请求没有送到中继，可以直连。
+  if (response.status === 413) return false
   throw new ApiError("network", "中继暂时不可用。", response.status)
 }
 

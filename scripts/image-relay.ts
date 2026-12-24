@@ -271,6 +271,8 @@ export function serveWithRelay(upstream: string, site: string, port: number, opt
       answer.pipe(res)
     })
     forward.on("error", () => { if (res.headersSent) res.destroy(); else res.writeHead(502).end() })
+    // 浏览器中途断开时 pipe 不会关闭来源，要自己释放到静态服务的连接。
+    res.once("close", () => { if (!res.writableFinished) forward.destroy() })
     req.pipe(forward)
   }).listen(port)
 }

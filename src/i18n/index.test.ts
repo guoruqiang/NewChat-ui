@@ -81,3 +81,27 @@ it("译文只作用于本地提示，保留服务端说明、旧活动和上传�
   expect(limitMessage({ code: "storage", max: "2 MB", size: "2 MB", used: "1 MB" })).toContain("1 MB is used")
   expect(limitMessage({ code: "message", max: "2 MB", size: "2 MB", used: "1 MB" }, false)).toContain("已添加 1 MB")
 })
+
+it("切换英文时，两份词表都加载完才标记页面语言", async () => {
+  vi.resetModules()
+  let release!: () => void
+  const loading = new Promise<void>(resolve => { release = resolve })
+  vi.doMock("./en-more", async original => {
+    await loading
+    return original()
+  })
+  try {
+    const i18n = await import(".")
+    await i18n.initLanguage()
+    const switched = i18n.setLanguage("en")
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(document.documentElement.lang).toBe("zh-CN")
+    release()
+    await switched
+    expect(document.documentElement.lang).toBe("en")
+  } finally {
+    release()
+    vi.doUnmock("./en-more")
+    vi.resetModules()
+  }
+})

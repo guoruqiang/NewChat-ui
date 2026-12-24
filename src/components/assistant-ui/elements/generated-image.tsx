@@ -13,6 +13,9 @@ import { imageChoices } from "@/lib/image-options"
 import { imageRefs } from "@/runtime/image-refs"
 import { downloadImagePart, Image } from "./image"
 
+// Safari 的画布不能编码 WebP，会改为返回 PNG。不支持时不显示这个选项。
+const canEncode = (type: string) => document.createElement("canvas").toDataURL("image/" + type).startsWith("data:image/" + type)
+
 function Actions({ id, image }: { id: string; image: string }) {
   const aui = useAui()
   const t = useT()
@@ -62,7 +65,7 @@ function Actions({ id, image }: { id: string; image: string }) {
         <DropdownMenuSub>
           <DropdownMenuSubTrigger>{t("下载为")}</DropdownMenuSubTrigger>
           <DropdownMenuSubContent>
-            {(["png", "jpeg", "webp"] as const).map(type =>
+            {(["png", "jpeg", "webp"] as const).filter(canEncode).map(type =>
               <DropdownMenuItem key={type} onClick={() => download(type)}>{type === "webp" ? "WebP" : type.toUpperCase()}</DropdownMenuItem>)}
             {image.startsWith("data:image/svg+xml;") && <DropdownMenuItem onClick={() => downloadImagePart({ image })}>SVG</DropdownMenuItem>}
           </DropdownMenuSubContent>

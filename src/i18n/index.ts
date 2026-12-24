@@ -47,12 +47,16 @@ async function apply(value: string | null, persist: boolean) {
     catch { next = "zh-CN" }
   }
   if (id !== changeId) return true
-  document.documentElement.lang = language = next
+  language = next
   if (persist && next === value) {
     try { localStorage.setItem(key, next) } catch { /* 当前页仍可切换 */ }
   }
   if (next === "en" && (persist || listeners.size)) await loadMore()
-  if (id === changeId) notify()
+  if (id === changeId) {
+    // 词表到齐后再标记，避免页面已标为英文而文字还是中文。
+    document.documentElement.lang = next
+    notify()
+  }
   return value !== "en" || next === value
 }
 
