@@ -35,6 +35,44 @@ async function records(page: Page) {
   })
 }
 
+// 等检查待取图片的脚本加载并查完，再确认没有打开原对话，也没有在后台取图。
+async function staysOnNewChat(page: Page, paths: string[]) {
+  await expect.poll(() => page.evaluate(() =>
+    performance.getEntriesByType("resource").some(entry => /assets\/image-jobs-.*\.js/.test(entry.name)))).toBe(true)
+  await page.waitForTimeout(500)
+  await expect(page.getByRole("main").getByText(prompt)).toHaveCount(0)
+  await expect(picture(page)).toHaveCount(0)
+  const before = paths.length
+  await page.waitForTimeout(300)
+  expect(paths).toHaveLength(before)
+}
+
+async function patch(page: Page, threadId: string, scenario: string) {
+  await page.evaluate(async ({ threadId, scenario }) => {
+    const read = <T>(req: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => reject(req.error)
+    })
+    const db = await read(indexedDB.open("keyval-store"))
+    try {
+      const store = db.transaction("keyval", "readwrite").objectStore("keyval")
+      const keys = (await read(store.getAllKeys())).map(String)
+      if (scenario === "expired") {
+        const key = keys.find(k => k.includes(":relay:"))!
+        const job = await read(store.get(key))
+        await read(store.put({ ...job, created: Date.now() - 71 * 60_000 }, key))
+        return
+      }
+      const key = keys.find(k => k.endsWith(":threads"))!
+      const rows = JSON.parse(await read(store.get(key)))
+      const row = rows.find((r: { remoteId: string }) => r.remoteId === threadId)
+      if (scenario === "archived") row.status = "archived"
+      else row.custom = { ...row.custom, locked: true }
+      await read(store.put(JSON.stringify(rows), key))
+    } finally { db.close() }
+  }, { threadId, scenario })
+}
+
 async function fixture(page: Page, scenario: string) {
   const bodies: Buffer[] = []
   const calls: string[] = []
@@ -101,7 +139,6 @@ for (const scenario of ["refresh", "agent", "switch", "offline", "stop", "tempor
     }
     if (scenario === "refresh" || scenario === "agent") {
       await page.reload()
-      await thread(page).click()
       await expect(page.getByText("正在取回图片")).toBeVisible()
     }
     if (scenario === "switch") await page.getByRole("button", { name: "新对话" }).click()
@@ -167,6 +204,76 @@ test("切换密钥不提交或取回原图，切回原密钥能重连", async ({
   await expect(picture(page)).toHaveCount(1)
   expect(server.calls).toHaveLength(1)
   await expect.poll(server.relay.usage).toEqual({ jobs: 0, bytes: 0 })
+})
+
+test("画完并保存后刷新，停在空白新对话", async ({ page }) => {
+  const server = await fixture(page, "refresh")
+  await expect.poll(() => server.calls.length).toBe(1)
+  server.finish()
+  await waitForSavedReply(page, "已经画好")
+  await expect.poll(() => records(page)).toEqual([])
+  await page.reload()
+  await expect(thread(page)).toBeVisible()
+  await staysOnNewChat(page, server.paths)
+})
+
+for (const scenario of ["typing", "locked", "archived", "expired"]) {
+  test("有图未取完时不自动切换 " + scenario, async ({ page }) => {
+    const server = await fixture(page, "refresh")
+    await expect.poll(() => server.calls.length).toBe(1)
+    const [{ threadId }] = await records(page)
+    if (scenario !== "typing") await patch(page, threadId, scenario)
+    let release = () => {}
+    if (scenario === "typing") {
+      // 脚本较慢时用户已经开始输入，之后不能再把页面切走。
+      const typed = new Promise<void>(resolve => { release = resolve })
+      await page.route(/assets\/image-jobs-.*\.js/, async route => { await typed; await route.continue() })
+    }
+    await page.reload()
+    const input = page.locator("[data-chat-input]")
+    await expect(input).toBeVisible()
+    if (scenario === "typing") {
+      await expect(thread(page)).toBeVisible()
+      await input.pressSequentially("另一个问题")
+      release()
+    }
+    await staysOnNewChat(page, server.paths)
+    await expect(input).toHaveValue(scenario === "typing" ? "另一个问题" : "")
+    expect(await records(page)).toHaveLength(1)
+  })
+}
+
+for (const touch of [true, false]) test.describe("自动返回后的输入焦点", () => {
+  test.use({ hasTouch: touch, isMobile: touch })
+  test(touch ? "触屏收起键盘，露出取图进度" : "桌面仍可直接输入", async ({ page }) => {
+    const server = await fixture(page, "refresh")
+    await expect.poll(() => server.calls.length).toBe(1)
+    await page.reload()
+    await expect(page.getByText("正在取回图片")).toBeVisible()
+    const input = page.locator("[data-chat-input]")
+    if (touch) await expect(input).not.toBeFocused()
+    else await expect(input).toBeFocused()
+    server.finish()
+    await expect(picture(page)).toHaveCount(1)
+    if (touch) await expect(input).not.toBeFocused()
+    else await expect(input).toBeFocused()
+  })
+})
+
+test("另一个标签页正在画图时，新开的标签页停在新对话", async ({ page, context }) => {
+  const server = await fixture(page, "refresh")
+  await expect.poll(() => server.calls.length).toBe(1)
+  const second = await context.newPage()
+  await second.route("**/config.json", route => route.fulfill({ json: { ...testConfig, imageRelay: true } }))
+  await second.route(site.apiBase + "/**", route => route.fulfill({ json: { data: [] } }))
+  const paths: string[] = []
+  await second.route("**/relay/**", route => { paths.push(route.request().url()); return route.abort() })
+  await second.goto("/")
+  await expect(thread(second)).toBeVisible()
+  await staysOnNewChat(second, paths)
+  server.finish()
+  await expect(picture(page)).toHaveCount(1)
+  expect(server.calls).toHaveLength(1)
 })
 
 test("刷新后删除正在取回的会话，中断上游并清空记录", async ({ page }) => {
@@ -318,7 +425,6 @@ for (const scenario of ["direct", "reconnect", "refresh"]) {
     if (server) {
       if (scenario === "refresh") {
         await page.reload()
-        await thread(page).click()
         await expect(preview).toHaveAttribute("src", "data:image/png;base64," + draft)
       } else {
         const offset = "?from=" + Buffer.byteLength(first)

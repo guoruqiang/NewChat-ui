@@ -66,7 +66,7 @@ Use `npm run typecheck` to check types, `npm run build` to build into `dist/`, a
 - For image generation and edits, the relay forwards the API key, prompt and reference images to the configured New API instance. It keeps the result in memory until the browser confirms receipt or for one hour after generation, whichever comes first. It writes no request data to disk or logs. Set `CHAT_IMAGE_RELAY=false` to disable it.
 - Prompts and attachments are sent to your New API instance and its providers. Their retention policies apply.
 - Higher effort levels, subagents, deep research and Create image can make multiple calls. Create image allows up to 8 results and 12 image requests per question, with up to 3 requests at once. Vision models also receive thumbnails, which may incur input charges.
-- Reopen the original chat to collect an image already submitted to the relay. Temporary chats do not survive a refresh. A server restart, expiration or loss of local records can prevent recovery.
+- The relay only recovers images that were already submitted. After a refresh or relaunch, the app returns to the chat with an image still pending. Open locked or archived chats yourself. Temporary chats do not survive a refresh. A server restart, expiration or loss of local records can prevent recovery.
 
 ## Acknowledgements
 

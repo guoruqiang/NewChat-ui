@@ -6,7 +6,7 @@ import { login } from "@/test/chat"
 import { testConfig } from "@/test/site"
 import { apiClient } from "./api/client"
 import { mergeImage } from "./image-history"
-import { recoverImages, relayImage, type ImageJob } from "./image-jobs"
+import { pendingThreads, recoverImages, relayImage, type ImageJob } from "./image-jobs"
 import { chatStore, prefixFor, storage } from "./storage"
 import type { ChatRequest } from "./types"
 
@@ -122,4 +122,24 @@ test("手填其他 API 地址不把密钥或请求发到中继", async () => {
   expect(deltas.at(-1)?.image).toBe(image)
   expect(site.imageRelay).toBe(true)
   expect(send).toHaveBeenCalledExactlyOnceWith(custom + "/v1/images/generations", expect.objectContaining({ redirect: "error" }))
+})
+
+test("只列出本密钥下仍取得到、且没有被其他标签页占用的会话，最近的在前", async () => {
+  const session = await login("sk-pending")
+  const owner = session.keyId ?? session.accountId
+  const minutes = (n: number) => Date.now() - n * 60_000
+  const add = (id: string, values: Partial<ImageJob>) => {
+    const item = { ...job(owner), id, threadId: "of-" + id, created: minutes(1), ...values }
+    return set(prefixFor(session.accountId) + "relay:" + item.threadId + ":" + id, item, chatStore)
+  }
+  const query = vi.fn(async () => ({ held: [{ name: "nwafu:relay:busy" }, { name: "other" }], pending: [] }))
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { query } })
+  expect(await pendingThreads(session)).toEqual([])
+  expect(query).not.toHaveBeenCalled()
+  await add("older", { created: minutes(69) })
+  await add("latest", {})
+  await add("expired", { created: minutes(71) })
+  await add("foreign", { keyId: "another-key" })
+  await add("busy", {})
+  expect(await pendingThreads(session)).toEqual(["of-latest", "of-older"])
 })

@@ -31,6 +31,19 @@ function jobs(account: string, thread?: string) {
     promisifyRequest<ImageJob[]>(store.getAll(IDBKeyRange.bound(start, start + "\uffff"))))
 }
 
+// 单张最多画 10 分钟，画完后中继保留 1 小时。更早的图已经取不到，不再为它切换会话。
+const collectable = 70 * 60_000
+
+/** 仍有图片待取的会话，最近的在前。其他标签页正在生成或取回的不算。 */
+export async function pendingThreads(session: Session) {
+  const list = await jobs(session.accountId)
+  if (!list.length) return []
+  const { held } = await navigator.locks.query()
+  const busy = new Set(held?.map(lock => lock.name))
+  return list.filter(job => owner(session) === job.keyId && Date.now() - job.created < collectable && !busy.has(lockName(job.id)))
+    .sort((a, b) => b.created - a.created).map(job => job.threadId)
+}
+
 // 先等待图片和本次用量一起落入本机。写入失败时绝不确认删除，等刷新后重取。
 async function save(session: Session, job: ImageJob, result?: Result) {
   const id = key(session.accountId, job)
