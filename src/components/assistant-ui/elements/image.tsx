@@ -1,7 +1,7 @@
 "use client";
 
 import { useAui, useAuiState } from "@assistant-ui/react"
-import { grantImageEdit } from "@/features/artifacts/grant"
+import { grantImage } from "@/features/artifacts/grant"
 import { branchImage } from "@/lib/api/images"
 import { getSession } from "@/lib/api/session"
 import { toolOptions, useCurrentModel, useToolPreferences } from "@/lib/chat-options"
@@ -122,7 +122,7 @@ const safeImageDownloadHref = (image: string): string | null => {
   }
 };
 
-const downloadImagePart = (
+export const downloadImagePart = (
   part: Pick<ImageMessagePart, "image" | "filename">,
 ): void => {
   if (typeof document === "undefined") return;
@@ -153,11 +153,13 @@ const copyImagePart = async (
   ) {
     throw new Error(translate("当前浏览器无法使用剪贴板。"));
   }
-  const blob = /^data:/i.test(part.image)
-    ? dataUriToBlob(part.image)
+  const image = /^data:image\/(jpeg|webp|gif|svg\+xml);/i.test(part.image)
+    ? await (await import("@/lib/image-canvas")).rasterize(part.image) : part.image
+  const blob = /^data:/i.test(image)
+    ? dataUriToBlob(image)
     : await fetch(part.image).then((r) => r.blob());
   if (!blob) return;
-  const mime = mimeFromImage(part.image) ?? blob.type ?? "image/png";
+  const mime = mimeFromImage(image) ?? blob.type ?? "image/png";
   await navigator.clipboard.write([new ClipboardItem({ [mime]: blob })]);
 };
 
@@ -411,6 +413,9 @@ function ImageRegion(props: RegionProps) {
   const editable = useAuiState(s => !s.thread.isRunning && branchImage(s.thread.messages, props.imageId) === props.src)
   const [size, setSize] = useState<{ width: number; height: number }>()
   if (!editable || !model || !toolOptions(model, disabled).image_generation) return null
+  if (props.src.startsWith("data:image/gif;")) return <span className="absolute bottom-5 rounded-lg bg-black/80 p-2 text-sm text-white">
+    {t("修改 GIF 时仅使用第一帧，无法框选重画。")}
+  </span>
   if (!size) return <button type="button" className="bg-background text-foreground absolute bottom-5 rounded-full px-4 py-2 text-sm"
     onClick={event => {
       event.stopPropagation()
@@ -489,11 +494,12 @@ function ImageMask({ imageId, src, close, width, height }: RegionProps & { width
         const { messages, isRunning } = aui.thread.getState()
         if (isRunning || branchImage(messages, imageId) !== src) return
         aui.thread.append({ role: "user", content: [{ type: "text", text: description.trim() }],
-          runConfig: grantImageEdit(imageId, mask), metadata: { custom: { partialRevision: true, imageRegion: true } } })
+          runConfig: grantImage(imageId, { mask, region: selected }), metadata: { custom: { partialRevision: true, imageRegion: true } } })
         close()
       }, "image/png")
     }}>
     <span className="text-center">{t("拖动框选要修改的区域")}<br />{t("方向键框选或移动，Shift + 方向键调整大小")}</span>
+    {src.startsWith("data:image/svg+xml;") && <span>{t("框选重画会将 SVG 转为 PNG。")}</span>}
     <div className="relative shrink-0" style={{ width: "min(90vw, " + 55 * width / height + "dvh)" }}>
       <img src={src} alt={t("生成的图像")} className="block w-full select-none" draggable={false} />
       <canvas ref={canvas} width={width} height={height} tabIndex={0} aria-label={t("编辑区域")}
@@ -678,6 +684,7 @@ function ImageContentFilterError({
 }
 
 export type ImageActionsProps = {
+  children?: React.ReactNode;
   part: ImageMessagePart;
   /**
    * Wire to your own generation call to show a regenerate button. The button
@@ -718,7 +725,7 @@ function RegenerateButton({
   );
 }
 
-function ImageActions({ part, onRegenerate, className }: ImageActionsProps) {
+function ImageActions({ part, onRegenerate, className, children }: ImageActionsProps) {
   const t = useT()
   return (
     <div
@@ -746,6 +753,7 @@ function ImageActions({ part, onRegenerate, className }: ImageActionsProps) {
         <CopyIcon className="size-4" />
       </button>
       {onRegenerate && <RegenerateButton onRegenerate={onRegenerate} />}
+      {children}
     </div>
   );
 }

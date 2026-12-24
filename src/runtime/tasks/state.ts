@@ -1,7 +1,8 @@
+import { imageLimits } from "@/lib/image-data"
 import type { ArtifactRef } from "@/features/artifacts/types"
 import type { Revision } from "@/features/artifacts/selection"
 import type { ThreadAssistantMessagePart } from "@assistant-ui/react"
-import type { ChatDelta, ChatRequest, Session, TaskMode } from "@/lib/types"
+import type { ChatDelta, ChatRequest, ImageBudget, ImageOptions, Preset, Session, TaskMode } from "@/lib/types"
 import type { Project } from "@/lib/projects"
 import type { ThreadMessage } from "@assistant-ui/react"
 import { ApiError } from "@/lib/types"
@@ -9,6 +10,7 @@ import { parseUrl } from "@/lib/compat"
 import { credentialName, credentialUrl, redactCredentials } from "./redact"
 
 export const limits = {
+  ...imageLimits,
   mainRounds: 24, requests: 60, parallel: 3, agents: 8, childRounds: 8, callsPerRound: 8,
   idleMs: 120_000, taskMs: 30 * 60_000, artifactBytes: 2 * 1024 * 1024,
   outputBytes: 4 * 1024 * 1024, streamBytes: 32 * 1024 * 1024,
@@ -17,6 +19,8 @@ export const limits = {
 export type Phase = "waiting" | "running" | "input" | "paused" | "interrupted" | "completed" | "failed" | "cancelled"
 export type Step = { id: string; title: string; phase: Phase; resultCallId?: string }
 export type Invocation = {
+  images?: Record<number, string>
+  imageErrors?: Record<number, string>
   id: string; name: string; stepId?: string; started: number; ended?: number
   phase: Phase; output?: string; signature?: string; reusedFrom?: string
 }
@@ -32,7 +36,7 @@ export type TaskEvent = {
 export type TaskInput = {
   reviewDiff?: boolean
   folder?: import("@/features/workspace-folder/folder").Folder
-  preset?: "research"
+  preset?: Preset
   target?: ArtifactRef
   revision?: Revision
   persistent?: boolean
@@ -42,7 +46,8 @@ export type TaskInput = {
 }
 export type TaskState = {
   folder?: boolean
-  preset?: "research"
+  preset?: Preset
+  imageBudget?: ImageBudget; imageOptions?: ImageOptions; imageTarget?: string; imageModel?: string; targetId?: string
   id: string; mode: TaskMode; account: string; keyId: string; threadId: string; messageId: string
   parentId: string; projectId?: string; files: string[]; model: string; effort?: string; protocol: "chat" | "responses"
   enabled: NonNullable<ChatRequest["enabledTools"]>; required: NonNullable<ChatRequest["requiredTools"]>
@@ -60,6 +65,10 @@ export function initialState(input: TaskInput): TaskState {
   const started = Date.now()
   return {
     id: crypto.randomUUID(), mode, target: input.target, temporary: input.temporary, messageId, threadId, started,
+    imageBudget: input.preset === "image" ? { images: 0, requests: 0, created: 0 } : undefined,
+    targetId: request.editableImages?.find(ref => ref.id === request.imageTarget)?.imageId,
+    imageModel: input.preset === "image" ? request.imageModel : undefined,
+    imageOptions: request.imageOptions, imageTarget: request.imageTarget,
     preset: input.preset, partial: !!input.revision, folder: input.folder ? true : undefined,
     account: session.accountId, keyId: session.keyId ?? session.accountId, projectId: project?.id,
     parentId: messages.at(-1)?.id ?? "",

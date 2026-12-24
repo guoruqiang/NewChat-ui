@@ -1,11 +1,14 @@
+import { imageMeta, savedImage, rasterImage } from "@/lib/image-data"
+import { svgData } from "@/lib/svg"
 import { pageChanges, parsePages, readPages } from "@/features/pages/store"
 import { memoryLimit, parseMemories, readMemories, validMemory, validText, type Memory } from "@/lib/memories"
 import { exportedArtifacts, importArtifacts } from "@/features/artifacts/backup"
 import { getSession } from "@/lib/api/session"
 import { readTask } from "./task-record"
-import { redactCredentials } from "@/runtime/tasks/redact"
+import { redactCredentials, redactName } from "@/runtime/tasks/redact"
+import { fileKind } from "@/features/artifacts/types"
 import { promisifyRequest } from "idb-keyval"
-import { createChatStorage, memoryChanges, prefixFor, readMessages } from "@/lib/storage"
+import { createChatStorage, memoryChanges, prefixFor, readMessages, requestPersistence } from "@/lib/storage"
 import { projectKey, readProjects, refreshProjects, type Project } from "@/lib/projects"
 import { checkSize, FileProblem, identify, listOriginals, readOriginal, storageError, withFiles, type Original } from "@/lib/files"
 import { fileOptions, originalIssue } from "./file-options"
@@ -45,8 +48,17 @@ function parts(value: unknown, role: string) {
       return { type: part.type, name: "activity", data: part.data }
     }
     if (part.type === "image") {
-      check(typeof part.image === "string" && /^data:image\/(png|jpeg|webp);base64,[a-zA-Z0-9+/]+=*$/.test(part.image))
-      return { type: part.type, image: part.image, filename: typeof part.filename === "string" ? part.filename : undefined }
+      check(typeof part.image === "string" && (role === "assistant" ? savedImage : rasterImage).test(part.image))
+      const key = getSession()?.apiKey
+      let image = part.image
+      if (image.startsWith("data:image/svg+xml;")) {
+        try { image = svgData(image.split(",")[1], key) } catch { throw new BackupFormatError("对话备份格式不正确。") }
+      }
+      const provider = part.providerMetadata
+      const meta = role === "assistant" && provider && typeof provider === "object" && "newchat" in provider
+        ? imageMeta(provider.newchat, key) : undefined
+      return { type: part.type, image, filename: typeof part.filename === "string" ? part.filename : undefined,
+        ...meta && { providerMetadata: { newchat: meta } } }
     }
     check((part.type === "text" || part.type === "reasoning" && role === "assistant") && typeof part.text === "string")
     return { type: part.type, text: part.text }
@@ -147,11 +159,12 @@ function conversation(value: unknown) {
   if (custom !== undefined) record(custom)
   const mode = custom?.mode
   check(mode === undefined || mode === "work" || mode === "code")
+  const image = mode !== "code" && custom?.image === true ? true : undefined
   const pinned = pin(custom?.pinned)
   const locked = custom?.locked
   check(locked === undefined || typeof locked === "boolean")
   return { title, status, headId, messages, projectIndex, artifacts: value.artifacts,
-    custom: mode || pinned || locked ? { mode, pinned, locked } : undefined }
+    custom: mode || pinned || locked || image ? { mode, pinned, locked, image } : undefined }
 }
 
 function projectFields(value: unknown) {
@@ -164,6 +177,11 @@ function projectFields(value: unknown) {
     return { name: entry.name, text: entry.text, fileId: reference(entry), info: documentInfo(entry.info) }
   })
   return { name, instructions, files, pinned: pin(value.pinned) }
+}
+
+// 只有带已知扩展名的文件才保留扩展名，其他名称仍整段隐藏。
+function codeName(name: string) {
+  try { return !!fileKind(name) } catch { return false }
 }
 
 function encode(blob: Blob) {
@@ -197,8 +215,14 @@ export async function exportConversations(accountId: string, include = fileOptio
   const conversations = await Promise.all(threads.map(async ({ title, status, custom, remoteId }, index) => {
     const data = JSON.parse(await loadScans(accountId, remoteId, repositories[index] ?? '{"messages":[]}'))
     const project = projects.findIndex(p => p.id === custom?.projectId)
+    const names = new Set<string>()
     const attached = files.filter(f => f?.threadId === remoteId).map(file => {
-      const { id, name, messageId, versions, copiedFrom, group, review } = file!
+      const { id, messageId, versions, copiedFrom, group, review } = file!
+      // 不同的文件名隐藏后可能相同，导入会拒绝重名，因此加上序号。
+      const safe = redactName(file!.name, apiKey)
+      let name = safe
+      for (let n = 2; names.has(JSON.stringify([group, name.toLowerCase()])); n++) name = safe.replace(/(?=\.[^.]*$)/, "-" + n)
+      names.add(JSON.stringify([group, name.toLowerCase()]))
       return { id, name, messageId, versions, copiedFrom, group, review }
     })
     return conversation({ custom, artifacts: attached.length ? attached : undefined, title: title ?? "", status, headId: data.headId, messages: data.messages,
@@ -230,7 +254,7 @@ export async function exportConversations(accountId: string, include = fileOptio
     if (key === "fileId" && !ids.has(value)) return undefined
     if ((key === "account" || key === "keyId") && value === "") return undefined
     if (typeof value !== "string") return value
-    return redactCredentials(value, apiKey)
+    return key === "name" && codeName(value) ? redactName(value, apiKey) : redactCredentials(value, apiKey)
   })
 }
 
@@ -256,11 +280,15 @@ async function decodeOriginals(value: unknown = []) {
     const raw = atob(data)
     const bytes = new Uint8Array(raw.length)
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
-    const file = await identify(new Blob([bytes], { type }), name, addedAt)
+    let file = await identify(new Blob([bytes], { type }), name, addedAt)
     check(file.sha256 === sha256)
+    if (type === "image/svg+xml" && (entry.origin === "generated" || entry.generatedIn !== undefined)) {
+      const safe = svgData(data, getSession()?.apiKey).split(",")[1]
+      if (safe !== data) file = await identify(new Blob([Uint8Array.from(atob(safe), ch => ch.charCodeAt(0))], { type }), name, addedAt)
+    }
     const { generatedIn, origin } = entry
     check(origin === undefined || origin === "upload" || origin === "generated")
-    check(generatedIn === undefined || Array.isArray(generatedIn) && /^image\/(png|jpeg|webp)$/.test(type)
+    check(generatedIn === undefined || Array.isArray(generatedIn) && /^image\/(png|jpeg|webp|gif|svg\+xml)$/.test(type)
       && generatedIn.every(i => Number.isSafeInteger(i) && i >= 0))
     files.set(id, { file, origin, generatedIn })
   }
@@ -369,6 +397,7 @@ async function restore(accountId: string, text: string) {
     if (error instanceof FileProblem || error instanceof BackupFormatError) throw error
     throw new FileProblem(storageError)
   })
+  void requestPersistence()
   if (pages.length) pageChanges.dispatchEvent(new Event(accountId))
   if (memories.length) memoryChanges.dispatchEvent(new Event(accountId))
   refreshProjects(accountId)

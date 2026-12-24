@@ -6,6 +6,7 @@ import { MarkdownTextPrimitive } from "@assistant-ui/react-markdown"
 import remarkGfm from "remark-gfm"
 import { mathPlugins } from "@/components/assistant-ui/elements/markdown-text.math"
 import { getSession } from "@/lib/api/session"
+import { redactTree } from "@/runtime/redact-tree"
 import { redactCredentials } from "@/runtime/tasks/redact"
 
 export async function printPdf(text: string, markdown: boolean) {
@@ -27,10 +28,12 @@ export async function printPdf(text: string, markdown: boolean) {
       ".katex-html{display:none}.katex-display{display:block;text-align:center}"
     doc.head.append(policy, style)
     // 首次打印前同步渲染公式，使用浏览器原生 MathML，避免复制页面字体和样式。
-    const safe = redactCredentials(text, getSession()?.apiKey)
+    const clean = (value: string) => redactCredentials(value, getSession()?.apiKey)
+    const safe = clean(text)
     flushSync(() => root.render(markdown ? createElement(TextMessagePartProvider, { text: safe, isRunning: false },
       createElement(MarkdownTextPrimitive, {
         ...mathPlugins, remarkPlugins: [remarkGfm, ...mathPlugins.remarkPlugins], smooth: false, skipHtml: true,
+        rehypePlugins: [...mathPlugins.rehypePlugins, redactTree(clean)],
         urlTransform: (url, key) => key === "src" && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/i.test(url) ? url : undefined,
         components: {
           a: ({ children }) => createElement("span", null, children),

@@ -1,3 +1,4 @@
+import { imageTools } from "@/lib/image-data"
 import { useRef, useState, useSyncExternalStore } from "react"
 import { useAui, useAuiState, type RunConfig } from "@assistant-ui/react"
 import { localLabel, useT } from "@/i18n"
@@ -23,7 +24,7 @@ export default function TaskRecovery({ task }: { task: TaskState }) {
   const matches = keyMatches(task, session) && model === task.model && (custom?.locked ? undefined : custom?.projectId) === task.projectId
   const pending = task.uncertain?.map(name => name === "model" ? t("模型请求") : name === "web_run" ? t("搜索网页")
     : name === "run_code" ? t("运行代码")
-    : name === "generate_image" || name === "edit_image" ? t("创建图像") : name)
+    : imageTools.includes(name) ? t("创建图像") : name)
   const resume = async () => {
     if (busy.current || !session || !matches || !canResume || activeTask(task.id, session)) return
     busy.current = true

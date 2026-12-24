@@ -44,7 +44,14 @@ function readUnread() {
   return saved
 }
 
-function saveUnread(saved: Map<string, Result>) {
+// 未读对应哪一条回答。单独存放，旧版仍能读懂原来的键。
+function readAnswers(): Record<string, unknown> {
+  try { return Object(JSON.parse(preference(prefixFor(owner) + "unread-answers") || "{}")) } catch { return {} }
+}
+
+function saveUnread(saved: Map<string, Result>, added?: Record<string, string>) {
+  const answers = Object.entries({ ...readAnswers(), ...added }).filter(([id]) => saved.has(id))
+  savePreference(prefixFor(owner) + "unread-answers", answers.length ? JSON.stringify(Object.fromEntries(answers)) : "")
   savePreference(prefixFor(owner) + "unread", saved.size ? JSON.stringify(Object.fromEntries(saved)) : "")
 }
 
@@ -108,6 +115,10 @@ export function viewThread(threadId: string, message?: ThreadMessage) {
   const account = owner
   const entry = entries.get(threadId)
   if (!message || !entry?.unread || entry.state === "running" || entry.state === "input") return markRead(account, threadId)
+  // 执行页的回答可能没能写入本机。此时存储和本页都是旧内容，只能靠编号和结果判断用户有没有看到。
+  const answer = readAnswers()[threadId]
+  const shown = message.content.find(part => part.type === "data" && part.name === "task")
+  if (answer && (answer !== message.id || entry.state === "done" && shown?.type === "data" && (shown.data as TaskState).phase !== "completed")) return
   // 同一个对话可能在另一标签页追加了回答，旧快照不能替用户读掉这条提醒。
   void storage.getItem(prefixFor(account) + "messages:" + threadId).then(raw => {
     if (!raw || visible !== threadId || entries.get(threadId) !== entry) return
@@ -128,7 +139,7 @@ export function viewThread(threadId: string, message?: ThreadMessage) {
   }).catch(() => historyErrors.dispatchEvent(new Event("error")))
 }
 
-export function report(account: string, threadId: string, state?: Attention) {
+export function report(account: string, threadId: string, state?: Attention, answer?: string) {
   if (account !== owner) return
   const previous = entries.get(threadId)
   if (state === previous?.state) return
@@ -137,7 +148,8 @@ export function report(account: string, threadId: string, state?: Attention) {
     if (unread) {
       const saved = readUnread()
       saved.set(threadId, state)
-      saveUnread(saved)
+      // 失败时回答可能不进入历史，仍按原来的方式核对。
+      saveUnread(saved, answer && state === "done" ? { [threadId]: answer } : undefined)
     }
     if (state === "done" && !unread) entries.delete(threadId)
     else entries.set(threadId, { threadId, state, unread })

@@ -1,3 +1,4 @@
+import type { ImageOptions } from "@/lib/types"
 import { sourceLink } from "@/lib/api/search"
 import type { Step, TaskState } from "./state"
 
@@ -9,6 +10,21 @@ export const workPrompt = [
 ].join("\n")
 
 export const chartPrompt = '如需图表，用 chart 代码块输出 JSON，格式为 {"type":"bar|line|pie|scatter","title":"可选标题","x":["横轴标签"],"series":[{"name":"系列","data":[1]}]}。type 四选一，x 也可为数字数组，各 data 与 x 等长。'
+
+export function imagePrompt(options: ImageOptions, target?: string) {
+  return [
+    "用户开启了创建图像。先判断本次是提问、生成新图还是修改已有图片。提问只用文字回答，不要生成图片。",
+    "修改时用 edit_image 并指定编号。用户说「这张」「刚才那张」时指最近一张，无法确定时用 request_user_input 询问。",
+    "多张互不相关的图用 generate_images 一次提交。需要统一风格的成套图先生成一张基准图，再用 generate_images 的 reference_ids 引用它。每问最多 8 张，最多发出 12 次图像请求。",
+    "提示词写完整的画面、风格、构图和文字内容，保留用户原话中的具体要求。修改时写明哪些部分保持不变。",
+    "结果不符合明确要求时最多自行重画一次。不要为了更好看而反复生成。失败时说明原因。",
+    "图片会自动展示。完成后用一两句话回应，不要输出图片链接或复述提示词。",
+    "用户要 SVG 或矢量图时，在生图工具里把 format 设为 svg。不要在回答里自己写 SVG 代码，也不要用文字或代码代替图片。失败时说明原因，不改用其他格式。",
+    "用户明确需要动态 GIF 时选 format 为 gif，在提示词中说明动作和循环。修改 GIF 时只参考第一帧。",
+    target ? "用户指定要修改的图片是 " + target + "。" : "",
+    options.count ? "用户本次要 " + options.count + " 张新图。" : "",
+  ].filter(Boolean).join("\n")
+}
 
 export function researchPrompt(agents: boolean) {
   return [

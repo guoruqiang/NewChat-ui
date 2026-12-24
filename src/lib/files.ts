@@ -8,7 +8,7 @@ import { get, promisifyRequest } from "idb-keyval"
 import { site } from "@/config/site"
 import { getAccountId } from "./api/session"
 import { loadScans, storeScans } from "@/features/attachments/scans"
-import { chatStore, createChatStorage, onHistoryRemoval, prefixFor, readMessages } from "./storage"
+import { chatStore, createChatStorage, onHistoryRemoval, prefixFor, readMessages, requestPersistence } from "./storage"
 
 export type Original = {
   name: string
@@ -182,13 +182,6 @@ export async function prepareOriginal(account: string, file: File, pending: Orig
   return original
 }
 
-let requested = false
-async function requestPersistence() {
-  if (requested) return
-  requested = true
-  try { await navigator.storage?.persist?.() } catch { /* 拒绝持久化时继续使用普通存储。 */ }
-}
-
 class Directory {
   readonly account: string
   readonly store: IDBObjectStore
@@ -326,7 +319,7 @@ export function deleteOriginal(account: string, id: string) {
 
 export async function saveGeneratedImage(blob: Blob, name: string, thread: string, account = getAccountId()) {
   if (!thread || !account) throw new FileProblem("请在已保存的对话中保存生成图片。")
-  if (!/^image\/(png|jpeg|webp)$/.test(blob.type) || !blob.size) throw new FileProblem("生成图片格式无效。")
+  if (!/^image\/(png|jpeg|webp|gif|svg\+xml)$/.test(blob.type) || !blob.size) throw new FileProblem("生成图片格式无效。")
   let removed = false
   const stop = onHistoryRemoval(account, thread, () => { removed = true })
   try {

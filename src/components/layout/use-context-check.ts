@@ -6,7 +6,7 @@ import { isPartialRevision } from "@/features/artifacts/grant"
 import type { Folder } from "@/features/workspace-folder/folder"
 import type { Memory } from "@/lib/memories"
 import { getSession } from "@/lib/api/session"
-import { featureEnabled, modelEffort, requiredTools, runMode, taskMode, useCurrentModel, useEffort, useFeature, useMemories, useTaskMode } from "@/lib/chat-options"
+import { featureEnabled, getImageModel, getImageOptions, modelEffort, requiredTools, runMode, taskMode, toolOptions, useImageMode, useCurrentModel, useEffort, useFeature, useMemories, useTaskMode } from "@/lib/chat-options"
 import { modelCatalog } from "@/lib/model-catalog"
 import { readProjects, useProjects, type Project } from "@/lib/projects"
 import { contextCharacters, contextHistory, contextSettings, draftMessage, queuedQuestions, rememberContext, sameDraft } from "@/runtime/context"
@@ -28,9 +28,10 @@ export function useContextUsage(instructions?: string) {
   const draft = useAuiState(s => s.composer)
   const { current } = useProjects()
   const { selected, research } = useTaskMode()
+  const image = useImageMode()
   const list = useContextMemories()
   const limit = useCurrentModel()?.contextLimit ?? defaultContextLimit
-  const history = contextHistory([...messages, ...queuedQuestions(draft.queue), draftMessage(draft)], contextSettings(false), current, research ? "work" : selected, list)
+  const history = contextHistory([...messages, ...queuedQuestions(draft.queue), draftMessage(draft)], contextSettings(false), current, research || image.active ? "work" : selected, list)
   return { used: contextCharacters(history, instructions), limit }
 }
 
@@ -49,7 +50,7 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
     const queue = action === "queue"
     if (!session || !model || isDisabled || (queue ? !isRunning || !capabilities.queue : isRunning)) return
     const threadId = aui.threads.getState().mainThreadId
-    const { projectId, mode, locked } = aui.threads.item("main").getState().custom ?? {}
+    const { projectId, mode, locked, image: threadImage } = aui.threads.item("main").getState().custom ?? {}
     const info = modelCatalog(session).snapshot().models.find(m => m.id === model)
     const composer = action === "edit" ? aui.composer : aui.thread.composer()
     const draft = composer.getState()
@@ -72,8 +73,16 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
       ? taskMode(original.mode)
       : runMode(mode, level?.id ?? "", info))
     // 备份导入只保留只读展示数据。仅本站该轮助手元数据可恢复研究，不从任务正文推断授权。
-    const research = requested !== "code" && (draftResearch || original?.preset === "research")
-    const selected = research ? taskMode("work") : requested
+    const preset = requested === "code" || direct ? undefined
+      : original ? (original.preset === "research" || original.preset === "image" ? original.preset : undefined)
+      : draftResearch ? "research"
+      : threadImage && taskMode("work") && info?.tools !== false && toolOptions(info).image_generation ? "image" : undefined
+    const image = preset === "image" ? {
+      imageOptions: original ? original.imageOptions : getImageOptions(),
+      imageTarget: original ? original.imageTarget : draft.runConfig.custom?.imageTarget,
+      imageModel: original?.imageModel ?? getImageModel(),
+    } : {}
+    const selected = preset ? taskMode("work") : requested
     if ((review || folder) && selected !== "code") return
 
     // 读取项目和等待确认期间，用户可能已经切换会话、修改输入或重新选择模型。
@@ -82,6 +91,7 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
           aui.modelContext.getState().modelName !== model ||
           aui.threads.item("main").getState().custom?.locked !== locked ||
           aui.threads.item("main").getState().custom?.mode !== mode ||
+          aui.threads.item("main").getState().custom?.image !== threadImage ||
           aui.threads.item("main").getState().custom?.projectId !== projectId) return false
       const thread = aui.thread.getState()
       if (thread.isRunning !== queue || thread.isDisabled || thread.messages.at(-1)?.id !== last?.id) return false
@@ -125,7 +135,7 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
       const source = action === "send" ? draft.runConfig.custom : reload?.metadata.custom
       const custom = direct ? {} : reload || action === "edit"
         ? { recentOnly, requiredTools: requiredTools(source) } : draft.runConfig.custom
-      const runConfig = { custom: { ...custom, preset: research ? "research" : undefined, mode: selected, effort: level?.id } }
+      const runConfig = { custom: { ...custom, ...image, preset, mode: selected, effort: level?.id } }
       rememberContext(runConfig, { settings, project, model, folder, queued: queue ? { question, limit } : undefined })
       if (direct) {
         const { content, metadata, attachments } = direct
@@ -135,7 +145,7 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
         if (restored && reload.id === last?.id && action !== "reload") composer.setText("")
         // 原样发送走 reload，无法触发普通发送时清空必用工具的 composer.send 事件。
         if (action === "send") {
-          const { requiredTools: _tools, tool: _tool, restoredMessage: _restored, preset: _preset, code: _code, ...custom } = draft.runConfig.custom ?? {}
+          const { requiredTools: _tools, tool: _tool, restoredMessage: _restored, preset: _preset, code: _code, imageTarget: _target, imageOptions: _options, imageModel: _model, ...custom } = draft.runConfig.custom ?? {}
           composer.setRunConfig({ custom })
         }
         aui.thread.message({ id: reload.id }).reload({ runConfig })

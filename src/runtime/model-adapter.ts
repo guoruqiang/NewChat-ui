@@ -1,3 +1,6 @@
+import { validImageOptions } from "@/lib/image-options"
+import { imageRefs } from "./image-refs"
+import { picturePart } from "@/lib/image-data"
 import { parseUsage, recordUsage } from "@/features/usage/store"
 import { onHistoryRemoval } from "@/lib/storage"
 import { report } from "@/features/attention/store"
@@ -15,7 +18,6 @@ import { modelCatalog } from "@/lib/model-catalog"
 import { featureEnabled, getImageModel, requiredTools, searchMode, taskMode, toolOptions } from "@/lib/chat-options"
 import { readProjects } from "@/lib/projects"
 import { supportsImages } from "@/features/attachments/models"
-import type { DocumentMeta } from "@/features/attachments/limits"
 import { apiClient } from "@/lib/api/client"
 import { apiError, emptyResultError, isAbortError, isCallFailure, readJson, serverDetail } from "@/lib/api/errors"
 import { ApiError, type ChatRequest, type Session } from "@/lib/types"
@@ -37,25 +39,6 @@ function recentText(messages: readonly ThreadMessage[], count = messages.length)
     input.unshift({ role: message.role, text: message.role === "assistant" ? text.slice(-2000) : text })
   }
   return input
-}
-
-// 只遍历当前对话分支。按出现顺序编号，切换上下文条数时不会把同一个编号指向另一张图。
-function editableImages(messages: readonly ThreadMessage[]) {
-  const images: NonNullable<ChatRequest["editableImages"]>[number][] = []
-  for (const message of messages) {
-    if (message.role === "system") continue
-    const attachments = message.attachments?.flatMap(file => {
-      const { info } = file as DocumentMeta
-      if (info?.scanned || info?.scanPages || file.contentType === "application/pdf" || /\.pdf$/i.test(file.name)) return []
-      return file.content
-    }) ?? []
-    for (const part of [...message.content, ...attachments]) {
-      if (part.type === "image" && /^data:image\/(png|jpeg|webp);base64,/.test(part.image)) {
-        images.push({ role: message.role, image: part.image })
-      }
-    }
-  }
-  return images
 }
 
 export function modelForRun({ runConfig, context }: Pick<Parameters<ChatModelAdapter["run"]>[0], "runConfig" | "context">) {
@@ -84,8 +67,10 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
     const required = requiredTools(runConfig.custom)
     const reviewDiff = messages.at(-1)?.metadata.custom.reviewDiff === true
     const runOutput = messages.at(-1)?.metadata.custom.runOutput === true
-    const preset = !reviewDiff && runConfig.custom?.preset === "research" && runConfig.custom.mode !== "code" ? "research" : undefined
-    if (preset && !required.includes("web_search")) required.push("web_search")
+    const choice = recovery ? recovery.state.preset : runConfig.custom?.preset
+    const preset = !reviewDiff && !runOutput && runConfig.custom?.mode !== "code" &&
+      (choice === "research" || choice === "image") ? choice : undefined
+    if (preset === "research" && !required.includes("web_search")) required.push("web_search")
     let draft: ReplyDraft | undefined
     try {
       if (!model) throw new ApiError("model", "请先选择可用模型。")
@@ -93,17 +78,16 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       if (required.some(tool => !enabled[tool])) throw new ApiError("server", "当前模型未启用该工具，请切换模型或关闭工具。")
       const grant = takeRevision(runConfig)
       const revision = grant?.revision
-      let imageEdit: ChatRequest["imageEdit"]
+      let imageEdit: ChatRequest["imageTask"]
       if (grant?.imageEdit || runConfig.custom?.imageEdit) {
-        const { branchImage } = await import("@/lib/api/images")
-        const image = grant?.imageEdit && branchImage(messages, grant.imageEdit.imageId)
+        const { directImageTask } = await import("@/lib/api/images")
         const part = messages.at(-1)?.content[0]
-        if (!grant?.imageEdit || !image || part?.type !== "text" || !enabled.image_generation)
+        if (!grant?.imageEdit || part?.type !== "text" || !enabled.image_generation)
           throw new ApiError("server", "请回到图片预览重新框选区域。")
-        imageEdit = { image, mask: grant.imageEdit.mask, prompt: part.text }
+        imageEdit = await directImageTask(grant.imageEdit, imageRefs(messages), part.text)
       }
-      const selectedMode = taskMode(preset ? "work" : runConfig.custom?.mode)
-      if (preset && !selectedMode) throw new ApiError("server", "当前模型未启用该工具，请切换模型或关闭工具。")
+      const selectedMode = imageEdit ? undefined : taskMode(preset ? "work" : runConfig.custom?.mode)
+      if (preset && (!selectedMode || preset === "image" && !enabled.image_generation)) throw new ApiError("server", "当前模型未启用该工具，请切换模型或关闭工具。")
       if (!imageEdit && (runConfig.custom?.revision || isPartialRevision(messages, messages.length - 1)) &&
           (!revision || selectedMode !== "work")) throw new ApiError("server", unavailable)
       // 导入的只读标记只能收窄授权。轻度重试仍用普通请求，仅提交本轮差异。
@@ -123,16 +107,30 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       if (!supportsImages(model) && history.some(({ content }) => Array.isArray(content))) {
         throw new VisionRequiredError()
       }
+      const refs = !isolated && enabled.image_generation
+        ? imageRefs(runOutput || reviewDiff ? messages.slice(-1) : messages, recovery?.content) : undefined
+      const imageModel = recovery?.state.imageModel ?? (preset === "image" && typeof runConfig.custom?.imageModel === "string"
+        ? runConfig.custom.imageModel : getImageModel())
+      const imageOptions = preset === "image" ? validImageOptions(recovery ? recovery.state.imageOptions
+        : runConfig.custom?.imageOptions, imageModel) : undefined
+      const target = preset === "image" && runConfig.custom?.imageTarget
+      const imageTarget = recovery?.state.imageTarget ?? (target ? refs?.find(ref => ref.imageId === target)?.id : undefined)
+      if (target && !imageTarget) throw new ApiError("server", "原图已不在当前对话分支，请重新选择。")
       const request: ChatRequest = {
         model,
         protocol: enabled.protocol,
-        imageEdit, enabledTools: isolated ? [] : enabled.enabledTools,
-        imageModel: getImageModel(),
+        imageTask: imageEdit, enabledTools: isolated ? [] : enabled.enabledTools,
+        imageModel,
         builtinSearch,
         onSearchMode: mode.setValue,
-        editableImages: !isolated && enabled.image_generation ? editableImages(selectedMode || runOutput ? messages.slice(-1) : messages) : undefined,
+        editableImages: refs?.map(ref => ({ ...ref, current: ref.imageId.startsWith(messages.at(-1)?.id + ":") })), imageTotal: refs?.length, imageAgent: preset === "image",
+        imageTarget, imageOptions,
+        viewImages: preset === "image" && supportsImages(model),
         requiredTools: required,
         threadId: threadId || undefined,
+        imagePreview: featureEnabled("imagePreview"), imageMessageId: unstable_assistantMessageId,
+        imageReply: threadId && unstable_parentId && unstable_assistantMessageId
+          ? { parentId: unstable_parentId, messageId: unstable_assistantMessageId } : undefined,
         searchId: unstable_threadId || messages[0]?.id,
         searchInput: enabled.web_search && !isolated ? recentText(messages, settings.contextCount) : undefined,
         effort: enabled.reasoning && effort && reasoningEfforts.includes(effort) ? effort : undefined,
@@ -182,7 +180,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
           if (!preview) extra.push({ type: "data", name: "activity", data: previewNotice })
           preview = true
         }
-        if (delta.image) extra.push({ type: "image", image: delta.image, filename: "生成的图像" })
+        if (delta.image) extra.push(picturePart(delta.image, delta.imageMeta))
         if (delta.activity) extra.push({ type: "data", name: "activity", data: delta.activity })
         // 每次传累计内容，收到正文前保留思考块的生成状态。
         const content: ThreadAssistantMessagePart[] = [
@@ -195,7 +193,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
         draft?.update(content, draftCustom)
         yield { metadata: { custom: { mode: "chat", effort: request.effort } }, content }
       }
-      if (threadId && !abortSignal.aborted) report(session.accountId, threadId, "done")
+      if (threadId && !abortSignal.aborted) report(session.accountId, threadId, "done", unstable_assistantMessageId)
     } catch (error) {
       if (threadId && !abortSignal.aborted) report(session.accountId, threadId, isAbortError(error) ? undefined : "failed")
       if (isAbortError(error)) return

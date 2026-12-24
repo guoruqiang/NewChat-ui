@@ -75,6 +75,32 @@ export interface WireMessage {
 
 export type TaskMode = "work" | "code"
 
+export type Preset = "research" | "image"
+export type ImageFormat = "png" | "jpeg" | "webp" | "svg" | "gif"
+/** 用户在面板里选定的值。没有的字段表示自动。 */
+export type ImageOptions = {
+  format?: ImageFormat; ratio?: string; resolution?: string; quality?: string; count?: number; frameCount?: number; frameDuration?: number
+}
+export type ImageRegion = { x: number; y: number; width: number; height: number }
+/** 随图片保存，供改图、重新生成和重试使用。refs 是本分支的图片编号。 */
+export type ImageMeta = {
+  prompt: string; model: string; format?: ImageFormat; size?: string; quality?: string; background?: string; refs?: string[]
+  frameCount?: number; frameDuration?: number; job?: string; region?: ImageRegion
+}
+
+export type ImageTask = Omit<ImageMeta, "model"> & {
+  model?: string
+  images?: string[]
+  mask?: Blob
+  originalId?: string
+  callId?: string
+  index?: number
+  batchSize?: number
+  count?: number
+}
+
+export type ImageBudget = { requests: number; images: number; created: number }
+
 export interface ChatRequest {
   /** 仅任务运行传入，不参与协议序列化。 */
   task?: import("./api/tools").TaskDriver
@@ -91,8 +117,20 @@ export interface ChatRequest {
   searchId?: string
   searchInput?: readonly { role: "user" | "assistant"; text: string }[]
   imageModel?: string
-  imageEdit?: { image: string; mask: Blob; prompt: string }
-  editableImages?: readonly { image: string; role: "user" | "assistant" }[]
+  imageTask?: ImageTask
+  imageOptions?: ImageOptions
+  imageAgent?: boolean
+  imageBudget?: ImageBudget
+  imageProgress?(callId: string, result?: { index: number; id: string }): void
+  allowImage?(): boolean
+  attachmentsOnly?(): boolean
+  viewImages?: boolean
+  imageTarget?: string
+  imagePreview?: boolean
+  imageMessageId?: string
+  imageReply?: { parentId: string; messageId: string }
+  imageTotal?: number
+  editableImages?: readonly { id?: string; imageId?: string; current?: boolean; image: string; role: "user" | "assistant" }[]
   /** 渠道没有独立搜索接口时，直接用对话接口自带的搜索。 */
   builtinSearch?: boolean
   /** 本次提问发现独立搜索接口不可用，通知界面记住。 */
@@ -104,6 +142,7 @@ export interface ChatDelta {
   text?: string
   reasoning?: string
   image?: string
+  imageMeta?: ImageMeta
   source?: { url: string; title: string }
   activity?: string
   searching?: string

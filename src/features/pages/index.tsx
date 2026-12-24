@@ -1,3 +1,4 @@
+import { savedImage } from "@/lib/image-data"
 import { useState } from "react"
 import { useAui } from "@assistant-ui/react"
 import { Button } from "@/components/ui/button"
@@ -18,9 +19,10 @@ export default function Pages({ account, pageId, answerId, open, close }: Props)
   const t = useT()
   const aui = useAui()
   const { pages, failed, change } = usePages(account)
+  const [imageError, setImageError] = useState(false)
   const [removing, remove] = useState(false)
   const page = pages?.find(p => p.id === pageId)
-  const error = failed && <p role="alert" className="text-destructive text-sm">{t(failed === "changed" ? "页面已更改，请重新操作。" : "本机记录保存失败，请检查浏览器存储权限和剩余空间。")}</p>
+  const error = imageError ? <p role="alert">{t("无法读取原图。")}</p> : failed && <p role="alert" className="text-destructive text-sm">{t(failed === "changed" ? "页面已更改，请重新操作。" : "本机记录保存失败，请检查浏览器存储权限和剩余空间。")}</p>
   const untitled = t("未命名页面")
   async function add(selected?: Page) {
     const blocks: Block[] = []
@@ -31,8 +33,13 @@ export default function Pages({ account, pageId, answerId, open, close }: Props)
       const source = { threadId: remoteId, messageId: answer.message.id }
       blocks.push(...toBlocks(answer.body, source))
       for (const part of answer.message.content) {
-        if (part.type === "image" && validPageImage(part.image)) {
-          blocks.push({ type: "image", id: crypto.randomUUID(), image: part.image, text: t("图片"), source })
+        if (part.type === "image" && savedImage.test(part.image)) {
+          let image = part.image
+          if (!validPageImage(image)) {
+            try { image = await (await import("@/lib/image-canvas")).rasterize(image) }
+            catch { setImageError(true); return }
+          }
+          blocks.push({ type: "image", id: crypto.randomUUID(), image, text: t("图片"), source })
         }
       }
     } else blocks.push(emptyBlock())

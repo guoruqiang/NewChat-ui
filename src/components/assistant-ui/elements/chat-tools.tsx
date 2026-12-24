@@ -8,6 +8,7 @@ import {
 import { useFeature, useTaskMode, useTools } from "@/lib/chat-options"
 import { useProjects } from "@/lib/projects"
 
+const ImageOptions = lazy(() => import("./image-options"))
 const ProjectDialog = lazy(() => import("@/components/layout/project-dialog"))
 
 const modes = {
@@ -43,42 +44,49 @@ export function ModeItems() {
 
 export function ToolItems() {
   const t = useT()
-  const { required, enabled, choose } = useTools()
+  const { required, enabled, choose, image } = useTools()
   const { research, canResearch, toggleResearch, searchLabel } = useTaskMode()
   const keys = (Object.keys(modes) as (keyof typeof modes)[]).filter(key => enabled[key])
   if (!keys.length) return null
+  const once = keys.filter(key => key !== "image_generation" || !image.available)
   return (
-    <DropdownMenuGroup>
+    <>
       {canResearch && <DropdownMenuCheckboxItem className="min-h-9 gap-2.5 rounded-lg pl-3"
         checked={research} closeOnClick onCheckedChange={toggleResearch}>
         <BookOpenIcon />{t("深度研究")}<span className="text-muted-foreground text-xs">{t(searchLabel)}</span>
       </DropdownMenuCheckboxItem>}
+      {image.available && <DropdownMenuCheckboxItem className="min-h-9 gap-2.5 rounded-lg pl-3"
+        checked={image.active} closeOnClick onCheckedChange={on => image.choose(on)}>
+        <ImageIcon />{t("创建图像")}
+      </DropdownMenuCheckboxItem>}
+      {!!once.length && <DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="px-3">{t("本次必用")}{once.length > 1 && t(" · 可多选")}</DropdownMenuLabel>
+        {once.map(key => {
+          const { icon: Icon, title } = modes[key]
+          const selected = required.includes(key)
+          return (
+            <DropdownMenuItem key={key} onClick={() => choose(key, !selected)}>
+              <Icon />{t(title)}{selected && <CheckIcon className="ml-auto" />}
+            </DropdownMenuItem>
+          )
+        })}
+      </DropdownMenuGroup>}
       <DropdownMenuSeparator />
-      <DropdownMenuLabel className="px-3">{t("本次必用")}{keys.length > 1 && t(" · 可多选")}</DropdownMenuLabel>
-      {keys.map(key => {
-        const { icon: Icon, title } = modes[key]
-        const selected = required.includes(key)
-        return (
-          <DropdownMenuItem key={key} onClick={() => choose(key, !selected)}>
-            <Icon />{t(title)}{selected && <CheckIcon className="ml-auto" />}
-          </DropdownMenuItem>
-        )
-      })}
-      <DropdownMenuSeparator />
-    </DropdownMenuGroup>
+    </>
   )
 }
 
 export function ComposerMode() {
   const t = useT()
-  const { required, choose, reset } = useTools()
+  const { required, choose, reset, image } = useTools()
   useAuiEvent("composer.send", ({ messageId }) => { if (!messageId) reset() })
   const { current } = useProjects()
   const [editing, edit] = useState(false)
   const mode = useTaskMode()
   const [agents] = useFeature("agents")
-  const selected = mode.automatic ? undefined : mode.selected
-  if (!required.length && !current && !selected && !mode.research) return null
+  const selected = image.active || mode.automatic ? undefined : mode.selected
+  if (!required.length && !current && !selected && !mode.research && !image.active) return null
   return (
     <div className="flex flex-wrap items-center gap-2 px-2 py-1 text-sm">
       {current && <button type="button" className="bg-muted flex max-w-full items-center gap-1 rounded-full px-3 py-1"
@@ -86,6 +94,7 @@ export function ComposerMode() {
         <span className="truncate">{current.name}{current.review ? t(" · 核对后启用资料") : ""}</span>
         <PencilIcon className="size-3.5 shrink-0" />
       </button>}
+      {image.active && <Suspense><ImageOptions close={() => image.choose(false)} /></Suspense>}
       {mode.research && <button type="button" aria-label={t("取消深度研究")} aria-pressed="true" aria-description={t(mode.searchLabel)} onClick={mode.toggleResearch}
         className="flex items-center gap-1 rounded-full bg-blue-500/10 px-3 py-1 text-blue-600 dark:text-blue-300">
         <BookOpenIcon className="size-4" />{t("深度研究")} · {t(mode.searchLabel)}<XIcon className="size-3.5" />

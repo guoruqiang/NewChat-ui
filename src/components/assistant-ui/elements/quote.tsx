@@ -1,7 +1,8 @@
 import { ComposerPrimitive, MessagePrimitive, SelectionToolbarPrimitive, useAuiState, type TextMessagePartComponent } from "@assistant-ui/react"
-import type { ComponentProps } from "react"
+import { useEffect, type ComponentProps } from "react"
 import { XIcon } from "lucide-react"
 import { useT } from "@/i18n"
+import { loadMarkdown } from "./deferred-markdown"
 import { fileSegments } from "@/runtime/context"
 
 function AnswerSelection(props: ComponentProps<"div">) {
@@ -24,6 +25,8 @@ function AnswerSelection(props: ComponentProps<"div">) {
 }
 
 export function SelectionToolbar() {
+  // 提问后就加载渲染器。等回答出现再加载，会在加载完时替换整段文字，用户刚选中的内容随之丢失。
+  useEffect(() => { void loadMarkdown().catch(() => {}) }, [])
   return <SelectionToolbarPrimitive.Root asChild><AnswerSelection /></SelectionToolbarPrimitive.Root>
 }
 

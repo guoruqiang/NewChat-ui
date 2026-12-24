@@ -1,3 +1,4 @@
+import { imageTools } from "@/lib/image-data"
 import { ResearchReport } from "@/features/research/report"
 import { ArtifactCards } from "@/features/artifacts/cards"
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react"
@@ -27,7 +28,7 @@ const labels = {
   request_user_input: "向你提问", spawn_agent: "分派任务", send_input: "补充指令", wait_agent: "等待结果", close_agent: "停止子任务",
   propose_change: "提出修改", list_files: "查看文件列表", read_file: "读取文件", write_file: "保存成果",
   update_plan: "更新计划", calculate: "计算器", count_text: "字数统计", web_run: "搜索网页",
-  generate_image: "创建图像", edit_image: "创建图像",
+  ...Object.fromEntries(imageTools.map(name => [name, "创建图像" as const])), view_image: "查看图片",
 } as const satisfies Record<string, Phrase>
 
 function chapters(done: number, total: number) {

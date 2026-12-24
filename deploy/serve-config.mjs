@@ -1,7 +1,7 @@
-import { writeFileSync } from "node:fs"
+import { rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { readPublicEnv } from "../scripts/public-env.ts"
+import { readFlag, readPublicEnv } from "../scripts/public-env.ts"
 import { readPublicConfig } from "../scripts/public-config.ts"
 import { parseSite } from "../src/config/site.ts"
 
@@ -18,6 +18,17 @@ function extraOrigin(name) {
     throw new Error(`${name} must be an HTTP(S) origin.`)
   }
   return url.origin
+}
+
+// New API 可能部署在子路径下，保留路径。报错只写变量名，不写值。
+function relayUpstream() {
+  const value = process.env.RELAY_UPSTREAM?.trim()
+  if (!value) return new URL(site.apiBase).origin === local ? undefined : site.apiBase
+  const url = URL.parse(value)
+  if (!url || !["https:", "http:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+    throw new Error("RELAY_UPSTREAM must be an HTTP(S) address.")
+  }
+  return url.href
 }
 
 function allowedSources(...urls) {
@@ -78,6 +89,18 @@ const config = {
       { key: "Content-Type", value: "application/octet-stream" },
     ] },
   ],
+}
+
+// 图片中继默认开启，只有容器能开。静态站点的配置里没有这个字段，浏览器会直连。
+const relayFile = join(tmpdir(), "relay.json")
+rmSync(relayFile, { force: true })
+delete settings.imageRelay
+if (readFlag("CHAT_IMAGE_RELAY") !== false) {
+  const upstream = relayUpstream()
+  if (upstream) {
+    settings.imageRelay = true
+    writeFileSync(relayFile, JSON.stringify({ upstream }))
+  } else console.warn("图片中继未启用。apiBase 是同源路径，请用 RELAY_UPSTREAM 填写 New API 的地址。")
 }
 
 writeFileSync("web/config.json", JSON.stringify(settings))

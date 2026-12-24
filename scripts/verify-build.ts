@@ -58,7 +58,7 @@ export function checkInitialScripts(chunks: Script[]) {
 
 // 模块路径不依赖构建产物的文件名。检查入口和所有间接静态依赖，也检查功能模块确实参与了本次构建。
 const features = [
-  "i18n/en.ts", "runtime/tasks/engine.ts", "features/artifacts/workspace.tsx",
+  "i18n/en.ts", "i18n/en-more.ts", "runtime/tasks/engine.ts", "features/artifacts/workspace.tsx",
   "features/artifacts/code/review.tsx", "features/artifacts/code/preview.ts",
   "features/search/index.ts", "lib/memories.ts", "features/memory/store.ts",
   "features/memory/settings.tsx", "components/assistant-ui/elements/chart-block.tsx",

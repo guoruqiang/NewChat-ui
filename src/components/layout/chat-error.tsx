@@ -48,6 +48,7 @@ function MessageErrorDetail() {
   const t = useT()
   const login = useLogin()
   const status = useAuiState((s) => s.message.status)
+  const imageAction = useAuiState(s => s.thread.messages[s.message.index - 1]?.metadata.custom.imageAction === true)
   const imageRegion = useAuiState(s => s.thread.messages[s.message.index - 1]?.metadata.custom.imageRegion === true)
   const partial = useAuiState(s => isPartialRevision(s.thread.messages, s.message.index))
   const task = useAuiState(s => {
@@ -64,7 +65,7 @@ function MessageErrorDetail() {
       <span className="min-w-32 flex-1 wrap-anywhere">
         {code === "server" && error?.message !== errorHints.server && t("生成回复时出错。")}
         {activity(error?.message ?? errorHints.server)}
-        {partial && <> {t(imageRegion ? "请回到图片预览重新框选区域。" : task?.artifacts?.length ? "新版本已保存，请在成果工作区核对。" : "请回到成果工作区重新选择要修改的内容。")}</>}
+        {partial && <> {t(imageAction ? "请从图片菜单重新选择操作。" : imageRegion ? "请回到图片预览重新框选区域。" : task?.artifacts?.length ? "新版本已保存，请在成果工作区核对。" : "请回到成果工作区重新选择要修改的内容。")}</>}
       </span>
       {code === "quota" && site.consoleUrl && getSession()?.apiBase === site.apiBase ? (
         <a className={action} target="_blank" rel="noopener noreferrer" href={site.consoleUrl}>

@@ -18,7 +18,26 @@ function subscribe(listener: () => void) {
 }
 
 export const getLanguage = () => language
-export const useLanguage = () => useSyncExternalStore(subscribe, getLanguage)
+let version = 0
+let more: Promise<void> | undefined
+function notify() {
+  version++
+  listeners.forEach(listener => listener())
+}
+export function useLanguage() {
+  useSyncExternalStore(subscribe, () => version)
+  return language
+}
+
+// 冷启动只取首屏词表。首次操作时预取其它面板的词条，切换语言时等两份都齐。
+function loadMore() {
+  if (language !== "en") return
+  more ??= import("./en-more").then(module => {
+    english = { ...english, ...module.default }
+    if (language === "en") notify()
+  }).catch(() => { more = undefined })
+  return more
+}
 
 async function apply(value: string | null, persist: boolean) {
   const id = ++changeId
@@ -28,11 +47,16 @@ async function apply(value: string | null, persist: boolean) {
     catch { next = "zh-CN" }
   }
   if (id !== changeId) return true
-  document.documentElement.lang = language = next
+  language = next
   if (persist && next === value) {
     try { localStorage.setItem(key, next) } catch { /* 当前页仍可切换 */ }
   }
-  listeners.forEach(listener => listener())
+  if (next === "en" && (persist || listeners.size)) await loadMore()
+  if (id === changeId) {
+    // 词表到齐后再标记，避免页面已标为英文而文字还是中文。
+    document.documentElement.lang = next
+    notify()
+  }
   return value !== "en" || next === value
 }
 
@@ -44,6 +68,9 @@ export function initLanguage() {
   let saved = null
   try { saved = localStorage.getItem(key) } catch { /* 首次访问及禁用存储时用中文 */ }
   window.addEventListener("storage", sync)
+  for (const event of ["pointerdown", "keydown"]) {
+    window.addEventListener(event, loadMore, { capture: true, once: true })
+  }
   return apply(saved, false)
 }
 
@@ -56,6 +83,7 @@ export function formatPhrase(phrase: string, translation?: string, params?: Para
 }
 
 export function translate<T extends Phrase>(phrase: T, ...args: Args<T>) {
+  if (language === "en" && !english?.[phrase]) void loadMore()
   return formatPhrase(phrase, language === "en" ? english?.[phrase] : undefined, args[0])
 }
 
@@ -76,5 +104,6 @@ export function countLabel(n: number, one: Phrase, other: CountPhrase) {
 
 // 只接受应用内部产生的标签或旧记录中的本地提示。用户内容和服务端说明在调用处单独显示。
 export function localLabel(value: string) {
+  if (language === "en" && !english?.[value as Phrase]) void loadMore()
   return language === "en" && english && Object.hasOwn(english, value) ? english[value as Phrase] || value : value
 }

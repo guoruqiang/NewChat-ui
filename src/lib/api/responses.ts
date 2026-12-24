@@ -564,6 +564,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
     }
     if (resume && hasAnswer) base.input.push(searchRound.replay(answer))
     for (const result of results) base.input.push({ type: "function_call_output", ...result })
+    await tools.appendImages(base.input)
     if (hosted) base.input.push({ role: "user", content: "本轮自带搜索已完成，resultCallId 为 " + evidence.id })
   }
 }

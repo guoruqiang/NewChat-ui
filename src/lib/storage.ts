@@ -21,6 +21,14 @@ export function onHistoryRemoval(account: string, thread: string | undefined, ca
   }
 }
 
+// 请浏览器不要在空间不足时自动清理本机记录。浏览器可能先拒绝、以后再同意，所以每次打开页面都申请一次。
+let requested = false
+export async function requestPersistence() {
+  if (requested) return
+  requested = true
+  try { await navigator.storage?.persist?.() } catch { /* 拒绝持久化时继续使用普通存储。 */ }
+}
+
 async function write(key: string, value?: string) {
   const match = /^new-api-chat:([^:]+):messages:(.+)$/.exec(key)
   try {
@@ -28,6 +36,7 @@ async function write(key: string, value?: string) {
       // 先停止生成中的存档，再删除会话和未合并的存档，避免删除后又被写回。
       removals.dispatchEvent(new Event(key))
       await del(replyDraftKey(match[1], match[2]), chatStore)
+      await (await import("./image-jobs")).removeImageJobs(match[1], match[2])
     }
     if (match && (value === undefined || value.includes('"fileId":') || value.includes('"scanPages":'))) {
       const { writeMessages } = await import("./files")
@@ -39,8 +48,11 @@ async function write(key: string, value?: string) {
     historyErrors.dispatchEvent(new Event("error"))
     throw error
   }
+  if (!match || value === undefined) return
+  void requestPersistence()
   // 清理失败只会留下一份被会话覆盖的旧存档，不影响本次写入。
-  if (match && value !== undefined) await settleReplyDraft(match[1], match[2], value).catch(() => {})
+  await settleReplyDraft(match[1], match[2], value).catch(() => {})
+  if (value.includes('"job":')) await (await import("./image-jobs")).settleImages(match[1], match[2], value).catch(() => {})
 }
 
 export const storage: AsyncStorageLike = {
@@ -94,9 +106,22 @@ export function saveReplyDraft(account: string, thread: string, draft: ReplyDraf
 export const chatStore = createStore("keyval-store", "keyval")
 export const prefixFor = (accountId: string) => `new-api-chat:${accountId}:`
 
+type Custom = Record<string, unknown>
+
+// 只写本页改过的字段，其余保留存储里的最新值，避免旧标签页覆盖别处刚加的置顶、锁定或项目。
+export function mergeCustom(before: Custom, next: Custom, latest: Custom) {
+  const merged = { ...latest }
+  for (const key of new Set([...Object.keys(before), ...Object.keys(next)])) {
+    if (JSON.stringify(before[key]) === JSON.stringify(next[key])) continue
+    if (next[key] === undefined) delete merged[key]
+    else merged[key] = next[key]
+  }
+  return merged
+}
+
 export function createChatStorage(accountId: string) {
   const title = createSimpleTitleAdapter()
-  return createLocalStorageAdapter({
+  const adapter = createLocalStorageAdapter({
     storage,
     prefix: prefixFor(accountId),
     titleGenerator: { generateTitle(messages) {
@@ -106,12 +131,34 @@ export function createChatStorage(accountId: string) {
       return title.generateTitle([{ ...user, content }])
     } },
   })
+  // 界面当前持有的元数据，与存储比较后才知道本页改了什么。
+  const known = new Map<string, Custom>()
+  return {
+    ...adapter,
+    async list() {
+      const result = await adapter.list()
+      for (const { remoteId, custom } of result.threads) known.set(remoteId, custom ?? {})
+      return result
+    },
+    async fetch(id: string) {
+      const thread = await adapter.fetch(id)
+      known.set(id, thread.custom ?? {})
+      return thread
+    },
+    async updateCustom(id: string, custom: Custom | undefined) {
+      const next = custom ?? {}
+      const latest = await adapter.fetch(id).then(thread => thread.custom ?? {}, () => undefined)
+      await adapter.updateCustom!(id, latest ? mergeCustom(known.get(id) ?? latest, next, latest) : next)
+      known.set(id, next)
+    },
+  }
 }
 
 export async function clearChatStorage(accountId: string): Promise<void> {
   const { forgetDrafts } = await import("./files")
   const prefix = prefixFor(accountId)
   removals.dispatchEvent(new Event(prefix))
+  await (await import("./image-jobs")).removeImageJobs(accountId)
   // 同一事务内删除账号的整个键区间，避免枚举后又写入新的原件。
   await chatStore("readwrite", store => {
     store.delete(IDBKeyRange.bound(prefix, prefix + "\uffff"))

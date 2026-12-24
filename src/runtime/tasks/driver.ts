@@ -1,3 +1,4 @@
+import { imageTools } from "@/lib/image-data"
 import { ApiError, type ChatDelta, type ChatRequest, type Session } from "@/lib/types"
 import { replayCall, type FunctionCall, type Result, type TaskDriver, type ToolRun } from "@/lib/api/tools"
 import { invalid, parse, type Outcome, type Values } from "./plan"
@@ -202,8 +203,10 @@ export class Driver implements TaskDriver {
           continue
         }
         const call: Invocation = { id, name, signature, stepId, phase: "running", started: Date.now() }
-        const reused = allowed && this.state.resumedFrom && this.calls.find(c => c.signature === signature && !this.priorScope?.has(c.id) &&
-          c.phase === "completed" && ["web_run", "generate_image", "edit_image", "calculate", "count_text", "write_file", "propose_change", "run_code"].includes(name))
+        // 参数由限定后的模型重新写出，且生图结果只有图片编号，不含已撤回的资料，可以复用，避免重复计费。
+        const drawn = imageTools.includes(name)
+        const reused = allowed && this.state.resumedFrom && this.calls.find(c => c.signature === signature && (drawn || !this.priorScope?.has(c.id)) &&
+          c.phase === "completed" && ["web_run", ...imageTools, "calculate", "count_text", "write_file", "propose_change", "run_code"].includes(name))
         if (reused) call.reusedFrom = reused.id
         this.calls.push(call)
         this.hooks.changed(call)
@@ -231,13 +234,18 @@ export class Driver implements TaskDriver {
   private async builtin(original: FunctionCall, tools: ToolRun, id: string): Promise<Outcome> {
     const name = replayCall(original).name
     const generator = tools.execute([original], 1)
-    this.received(0)
+    const received = () => {
+      this.received(0)
+      // 图像接口有自己的十分钟超时，等待期间不会产生对话流数据。
+      if (name && imageTools.includes(name)) this.clearIdleTimer()
+    }
+    received()
     try {
       while (true) {
         const result = await generator.next()
         this.signal.throwIfAborted()
         if (result.done) return { output: result.value[0].output, ok: tools.succeeded(id) }
-        this.received(0)
+        received()
         if (name !== "calculate" && name !== "count_text") this.hooks.report(result.value)
       }
     } finally {

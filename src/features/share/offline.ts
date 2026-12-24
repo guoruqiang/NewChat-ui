@@ -3,8 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { TextMessagePartProvider, type ThreadMessage } from "@assistant-ui/react"
 import { MarkdownTextPrimitive } from "@assistant-ui/react-markdown"
 import remarkGfm from "remark-gfm"
-import type { Root } from "hast"
-import { visit } from "unist-util-visit"
+import { redactTree } from "@/runtime/redact-tree"
 import katexCSS from "katex/dist/katex.min.css?raw"
 import { bundledLanguages } from "shiki/langs"
 import { bundledThemes } from "shiki/themes"
@@ -16,6 +15,7 @@ import { getSession } from "@/lib/api/session"
 import { redactCredentials } from "@/runtime/tasks/redact"
 import type { Kind } from "@/features/artifacts/types"
 import { downloadBlob } from "@/features/export/use-export-markdown"
+import { savedImage } from "@/lib/image-data"
 import { validPageImage } from "@/features/pages/store"
 
 type Content = string | { message: ThreadMessage; body: string }[]
@@ -48,17 +48,7 @@ export async function offline(title: string, content: Content, kind: Kind = "mar
     return h("pre", null, tokens.map((line, i) => h("code", { key: i }, line.map((token, j) =>
       h("span", { key: j, style: { color: token.color } }, token.content)), "\n")))
   }
-  // Markdown 会还原实体和转义字符，因此文本及属性须在解析后再次脱敏。
-  function redact() {
-    return (tree: Root) => visit(tree, node => {
-      if (node.type === "text") node.value = safe(node.value, key)
-      if (node.type === "element") {
-        for (const [name, value] of Object.entries(node.properties)) {
-          if (typeof value === "string") node.properties[name] = safe(value, key)
-        }
-      }
-    })
-  }
+  const redact = redactTree(text => safe(text, key))
   function markdown(text: string) {
     return h(TextMessagePartProvider, { text: safe(text, key), isRunning: false },
       h(MarkdownTextPrimitive, {
@@ -78,7 +68,7 @@ export async function offline(title: string, content: Content, kind: Kind = "mar
     content.filter(({ message }) => message.role === "user" || message.role === "assistant").map(({ message, body }) =>
       h("article", { key: message.id }, h("h2", null, t(message.role === "user" ? "用户" : "助手")), markdown(body),
         [...message.content, ...message.attachments?.filter(file => file.type === "image").flatMap(file => file.content) ?? []].flatMap((part, i) =>
-          part.type === "image" && validPageImage(part.image) ? [h("img", { key: i, src: part.image, alt: t("图片") })] : [])))
+          part.type === "image" && savedImage.test(part.image) ? [h("img", { key: i, src: part.image, alt: t("图片") })] : [])))
   const lang = getLanguage()
   const html = renderToStaticMarkup(h("html", { lang },
     h("head", null, h("meta", { charSet: "utf-8" }),

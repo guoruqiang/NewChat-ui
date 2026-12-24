@@ -16,8 +16,10 @@ function PlainText() {
   return <MessagePartPrimitive.Text smooth={false} className="whitespace-pre-wrap" />
 }
 
+export const loadMarkdown = () => import("./markdown-text")
+
 // 回复与思考过程共享渲染器。首次加载或离线时也能读到原文。
-const Renderer = lazy<FC<{ interactive?: boolean }>>(() => import("./markdown-text").then(
+const Renderer = lazy<FC<{ interactive?: boolean }>>(() => loadMarkdown().then(
   ({ MarkdownText }) => ({ default: MarkdownText }),
   () => ({ default: PlainText }),
 ))

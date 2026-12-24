@@ -4,6 +4,7 @@ import { site } from "@/config/site";
 import { authStore, expireSession } from "@/features/auth/auth-store";
 import { readOAuthQuota } from "@/features/auth/oauth";
 import { ApiError, type ApiClient, type ChatDelta, type Balance, type Session } from "@/lib/types";
+import type { ImageEndpoints } from "./images";
 import { isAbortError } from "./errors";
 import { listModels, readData, requestWithKey } from "./http";
 
@@ -39,7 +40,15 @@ export const apiClient: ApiClient = {
     if (!session) throw new ApiError("auth", "请先登录。");
     let pending: string | undefined;
     let usage: ChatDelta["usage"];
-    const stop = onHistoryRemoval(session.accountId, undefined, () => { pending = undefined });
+    const sent = new Map<object, string>();
+    const stop = onHistoryRemoval(session.accountId, undefined, () => { pending = undefined; sent.clear() });
+    const finishImage: NonNullable<ImageEndpoints["finish"]> = async (body, tokens, svg) => {
+      const model = sent.get(body);
+      if (!model) return;
+      sent.delete(body);
+      await recordUsage(session, model, options.threadId, tokens);
+      if (svg) await recordUsage(session, svg.model, options.threadId, svg.usage, 0);
+    };
     function finish(tokens = usage) {
       if (!pending) return;
       const model = pending;
@@ -52,7 +61,7 @@ export const apiClient: ApiClient = {
       if (session !== current) throw new DOMException("会话已切换", "AbortError");
       if (path !== "/v1/alpha/search") {
         usage = undefined;
-        pending = path.startsWith("/v1/images/") ? options.imageModel ?? site.imageModel : options.model;
+        pending = options.model;
       }
       const response = await requestWithKey(current, path, {
         method: "POST", signal,
@@ -64,11 +73,31 @@ export const apiClient: ApiClient = {
     });
     try {
       const search = post("/v1/alpha/search");
-      const images = { generate: post("/v1/images/generations"), edit: post("/v1/images/edits"), finish };
-      if (options.imageEdit) {
+      const imagePost = (path: string): ImageEndpoints["generate"] => (body, currentSignal, meta) => withSession(async current => {
+        currentSignal.throwIfAborted();
+        if (session !== current) throw new DOMException("会话已切换", "AbortError");
+        sent.set(body, meta.model);
+        const response = await requestWithKey(current, path, {
+          method: "POST", signal: currentSignal,
+          headers: body instanceof FormData ? undefined : { "Content-Type": "application/json" },
+          body: body instanceof FormData ? body : JSON.stringify(body),
+        });
+        if (session !== authStore.getSession()) throw new DOMException("会话已切换", "AbortError");
+        return response;
+      });
+      const images: ImageEndpoints = {
+        generate: imagePost("/v1/images/generations"), edit: imagePost("/v1/images/edits"), finish: finishImage,
+        relay: site.imageRelay && session.apiBase === site.apiBase ? (body, meta, task) => withSession(async current => {
+          const { relayImage } = await import("../image-jobs");
+          signal.throwIfAborted();
+          if (current !== session || authStore.getSession() !== session) throw new DOMException("会话已切换", "AbortError");
+          return relayImage(session, options, body, meta, task);
+        }) : undefined,
+      };
+      if (options.imageTask) {
         const { requestImage } = await import("./images");
         yield { drawing: true };
-        const result = await requestImage(options.imageEdit, options, images);
+        const result = await requestImage(options.imageTask, options, images);
         yield { drawing: false, ...result };
         return;
       }
@@ -82,7 +111,7 @@ export const apiClient: ApiClient = {
     } catch (error) {
       if (error instanceof ApiError && error.kind === "auth") throw error;
       if (signal.aborted || isAbortError(error)) return;
-      if (!options.imageEdit && options.protocol !== "chat" && error instanceof ApiError && error.kind === "server" &&
+      if (!options.imageTask && options.protocol !== "chat" && error instanceof ApiError && error.kind === "server" &&
           (error.status === 404 || error.status === 405)) {
         throw new ApiError("server", "无法访问 /v1/responses。请检查接口地址，或在「设置 → 模型」中将此模型的对话接口改为 /v1/chat/completions。", error.status, error.serverMessage);
       }
@@ -90,6 +119,7 @@ export const apiClient: ApiClient = {
     } finally {
       stop();
       await finish();
+      await Promise.all([...sent.keys()].map(body => finishImage(body)));
     }
   },
 

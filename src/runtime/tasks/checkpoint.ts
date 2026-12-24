@@ -41,6 +41,7 @@ export class Checkpoint {
   private dirty = false
   private closed = false
   private lastEvent = -1
+  private imageRequests = 0
   private lastAgents = ""
   private readonly flush = () => this.save()
 
@@ -56,7 +57,9 @@ export class Checkpoint {
   update() {
     const state = this.task.state
     const agents = state.agents.map(a => a.phase + a.calls.filter(c => c.ended).length).join()
-    if (this.lastEvent !== state.events.length || this.lastAgents !== agents) {
+    const requests = state.imageBudget?.requests ?? 0
+    if (this.lastEvent !== state.events.length || this.lastAgents !== agents || this.imageRequests !== requests) {
+      this.imageRequests = requests
       this.lastEvent = state.events.length
       this.lastAgents = agents
       this.save()
@@ -85,7 +88,7 @@ export class Checkpoint {
       try {
         const saved = await saveProgress(state, {
           id: state.messageId, role: "assistant", createdAt: new Date(state.started),
-          content, status, metadata: { custom: {} },
+          content, status, metadata: snapshot.metadata ?? { custom: {} },
         })
         // 首问的用户消息和第一轮模型请求并行启动，等历史适配器写完父消息。
         if (!saved && !state.ended && !this.timer && !this.closed) this.timer = setTimeout(this.flush, 200)

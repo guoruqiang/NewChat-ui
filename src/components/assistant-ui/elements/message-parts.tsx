@@ -1,8 +1,8 @@
 import { activity } from "@/i18n/notices"
 import { countLabel, useT } from "@/i18n"
 import { MessagePrimitive, TextMessagePartProvider, useAuiState } from "@assistant-ui/react"
-import { lazy, Suspense } from "react"
-import { previewNotice } from "@/lib/api/image-preview"
+import { lazy, Suspense, useSyncExternalStore } from "react"
+import { imagePreviews, previewNotice, subscribePreviews } from "@/lib/api/image-preview"
 import { sourceLink } from "@/lib/api/search"
 import { getSession } from "@/lib/api/session"
 import { visibleText } from "./citations"
@@ -69,6 +69,17 @@ function SearchAndReasoning() {
   )
 }
 
+export function ImagePreviews() {
+  const t = useT()
+  const id = useAuiState(s => s.message.id)
+  const frames = useSyncExternalStore(subscribePreviews, () => imagePreviews(getSession(), id))
+  if (!frames?.length) return null
+  return <div className="my-3 flex max-w-full flex-wrap gap-2 self-start" aria-busy="true">
+    {frames.map(frame => <img key={frame.serial} src={frame.image} alt={t("生成中的预览图")}
+      className="max-h-80 max-w-full rounded-2xl object-contain" />)}
+  </div>
+}
+
 export function AssistantParts() {
   const complete = useAuiState(s => s.message.status?.type === "complete")
   const t = useT()
@@ -100,6 +111,7 @@ export function AssistantParts() {
           return <p role="status" className="text-muted-foreground mt-1 text-sm">{activity(part.data)}</p>
         }}
       </MessagePrimitive.Parts>
+      <ImagePreviews />
     </>
   )
 }

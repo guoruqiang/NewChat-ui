@@ -70,7 +70,8 @@ export function withChatErrors(
           status: { type: "incomplete", reason: "error", error: failure },
           metadata: { custom: { requiredTools: requiredTools(options.runConfig.custom),
             mode: options.runConfig.custom?.mode ?? "chat", preset: options.runConfig.custom?.preset,
-            effort: options.runConfig.custom?.effort } },
+            imageModel: options.runConfig.custom?.imageModel, imageOptions: options.runConfig.custom?.imageOptions,
+            imageTarget: options.runConfig.custom?.imageTarget, effort: options.runConfig.custom?.effort } },
         }
       }
     },

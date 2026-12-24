@@ -1,6 +1,7 @@
-import { ApiError, type ChatDelta, type ChatRequest, type ChatTool } from "@/lib/types"
+import { imageLimits } from "@/lib/image-data"
+import { ApiError, type ChatDelta, type ChatRequest, type ChatTool, type ImageTask } from "@/lib/types"
 import { isAbortError, redactApiKey } from "./errors"
-import { imageFunctions, imageTask, requestImage, type ImageEndpoints } from "./images"
+import { imageFunctions, imageTasks, requestImage, type ImageEndpoints } from "./images"
 import { parseCommands, readSearch, searchBody, sourceLink, webRun } from "./search"
 
 export type Post = (body: object) => Promise<Response>
@@ -22,6 +23,11 @@ export function mergeArguments(previous: unknown, next: unknown, append = false)
   if (previous !== undefined && typeof previous !== "string" || next !== undefined && typeof next !== "string") return null
   if (!next) return previous ?? next
   return append ? (previous ?? "") + next : next
+}
+
+const viewImage = {
+  name: "view_image", strict: true, description: "仅在需要核对画面时按编号查看一张已有的图片，不会修改原图。",
+  parameters: { type: "object", additionalProperties: false, required: ["image_id"], properties: { image_id: { type: "string" } } },
 }
 
 const localTools = [
@@ -128,6 +134,30 @@ function searchUnsupported(error: unknown) {
   return /does not support|not supported/i.test(message)
 }
 
+// 完成顺序决定图片编号。若多张在下一次读取前都已完成，仍按实际完成顺序交付。
+export async function* pool<T, R>(items: readonly T[], size: number, run: (item: T, index: number) => Promise<R>,
+  allow: (running: number) => boolean = () => true) {
+  const done: ({ index: number; value: R } | { error: unknown })[] = []
+  let next = 0
+  let running = 0
+  let wake: (() => void) | undefined
+  while (true) {
+    while (next < items.length && running < size && allow(running)) {
+      const index = next++
+      running++
+      void run(items[index], index).then(value => { done.push({ index, value }); wake?.() },
+        error => { done.push({ error }); wake?.() })
+    }
+    if (!running) return
+    if (!done.length) await new Promise<void>(resolve => { wake = resolve })
+    wake = undefined
+    running--
+    const result = done.shift()!
+    if ("error" in result) throw result.error
+    yield result
+  }
+}
+
 // 状态只在当前提问内共享。满足一次指定的要求后，后续轮次恢复自动选择。
 export function createToolRun(options: ChatRequest, postSearch?: Post, images?: ImageEndpoints) {
   const enabled = new Set(options.enabledTools ?? ["web_search", "calculate", "count_text", "image_generation"])
@@ -147,9 +177,14 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
   let builtin = !chat && !!options.builtinSearch
   let fallback: string | undefined
   let imageUnavailable = false
+  let imageFailures = 0
+  const budget = options.imageBudget ?? { images: 0, requests: 0, created: 0 }
   let generated = 0
   let imageLimit: number | undefined
-  const refs = new Map((options.editableImages ?? []).map((ref, i) => ["img" + (i + 1), ref]))
+  const refs = new Map((options.editableImages ?? []).map((ref, i) => [ref.id ?? "img" + (i + 1), ref]))
+  let total = options.imageTotal ?? refs.size
+  const shown = new Map<string, string>()
+  let fresh: object | undefined
   let previews = 0
   let drew = false
   let hasImage = false
@@ -159,6 +194,9 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
     seen.add(link.url)
     return link
   }
+
+  const references = () => options.attachmentsOnly?.()
+    ? new Map([...refs].filter(([, ref]) => ref.current)) : refs
 
   function available(round = 1) {
     const required = pending.has("web_search") ? "web_search" : pending.has("local") ? "local" :
@@ -170,7 +208,8 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
     // 搜索回退可能多占一轮。在最后一个工具轮一并提供剩下的必用组，仍逐项检查是否完成。
     const combine = round === maxRounds - 1 && required === "local" && pending.has("image_generation")
     const image = (!required || required === "image_generation" || combine) && enabled.has("image_generation") && !imageUnavailable
-    const functions = [...(web ? [webRun] : []), ...local, ...(image ? imageFunctions(refs) : [])]
+    const functions: { name: string }[] = [...(web ? [webRun] : []), ...local, ...(image ? imageFunctions(references(), options.imageModel, options.imageAgent) : [])]
+    if (options.viewImages && references().size && !required) functions.push(viewImage)
     return { required, web, hosted, functions }
   }
 
@@ -267,7 +306,14 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
   function prepare(call: FunctionCall) {
     if (typeof call.arguments !== "string") throw new ApiError("server", "工具参数无效，请用 JSON 字符串传入参数。")
     if (isWebRun(call)) return { search: searchArguments(call.arguments) }
-    const draw = imageTask(call, refs)
+    if (call.name === viewImage.name) {
+      let args
+      try { args = JSON.parse(call.arguments) } catch { /* 非法参数交给模型修正 */ }
+      const ref = references().get(args?.image_id)
+      if (!ref || Object.keys(args).length !== 1) throw new ApiError("server", "图片编号无效，请重新指定图片。")
+      return { view: { id: String(args.image_id), image: ref.image } }
+    }
+    const draw = imageTasks(call, references(), options)
     if (draw) return { draw }
     return { label: call.name === "calculate" ? "计算器" : "字数统计", output: localOutput(call) }
   }
@@ -315,47 +361,95 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
     return results
   }
 
-  async function* invoke(task: ReturnType<typeof prepare>, id: string): AsyncGenerator<ChatDelta, string> {
-    if (task.draw) {
-      pending.delete("image_generation")
-      if (!task.draw.image) {
-        // count 是用户本问要求的总数。每个调用只出一张，编辑不占生图名额。
-        imageLimit ??= task.draw.count ?? 1
-        if (generated >= imageLimit) return generated === 1 ? "本次已生成一张" : "本次已生成 " + generated + " 张"
-      }
-      drew = true
-      let output = "图像生成不可用。请说明未能生成图片，继续回答，不要编造图片或链接。"
-      if (!imageUnavailable) {
-        yield { drawing: true }
-        options.signal.throwIfAborted()
-        try {
-          const result = await requestImage(task.draw, options, images)
-          options.signal.throwIfAborted()
-          let imageId
-          if (result.image) {
-            imageId = "img" + (refs.size + 1)
-            refs.set(imageId, { image: result.image, role: "assistant" })
-          } else {
-            imageId = "临时图片" + (++previews) + "（仅可预览，未保存到本机）"
-          }
-          hasImage = true
-          if (!task.draw.image) generated++
-          const remaining = task.draw.image ? 0 : (imageLimit ?? 1) - generated
-          successful.add(id)
-          output = "已生成 " + imageId + (remaining
-            ? "。还可生成 " + remaining + " 张，请按用户要求每张分别调用，使用不同编号。"
-            : "。图片已展示，请用一两句话回应。")
-          yield { drawing: false, ...result }
-        } catch (error) {
-          if (isAbortError(error) || options.signal.aborted || error instanceof ApiError && error.kind === "auth") throw error
-          imageUnavailable = true
-          const detail = failure(error)
-          output += "原因：" + detail
-          yield { drawing: false, activity: "图像生成不可用：" + detail }
-        }
-      }
-      return output
+  async function* drawImages(tasks: ImageTask[], id: string): AsyncGenerator<ChatDelta, string> {
+    pending.delete("image_generation")
+    const batch = tasks.length > 1
+    const creating = batch || !tasks[0].images
+    if (creating && !options.imageAgent) {
+      // 兼容单次必用工具的四轮流程。只有第一次声明的 count 生效。
+      imageLimit ??= tasks[0].count ?? 1
+      if (generated >= imageLimit) return generated === 1 ? "本次已生成一张" : "本次已生成 " + generated + " 张"
     }
+    drew = true
+    const unavailable = "图像生成不可用。请说明未能生成图片，继续回答，不要编造图片或链接。"
+    const exhausted = "已达到本问上限，未执行。"
+    const results: { index: number; error?: string; image_id?: string }[] = tasks.map((_, i) => ({ index: i + 1 }))
+    const canRun = (running: number) => !imageUnavailable && !options.signal.aborted && options.allowImage?.() !== false &&
+      (!options.imageAgent || budget.images + running < imageLimits.images && budget.requests < imageLimits.imageRequests &&
+        (!creating || budget.created + running < (options.imageOptions?.count ?? imageLimits.images)))
+    if (!canRun(0)) return imageUnavailable ? unavailable : exhausted
+    let fatal: unknown
+    const run = async (task: ImageTask, index: number) => {
+      try {
+        if (options.imageAgent) {
+          budget.requests++
+          options.imageProgress?.(id)
+        }
+        const value = await requestImage({ ...task, callId: id, ...batch && { index, batchSize: tasks.length } }, options.imageAgent ? { ...options, imageBudget: budget } : options, images)
+        return { value }
+      } catch (error) {
+        if (isAbortError(error) || options.signal.aborted || error instanceof ApiError && error.kind === "auth") {
+          if (!fatal || error instanceof ApiError && error.kind === "auth") fatal = error
+          imageUnavailable = true
+        }
+        return { error }
+      }
+    }
+    let output = unavailable
+    yield { drawing: true }
+    options.signal.throwIfAborted()
+    for await (const { index, value: done } of pool(tasks, imageLimits.imageParallel, run, canRun)) {
+      if (fatal || options.signal.aborted) continue
+      const item = results[index]
+      if (done.value) {
+        const result = done.value
+        let imageId
+        if (result.image) {
+          imageId = "img" + (++total)
+          if (options.viewImages) shown.set(imageId, result.image)
+          refs.set(imageId, { image: result.image, role: "assistant", current: true })
+        } else imageId = "临时图片" + (++previews) + "（仅可预览，未保存到本机）"
+        imageFailures = 0
+        hasImage = true
+        if (creating) generated++
+        if (options.imageAgent) {
+          budget.images++
+          if (creating) budget.created++
+          options.imageProgress?.(id, { index, id: imageId })
+        }
+        successful.add(id)
+        item.image_id = imageId
+        const remaining = creating ? (options.imageAgent ? (options.imageOptions?.count ?? budget.created) - budget.created
+          : (imageLimit ?? 1) - generated) : 0
+        output = "已生成 " + imageId + (remaining
+          ? "。还可生成 " + remaining + " 张，请按用户要求每张分别调用，使用不同编号。"
+          : "。图片已展示，请用一两句话回应。")
+        yield { drawing: false, ...result }
+      } else {
+        const error = done.error
+        imageUnavailable ||= ++imageFailures >= 2 || error instanceof ApiError &&
+          (error.kind === "quota" || error.kind === "model" || error.status === 404 || error.status === 405 ||
+            error.kind === "network" && /可能.*计费/.test(error.message))
+        const detail = failure(error)
+        item.error = detail
+        output = imageUnavailable ? unavailable + "原因：" + detail : "这一张未生成。原因：" + detail + "。可调整提示词后重试一次，或向用户说明。"
+        yield { drawing: false, activity: "图像生成不可用：" + (batch ? "#" + (index + 1) + " " : "") + detail }
+      }
+    }
+    if (fatal) throw fatal
+    options.signal.throwIfAborted()
+    for (const item of results) if (!item.image_id && !item.error) item.error = imageUnavailable ? unavailable : exhausted
+    return batch ? JSON.stringify(results) : output
+  }
+
+  async function* invoke(task: ReturnType<typeof prepare>, id: string): AsyncGenerator<ChatDelta, string> {
+    if (task.view) {
+      drew = true
+      shown.set(task.view.id, task.view.image)
+      successful.add(id)
+      return "已请求查看 " + task.view.id
+    }
+    if (task.draw) return yield* drawImages(task.draw, id)
     if (!task.search) {
       pending.delete("local")
       successful.add(id)
@@ -398,11 +492,38 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
     }
   }
 
+  // 只在紧接着的核对轮发送缩略图，原图不写入工具结果、检查点和调用记录。
+  async function appendImages(messages: object[]) {
+    if (!shown.size) return
+    const content: object[] = []
+    const text = (value: string) => ({ type: chat ? "text" : "input_text", text: value })
+    for (const [id, image] of shown) {
+      options.signal.throwIfAborted()
+      if (!references().has(id)) continue
+      try {
+        const { rasterize } = await import("@/lib/image-canvas")
+        const url = await rasterize(image, { type: "webp", side: 1024 })
+        content.push(text(id + " 的画面，仅供核对。"), chat
+          ? { type: "image_url", image_url: { url } }
+          : { type: "input_image", image_url: url })
+      } catch {
+        content.push(text(id + " 的缩略图不可用，不要因此重新生成。"))
+      }
+    }
+    shown.clear()
+    if (!content.length) return
+    fresh = { role: "user", content }
+    messages.push(fresh)
+  }
+
   // 图像调用后的续答保留用户文字和函数结果，已看过的附件无需反复传输。
   function replay(messages: object[]) {
+    const keep = fresh
+    fresh = undefined
     const off = unavailable || blocked
     if (!drew && !off) return messages
     return messages.map(message => {
+      if (message === keep) return message
       if (off && "type" in message && message.type === "function_call_output" &&
           "output" in message && message.output === useBuiltin) return { ...message, output: noSearch }
       if (!drew || !("role" in message) || message.role !== "user" || !("content" in message) || !Array.isArray(message.content)) {
@@ -418,7 +539,7 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
   }
 
   return {
-    parameters, execute, finish, source, replay, searched, failFallback, failHosted, interruptedSearch,
+    parameters, execute, finish, source, replay, appendImages, searched, failFallback, failHosted, interruptedSearch,
     succeeded: (id: string) => successful.has(id),
     // 只供任务模式逐轮调用。限定期间撤掉本次必用的搜索，撤销后可再次声明，不改变渠道不可用的判断。
     blockSearch(value: boolean) {

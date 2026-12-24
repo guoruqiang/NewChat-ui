@@ -1,5 +1,5 @@
 import { lockNow, pinKey, watchLock } from "@/features/lock"
-import { useEffect } from "react"
+import { useEffect, useEffectEvent, useRef } from "react"
 import { useAui, useAuiEvent, useAuiState, type ThreadRuntime } from "@assistant-ui/react"
 import { authStore, isSessionExpired } from "@/features/auth/auth-store"
 import { site } from "@/config/site"
@@ -78,6 +78,47 @@ export function ChatState({ thread, onExpired, account, temporary, viewingPage, 
       aui.threads.switchToThread(target.id, { unarchive: false })
     }
   }), [account, aui, begin, notify, onNavigate])
+
+  // 重新打开页面时，如果还有图片没取完，回到那个对话。用户已经开始操作就不切换。
+  const touched = useRef(false)
+  const checked = useRef(false)
+  const returned = useRef<string>(undefined)
+  useEffect(() => {
+    const touch = () => { touched.current = true }
+    const events = ["pointerdown", "keydown", "input"]
+    events.forEach(name => window.addEventListener(name, touch, { once: true, capture: true }))
+    return () => events.forEach(name => window.removeEventListener(name, touch, { capture: true }))
+  }, [])
+  const returnTo = useEffectEvent((ids: string[]) => {
+    const { mainThreadId, newThreadId, threadItems } = aui.threads.getState()
+    if (touched.current || temporary || viewingPage || mainThreadId !== newThreadId || !aui.composer.getState().isEmpty) return
+    const items = new Map(threadItems.filter(i => i.status === "regular" && !i.custom?.locked).map(i => [i.remoteId, i.id]))
+    const target = ids.map(id => items.get(id)).find(Boolean)
+    if (!target) return
+    returned.current = target
+    begin(target)
+    aui.threads.switchToThread(target, { unarchive: false })
+  })
+  // 切换会让输入框获得焦点。触屏上键盘会挡住取图进度，自动返回后收起。
+  useEffect(() => {
+    if (loading || !returned.current || returned.current !== threadId) return
+    returned.current = undefined
+    if (!window.matchMedia("(pointer: coarse)").matches) return
+    const frame = requestAnimationFrame(() => {
+      const input = document.activeElement
+      if (!touched.current && input instanceof HTMLElement && input.matches("[data-chat-input]")) input.blur()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [loading, threadId])
+  useEffect(() => {
+    if (loading || checked.current) return
+    checked.current = true
+    const session = authStore.getSession()
+    if (!session || !site.imageRelay || !navigator.locks || session.apiBase !== site.apiBase) return
+    // 查不到记录时停在新对话，用户仍可从列表打开原对话取图。
+    void import("@/lib/image-jobs").then(({ pendingThreads }) => pendingThreads(session))
+      .then(ids => { if (session === authStore.getSession()) returnTo(ids) }, () => {})
+  }, [loading])
 
   // 三个接口的 401 都走同一个过期通知。运行时卸载前优先取回用户新写的文字。
   useEffect(

@@ -14,6 +14,8 @@
 !scripts/public-env.ts
 !scripts/verify-build.ts
 !deploy/serve-config.mjs
+!deploy/start.mjs
+!scripts/image-relay.ts
 **/.env
 **/.env.*
 **/config.yml

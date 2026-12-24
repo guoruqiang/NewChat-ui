@@ -1,3 +1,4 @@
+import { useCollecting } from "@/lib/image-progress"
 import { useFolder } from "@/features/workspace-folder/entry"
 import { PageContext } from "@/features/pages/context"
 import { useT } from "@/i18n"
@@ -56,7 +57,7 @@ import { ComposerQuote, DirectiveText, MessageQuote, SelectionToolbar } from "./
 import { ContextUsage } from "./context-usage"
 import { useAttachmentBlocked } from "./attachment-state"
 import { visibleText } from "./citations"
-import { AssistantParts } from "./message-parts"
+import { AssistantParts, ImagePreviews } from "./message-parts"
 import { TooltipIconButton } from "./tooltip-icon-button"
 import { useSwitchInput } from "./thread-switch"
 import { useRunningTask, stopCurrentTask } from "./task-controls"
@@ -387,6 +388,7 @@ function CopyButton() {
 }
 
 function UserMessage({ mobile }: { mobile: boolean }) {
+  const collecting = useCollecting(useAuiState(s => s.message.id))
   const t = useT()
   const [focused, setFocused] = useState(false)
   return (
@@ -422,6 +424,8 @@ function UserMessage({ mobile }: { mobile: boolean }) {
         </ActionBarPrimitive.Root>
         <BranchPicker className="h-8" />
       </div>
+      {collecting && <ImagePreviews />}
+      {collecting && <p role="status" className="text-muted-foreground self-start text-sm">{t("正在取回图片")}</p>}
     </MessagePrimitive.Root>
   )
 }

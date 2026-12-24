@@ -4,6 +4,7 @@ import { countCharacters } from "@/features/attachments/limits"
 import type { Folder } from "@/features/workspace-folder/folder"
 import type { Project } from "@/lib/projects"
 import type { ChatSettings, TaskMode, WireMessage } from "@/lib/types"
+import { messageImages } from "./image-refs"
 import { convertMessages } from "./convert-messages"
 import { quotedText } from "./quoted-text"
 export { fileSegments, quotedText } from "./quoted-text"
@@ -75,7 +76,22 @@ export function contextHistory(messages: readonly ThreadMessage[], settings: Cha
   const confirmed = memories.filter(m => !m.review)
   const custom = messages.at(-1)?.metadata.custom
   const restricted = task || custom?.runOutput === true || custom?.reviewDiff === true
+  const labels = new Map<ThreadMessage, string>()
+  let total = 0
   const history = convertMessages(messages.map((message, index) => {
+    const refs = messageImages(message, total)
+    total += refs.length
+    if (message.role === "assistant" && refs.length) {
+      const content = message.content.map((part, i) => {
+        if (part.type !== "image") return part
+        const ref = refs.find(item => item.imageId === message.id + ":" + i)
+        if (!ref) return part
+        const prompt = ref.meta?.prompt
+        const brief = typeof prompt === "string" && prompt ? "：" + [...prompt].slice(0, 80).join("") : ""
+        return { type: "text" as const, text: "［已生成 " + ref.id + brief + "］" }
+      })
+      return { ...message, content }
+    }
     if (message.role !== "user") return message
     const quote = message.metadata.custom.quote as QuoteInfo | undefined
     // 任务和运行结果续问均不重发旧附件，估算与发送保持一致。
@@ -86,10 +102,12 @@ export function contextHistory(messages: readonly ThreadMessage[], settings: Cha
       return { ...part, text: quotedText(part.text, i === 0 ? quote : undefined) }
     })
     if (quote && content[0]?.type !== "text") content.unshift({ type: "text", text: quotedText("", quote) })
-    return { ...message, attachments, content }
+    const next = { ...message, attachments, content }
+    if (refs.length) labels.set(next, "［用户上传 " + refs.map(ref => ref.id).join("、") + "］")
+    return next
   }), confirmed.length ? {
     ...settings, systemPrompt: [settings.systemPrompt, "关于用户：\n" + confirmed.map(m => "- " + m.text).join("\n")].filter(Boolean).join("\n\n"),
-  } : settings)
+  } : settings, labels)
   if (project && !project.review) {
     if (project.instructions) history.unshift({ role: "system", content: project.instructions })
     if (project.files.length) history.splice(history.findIndex(m => m.role !== "system"), 0, {
