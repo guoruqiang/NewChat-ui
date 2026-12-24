@@ -3,6 +3,7 @@ import { redactCredentials } from "@/runtime/tasks/redact"
 
 export const rasterImage = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/
 export const savedImage = /^data:image\/(png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/
+export const imageLimits = { images: 8, imageRequests: 12, imageParallel: 3 } as const
 export const imageTools = ["generate_image", "edit_image", "generate_images"]
 export const formats: ImageFormat[] = ["png", "jpeg", "webp", "svg", "gif"]
 

@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test"
 import { openComposerMenu } from "./controls"
-import { site, test, waitForSavedReply } from "./mock-api"
+import { site, storage, test, waitForSavedReply } from "./mock-api"
 import { ask, call, calculate, completions, responses, setup, shot, turn, useCompletions } from "./task-fixtures"
 
 const png = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAIAAACDRijCAAAAI0lEQVR4nGNMmHSGgRqAiSqmMIwaRAwYDWzCYDSMCIPBF0YAPQAB3pMZjrIAAAAASUVORK5CYII="
@@ -68,3 +68,63 @@ for (const protocol of ["responses", "chat"] as const) {
     expect(actions).toEqual([])
   })
 }
+
+test("一次五张乱序完成，单张失败、逐张显示、按显示顺序上传多参考图，分别计量", async ({ page }) => {
+  await setup(page, 1280, "light", "")
+  await enable(page)
+  const colors = await page.evaluate(() => Array.from({ length: 5 }, (_, n) => {
+    const canvas = document.createElement("canvas")
+    const pen = canvas.getContext("2d")!
+    pen.fillStyle = ["red", "blue", "green", "yellow", "orange"][n]
+    pen.fillRect(0, 0, canvas.width, canvas.height)
+    return canvas.toDataURL().split(",")[1]
+  }))
+  const prompts = colors.map((_, i) => ({ prompt: "色块" + (i + 1) }))
+  const actions = [[call("generate_images", "many", { images: prompts })], "四张完成",
+    [call("edit_image", "combine", { image_id: "img2", reference_ids: ["img1", "img4"],
+      size: "1536x1024", quality: "medium", background: "opaque", format: "png", prompt: "合成" })], "合成完成"]
+  const bodies: string[] = []
+  await page.route(responses, route => {
+    bodies.push(route.request().postData()!)
+    return route.fulfill(turn("responses", actions.shift()!))
+  })
+  const pending = new Map<string, () => void>()
+  let active = 0, peak = 0
+  await page.route(site.apiBase + "/v1/images/generations", async route => {
+    const { prompt } = route.request().postDataJSON()
+    peak = Math.max(peak, ++active)
+    await new Promise<void>(resolve => { pending.set(prompt, resolve) })
+    active--
+    return prompt === "色块2" ? route.fulfill({ status: 429, json: { error: { message: "请稍后" } } })
+      : route.fulfill({ json: { data: [{ b64_json: colors[Number(prompt.slice(-1)) - 1] }], usage: { output_tokens: 5 } } })
+  })
+  const edits = site.apiBase + "/v1/images/edits"
+  await page.route(edits, route => route.fulfill({ json: { data: [{ b64_json: png }], usage: { output_tokens: 10 } } }))
+  await ask(page, "画五个色块")
+  const pictures = page.getByRole("img", { name: "生成的图像" })
+  await expect.poll(() => pending.size).toBe(3)
+  pending.get("色块3")!()
+  await expect(pictures).toHaveCount(1)
+  await expect.poll(() => pending.size).toBe(4)
+  pending.get("色块2")!()
+  await expect.poll(() => pending.size).toBe(5)
+  for (const [n, count] of [[5, 2], [1, 3], [4, 4]]) {
+    pending.get("色块" + n)!()
+    await expect(pictures).toHaveCount(count)
+  }
+  await expect(page.getByText("四张完成", { exact: true })).toBeVisible()
+  expect(peak).toBe(3)
+  expect(await pictures.evaluateAll(els => els.map(el => el.getAttribute("src")?.split(",")[1]))).toEqual([colors[2], colors[4], colors[0], colors[3]])
+  const output = JSON.parse(JSON.parse(bodies[1]).input.find((item: { type: string }) => item.type === "function_call_output").output)
+  expect(output.ok).toBe(true)
+  expect(JSON.parse(output.output)[1]).toMatchObject({ index: 2, error: expect.stringMatching(/HTTP 429.*请稍后/) })
+  const sent = page.waitForRequest(edits)
+  await ask(page, "以第二张为主，加入第一、四张")
+  const req = await sent
+  const form = await new Response(new Uint8Array(req.postDataBuffer()!), { headers: { "content-type": req.headers()["content-type"] } }).formData()
+  const originals = await Promise.all((form.getAll("image[]") as File[]).map(async file => Buffer.from(await file.arrayBuffer()).toString("base64")))
+  expect(originals).toEqual([colors[4], colors[2], colors[3]])
+  expect(["size", "quality", "background", "output_format"].map(k => form.get(k))).toEqual(["1536x1024", "medium", "opaque", "png"])
+  await expect(page.getByText("合成完成", { exact: true })).toBeVisible()
+  expect((await storage(page, "usage")).filter((u: { model: string }) => u.model === "gpt-image-2.6-flare")).toMatchObject([{ requests: 6, output: 30 }])
+})

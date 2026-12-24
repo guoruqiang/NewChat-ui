@@ -114,6 +114,15 @@ export class Task {
     const deadline = setTimeout(() => this.controller.abort(budgetError()), limits.taskMs)
     const options = {
       ...request, signal: this.signal, enabledTools: state.enabled,
+      imageBudget: state.imageBudget,
+      allowImage: () => this.interaction.allowed("generate_image"),
+      attachmentsOnly: () => state.denied.includes("project"),
+      imageProgress: (callId: string, result?: { index: number; id: string }) => {
+        const call = state.calls.find(c => c.id === callId)
+        if (!call) return
+        if (result) (call.images ??= {})[result.index] = result.id
+        this.changed()
+      },
       imageReply: this.input.temporary ? undefined : { messageId: state.messageId, parentId: state.parentId },
       effort: state.effort, requiredTools: this.input.recovery ? [] : request.requiredTools,
     }

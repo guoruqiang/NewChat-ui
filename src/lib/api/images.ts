@@ -2,9 +2,9 @@ import type { ThreadMessage } from "@assistant-ui/react"
 import { getSession } from "./session"
 import { parseUsage } from "@/features/usage/store"
 import { site } from "@/config/site"
-import { ApiError, type ChatDelta, type ChatRequest, type ImageMeta, type ImageTask } from "@/lib/types"
-import { formats, imageMeta, rasterImage, savedImage } from "@/lib/image-data"
-import { imageAbility, ratios, resolutions, sizeOf } from "@/lib/image-options"
+import { ApiError, type ChatDelta, type ChatRequest, type ImageMeta, type ImageOptions, type ImageTask } from "@/lib/types"
+import { formats, imageMeta, imageTools, rasterImage, savedImage } from "@/lib/image-data"
+import { imageAbility, mergeSize, ratios, resolutions, sizeOf } from "@/lib/image-options"
 import { svgData } from "@/lib/svg"
 import { anySignal, parseUrl } from "@/lib/compat"
 import { emptyResultError, isAbortError, readToolPayload } from "./errors"
@@ -25,7 +25,7 @@ function parameters(model = site?.imageModel ?? "") {
   const ability = imageAbility(model)
   return {
     size: { type: "string", enum: ability.custom
-      ? ["auto", ...ratios.flatMap(ratio => resolutions.slice(0, 2).map(tier => sizeOf(ratio, tier)))] : sizes },
+      ? ["auto", ...ratios.flatMap(ratio => resolutions.map(tier => sizeOf(ratio, tier)))] : sizes },
     quality: { type: "string", enum: ability.extended ? [...qualities, "xhigh", "max"] : qualities },
     background: { type: "string", enum: backgrounds },
     format: { type: "string", enum: formats.slice(0, ability.vector ? 4 : 3), description: "仅当用户要求 SVG、矢量图或指定格式时填写。" },
@@ -46,40 +46,82 @@ const generate = {
   },
 }
 
-export function imageFunctions(refs: Map<string, Reference>, model?: string) {
+const referenceIds = { type: "array", uniqueItems: true, maxItems: 15, items: { type: "string" },
+  description: "其他参考图的编号，按优先顺序填写，不重复主图。" }
+
+export function imageFunctions(refs: Map<string, Reference>, model?: string, agent = false) {
   const fields = parameters(model)
-  const create = { ...generate, parameters: { ...generate.parameters, properties: { ...generate.parameters.properties, ...fields } } }
-  if (!refs.size) return [create]
   const list = Array.from(refs, ([id, ref]) => id + (ref.role === "user" ? "（用户上传）" : "（生成）")).slice(-20)
-  return [create, {
+  const create = {
+    ...generate,
+    description: agent ? "创建一张新图。用户要 SVG 时设 format 为 svg，不要自己写 SVG 代码。多张用 generate_images。修改已有图片用 edit_image。" : generate.description,
+    parameters: { ...generate.parameters, properties: { ...agent ? { prompt } : generate.parameters.properties, ...fields } },
+  }
+  const batch = {
+    name: "generate_images", strict: false,
+    description: "一次提交 2 至 8 张图，每项分别描述完整画面。参考图可填写 reference_ids。只重试明确失败的项目。",
+    parameters: {
+      type: "object", additionalProperties: false, required: ["images"],
+      properties: { ...fields, images: { type: "array", minItems: 2, maxItems: 8, items: {
+        type: "object", additionalProperties: false, required: ["prompt"], properties: { prompt, reference_ids: referenceIds },
+      } } },
+    },
+  }
+  const available = agent ? [create, batch] : [create]
+  if (!refs.size) return available
+  return [...available, {
     name: "edit_image", strict: false,
     description: "仅在用户要求修改现有图片时调用。按先后顺序可选：" + list.join("、") +
       "。用 image_id 指定原图，保留未要求修改的内容及透明背景。仅分析图片时不要调用。成功后简短回应。",
     parameters: {
       type: "object", additionalProperties: false, required: ["prompt", "image_id"],
-      properties: { prompt, ...fields, image_id: { type: "string", ...refs.size > 20 ? { pattern: "^img[1-9][0-9]*$" } : { enum: [...refs.keys()] } } },
+      properties: { prompt, ...fields, reference_ids: referenceIds,
+        image_id: { type: "string", ...refs.size > 20 ? { pattern: "^img[1-9][0-9]*$" } : { enum: [...refs.keys()] } } },
     },
   }]
 }
 
-export function imageTask(call: FunctionCall, refs: Map<string, Reference>, model?: string): ImageTask | undefined {
-  if (call.namespace || (call.name !== generate.name && call.name !== "edit_image")) return
+export function applyImageOptions(task: ImageTask, selected: ImageOptions = {}): ImageTask {
+  const format = selected.format ?? task.format ?? (task.images?.[0]?.startsWith("data:image/svg+xml;") ? "svg" : undefined)
+  return { ...task, format, quality: selected.quality ?? task.quality, size: mergeSize(task.size, selected),
+    background: format === "jpeg" && task.background === "transparent" ? undefined : task.background }
+}
+
+export function imageTasks(call: FunctionCall, refs: Map<string, Reference>, options: ChatRequest): ImageTask[] | undefined {
+  if (call.namespace || !imageTools.includes(call.name ?? "")) return
   const invalid = new ApiError("server", "图像参数或图片编号无效，请重新指定图片和要求。")
   let args
   try { args = JSON.parse(call.arguments ?? "") } catch { throw invalid }
-  if (typeof args?.prompt !== "string" || !args.prompt.trim()) throw invalid
-  const { prompt, size, quality, background, format, count = 1 } = args
-  const fields = parameters(model)
+  if (!args || typeof args !== "object" || Array.isArray(args)) throw invalid
+  const { size, quality, background, format, count = 1 } = args
+  const fields = parameters(options.imageModel)
   if (Object.entries(fields).some(([key, field]) => args[key] !== undefined &&
-    !(field.enum as string[]).includes(args[key])) || format === "jpeg" && background === "transparent") throw invalid
+    !(field.enum as string[]).includes(args[key])) || format === "jpeg" && background === "transparent" && !options.imageOptions?.format) throw invalid
   const extra = Object.keys(args).filter(k => k !== "prompt" && !Object.hasOwn(fields, k))
-  if (call.name === "edit_image") {
-    const ref = refs.get(args.image_id)
-    if (!ref || extra.some(k => k !== "image_id")) throw invalid
-    return { prompt, images: [ref.image], refs: [args.image_id], size, quality, background, format }
+  function item(text: unknown, additional: unknown = [], primary?: unknown) {
+    if (typeof text !== "string" || !text.trim() || !Array.isArray(additional) || additional.length > 15) throw invalid
+    const ids = primary === undefined ? additional : [primary, ...additional]
+    if (new Set(ids).size !== ids.length || ids.some(id => typeof id !== "string" || !refs.has(id))) throw invalid
+    const images = ids.map(id => refs.get(id)!.image)
+    const task = images.length
+      ? { prompt: text, images, refs: ids, size, quality, background, format }
+      : { prompt: text, size: size ?? "auto", quality: quality ?? "auto", background, count, format }
+    return applyImageOptions(task, options.imageOptions)
   }
-  if (extra.some(k => k !== "count") || !Number.isInteger(count) || count < 1 || count > 4) throw invalid
-  return { prompt, size: size ?? "auto", quality: quality ?? "auto", background, count, format }
+  if (call.name === "generate_images") {
+    if (!options.imageAgent || args.prompt !== undefined || extra.some(k => k !== "images") ||
+      !Array.isArray(args.images) || args.images.length < 2 || args.images.length > 8) throw invalid
+    return args.images.map((image: Record<string, unknown>) => {
+      if (!image || Object.keys(image).some(k => k !== "prompt" && k !== "reference_ids")) throw invalid
+      return item(image.prompt, image.reference_ids)
+    })
+  }
+  if (call.name === "edit_image") {
+    if (!args.image_id || extra.some(k => k !== "image_id" && k !== "reference_ids")) throw invalid
+    return [item(args.prompt, args.reference_ids, args.image_id)]
+  }
+  if (extra.some(k => k !== "count" || options.imageAgent) || !Number.isInteger(count) || count < 1 || count > 4) throw invalid
+  return [item(args.prompt)]
 }
 
 // 图片的 id 可空，消息号和该消息内的位置能区分同名图片，也能在分支变更后撤销选择。

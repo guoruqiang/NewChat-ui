@@ -97,6 +97,8 @@ export type ImageTask = Omit<ImageMeta, "model"> & {
   count?: number
 }
 
+export type ImageBudget = { requests: number; images: number; created: number }
+
 export interface ChatRequest {
   /** 仅任务运行传入，不参与协议序列化。 */
   task?: import("./api/tools").TaskDriver
@@ -116,11 +118,15 @@ export interface ChatRequest {
   imageTask?: ImageTask
   imageOptions?: ImageOptions
   imageAgent?: boolean
+  imageBudget?: ImageBudget
+  imageProgress?(callId: string, result?: { index: number; id: string }): void
+  allowImage?(): boolean
+  attachmentsOnly?(): boolean
   viewImages?: boolean
   imageTarget?: string
   imageReply?: { parentId: string; messageId: string }
   imageTotal?: number
-  editableImages?: readonly { id?: string; image: string; role: "user" | "assistant" }[]
+  editableImages?: readonly { id?: string; current?: boolean; image: string; role: "user" | "assistant" }[]
   /** 渠道没有独立搜索接口时，直接用对话接口自带的搜索。 */
   builtinSearch?: boolean
   /** 本次提问发现独立搜索接口不可用，通知界面记住。 */

@@ -116,7 +116,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
         imageModel: getImageModel(),
         builtinSearch,
         onSearchMode: mode.setValue,
-        editableImages: refs, imageTotal: refs?.length, imageAgent: preset === "image",
+        editableImages: refs?.map(ref => ({ ...ref, current: ref.imageId.startsWith(messages.at(-1)?.id + ":") })), imageTotal: refs?.length, imageAgent: preset === "image",
         imageTarget: recovery?.state.imageTarget, imageOptions: recovery?.state.imageOptions,
         viewImages: preset === "image" && supportsImages(model),
         requiredTools: required,

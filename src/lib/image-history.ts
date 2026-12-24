@@ -16,6 +16,12 @@ function completeCall(content: ThreadAssistantMessagePart[], job: ImageJob, numb
   if (state.readOnly || state.threadId !== job.threadId || state.messageId !== job.messageId) return
   const call = state.calls.find(c => c.id === job.callId)
   if (!call) return
+  const done = call.images?.[job.index ?? 0]
+  if (state.imageBudget && !done) {
+    state.imageBudget.images++
+    if (call.name !== "edit_image") state.imageBudget.created++
+    state.imageBudget.requests = Math.max(state.imageBudget.requests, state.imageBudget.images)
+  }
   call.phase = "completed"
   call.ended = Date.now()
   const label = "img" + number

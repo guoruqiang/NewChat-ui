@@ -41,6 +41,7 @@ export class Checkpoint {
   private dirty = false
   private closed = false
   private lastEvent = -1
+  private imageRequests = 0
   private lastAgents = ""
   private readonly flush = () => this.save()
 
@@ -56,7 +57,9 @@ export class Checkpoint {
   update() {
     const state = this.task.state
     const agents = state.agents.map(a => a.phase + a.calls.filter(c => c.ended).length).join()
-    if (this.lastEvent !== state.events.length || this.lastAgents !== agents) {
+    const requests = state.imageBudget?.requests ?? 0
+    if (this.lastEvent !== state.events.length || this.lastAgents !== agents || this.imageRequests !== requests) {
+      this.imageRequests = requests
       this.lastEvent = state.events.length
       this.lastAgents = agents
       this.save()
