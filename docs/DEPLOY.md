@@ -105,6 +105,7 @@ docker compose ps
 | `quotaDisplayType` | `USD` | 可选 `USD` 或 `CNY` |
 | `usdExchangeRate` | `1` | 以人民币显示时采用的换算率 |
 | `cleanupLegacyWorker` | `false` | 仅在确认需注销本站旧版 `/serviceWorker.js` 注册时开启 |
+| `svgModel` | 空 | 渠道要求指定 SVG 编写模型时填写，Docker 对应 CHAT_SVG_MODEL。留空时省略 svg 参数。按第四版核对记录，JSON 转发此字段需 New API v1.0.0-rc.49 或以上。图像请求的代理超时应至少为 10 分钟。 |
 | `imageModel` | `gpt-image-2.6-flare` | 图像生成和编辑共用的模型 ID，Docker 可用 `CHAT_IMAGE_MODEL` 覆盖 |
 | `pdfModels` | `[]` | 预留的 PDF 直读模型 ID 数组。当前两种对话接口均隐藏直读开关。Docker 变量 `CHAT_PDF_MODELS` 用英文逗号分隔 |
 | `maxPdfMB` | `10` | 单份 PDF 直读的大小上限，正数，单位 MB。Docker 变量为 `CHAT_MAX_PDF_MB` |

@@ -77,7 +77,7 @@ for (const width of [1280, 390]) test.describe("联调矩阵 " + width, () => {
       await expect(page.getByText(en ? "Where should we begin?" : "我们从哪里开始？", { exact: true })).toBeVisible()
       await expect(page.locator("[data-slot=run-activity], [data-slot=artifact-card]")).toHaveCount(0)
       await shot(page, path("home"))
-      expect(api.requests.filter(p => /\/en-.*\.js/.test(p))).toHaveLength(en ? 1 : 0)
+      expect(api.requests.filter(p => /\/en-(?!more-).*\.js/.test(p))).toHaveLength(en ? 1 : 0)
       expect(api.requests.filter(p => feature.test(p) || office.test(p))).toEqual([])
       expect(main).toHaveLength(0)
       await button(page, en ? "Add files or change chat settings" : "添加附件或设置对话").click()

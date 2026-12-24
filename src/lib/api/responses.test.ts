@@ -94,7 +94,8 @@ test("非流式返回的图像只接受本地内容，未实际联网时给出�
   const generate = async () => Response.json({ data: [{ b64_json: png }] })
   const result = streamResponses({ ...question(), tool: "image_generation" }, post, undefined, { generate, edit: vi.fn() })
   expect((await result.next()).value).toEqual({ drawing: true })
-  expect((await result.next()).value).toEqual({ drawing: false, image: "data:image/png;base64," + png })
+  expect((await result.next()).value).toEqual({ drawing: false, image: "data:image/png;base64," + png,
+    imageMeta: expect.objectContaining({ prompt: "圆点", size: "auto" }) })
   const reader = streamResponses({ ...question(), tool: "web_search" }, async () => new Response(sse([completed(final)])))
   await reader.next()
   await expect(reader.next()).rejects.toThrow(/无法确认已联网/)

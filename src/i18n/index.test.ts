@@ -1,7 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest"
-import en from "./en"
+import base from "./en"
+import moreEnglish from "./en-more"
 import { zhCN } from "./zh-CN"
 import { formatPhrase, getLanguage, initLanguage, setLanguage, translate } from "."
+
+const en = { ...base, ...moreEnglish }
 
 afterEach(async () => {
   vi.restoreAllMocks()

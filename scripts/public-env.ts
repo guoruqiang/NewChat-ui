@@ -10,6 +10,7 @@ const texts = {
   CHAT_APP_URL: "appUrl",
   CHAT_DEFAULT_MODEL: "defaultModel",
   CHAT_QUOTA_DISPLAY_TYPE: "quotaDisplayType",
+  CHAT_SVG_MODEL: "svgModel",
   CHAT_IMAGE_MODEL: "imageModel",
 }
 const numbers = {

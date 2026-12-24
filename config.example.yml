@@ -34,6 +34,8 @@ appUrl: ""
 # Use YAML lists for model IDs, e.g. ["model-a", "model-b"].
 defaultModel: ""
 visionModels: []
+# 仅渠道要求指定 SVG 编写模型时填写
+svgModel: ""
 imageModel: "gpt-image-2.6-flare"
 pdfModels: []
 

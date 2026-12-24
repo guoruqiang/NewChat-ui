@@ -15,6 +15,8 @@ export function notice(text: string) {
 
 export function activity(text: string) {
   if (getLanguage() !== "en") return text
+  const format = /^渠道返回了 (\w+)，未返回 (\w+)。$/.exec(text)
+  if (format) return t("渠道返回了 {actual}，未返回 {requested}。", { actual: format[1], requested: format[2] })
   const count = /^字数统计 · 共 (\d+) 个字符，去除空白后 (\d+) 个字符$/.exec(text)
   if (count) return t("字数统计") + " · " + t("共 {total} 个字符，去除空白后 {plain} 个字符", { total: count[1], plain: count[2] })
   if (text.startsWith("计算器 · ")) return t("计算器") + text.slice(3)

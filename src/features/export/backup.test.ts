@@ -361,3 +361,20 @@ test("成果和附件的文件名命中凭据规则时隐藏名称、保留扩�
   await importConversations(account, saved)
   expect((await createChatStorage(account).list()).threads).toHaveLength(2)
 })
+
+test("SVG 备份往返保留清理后的画面和生成参数，不恢复中继编号或任意字段", async () => {
+  const unsafe = '<svg xmlns="http://www.w3.org/2000/svg"><script>bad</script><path d="M0 0"/></svg>'
+  const part = { type: "image", image: "data:image/svg+xml;base64," + btoa(unsafe), providerMetadata: {
+    newchat: { model: "art", prompt: "花 sk-abc123", format: "svg", refs: ["img1"], job: "old-id", other: "bad" },
+  } }
+  const data = JSON.stringify({ format: "new-api-chat/1", conversations: [{ ...conversation, messages: [
+    conversation.messages[0], { parentId: "q", message: { ...answer, id: "a", content: [part] } },
+  ] }] })
+  await importConversations("svg-1", data)
+  const backup = await exportConversations("svg-1")
+  const restored = JSON.parse(backup).conversations[0].messages[1].message.content[0]
+  expect(atob(restored.image.split(",")[1])).not.toContain("bad")
+  expect(restored.providerMetadata.newchat).toEqual({ model: "art", prompt: "花 [已隐藏]", format: "svg", refs: ["img1"] })
+  await importConversations("svg-2", backup)
+  expect(JSON.parse(await exportConversations("svg-2")).conversations[0].messages[1].message.content[0]).toEqual(restored)
+})

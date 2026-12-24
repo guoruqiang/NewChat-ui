@@ -147,6 +147,7 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
   let builtin = !chat && !!options.builtinSearch
   let fallback: string | undefined
   let imageUnavailable = false
+  let imageFailures = 0
   let generated = 0
   let imageLimit: number | undefined
   const refs = new Map((options.editableImages ?? []).map((ref, i) => ["img" + (i + 1), ref]))
@@ -170,7 +171,7 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
     // 搜索回退可能多占一轮。在最后一个工具轮一并提供剩下的必用组，仍逐项检查是否完成。
     const combine = round === maxRounds - 1 && required === "local" && pending.has("image_generation")
     const image = (!required || required === "image_generation" || combine) && enabled.has("image_generation") && !imageUnavailable
-    const functions = [...(web ? [webRun] : []), ...local, ...(image ? imageFunctions(refs) : [])]
+    const functions = [...(web ? [webRun] : []), ...local, ...(image ? imageFunctions(refs, options.imageModel) : [])]
     return { required, web, hosted, functions }
   }
 
@@ -267,7 +268,7 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
   function prepare(call: FunctionCall) {
     if (typeof call.arguments !== "string") throw new ApiError("server", "工具参数无效，请用 JSON 字符串传入参数。")
     if (isWebRun(call)) return { search: searchArguments(call.arguments) }
-    const draw = imageTask(call, refs)
+    const draw = imageTask(call, refs, options.imageModel)
     if (draw) return { draw }
     return { label: call.name === "calculate" ? "计算器" : "字数统计", output: localOutput(call) }
   }
@@ -318,7 +319,7 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
   async function* invoke(task: ReturnType<typeof prepare>, id: string): AsyncGenerator<ChatDelta, string> {
     if (task.draw) {
       pending.delete("image_generation")
-      if (!task.draw.image) {
+      if (!task.draw.images) {
         // count 是用户本问要求的总数。每个调用只出一张，编辑不占生图名额。
         imageLimit ??= task.draw.count ?? 1
         if (generated >= imageLimit) return generated === 1 ? "本次已生成一张" : "本次已生成 " + generated + " 张"
@@ -338,9 +339,10 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
           } else {
             imageId = "临时图片" + (++previews) + "（仅可预览，未保存到本机）"
           }
+          imageFailures = 0
           hasImage = true
-          if (!task.draw.image) generated++
-          const remaining = task.draw.image ? 0 : (imageLimit ?? 1) - generated
+          if (!task.draw.images) generated++
+          const remaining = task.draw.images ? 0 : (imageLimit ?? 1) - generated
           successful.add(id)
           output = "已生成 " + imageId + (remaining
             ? "。还可生成 " + remaining + " 张，请按用户要求每张分别调用，使用不同编号。"
@@ -348,9 +350,10 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
           yield { drawing: false, ...result }
         } catch (error) {
           if (isAbortError(error) || options.signal.aborted || error instanceof ApiError && error.kind === "auth") throw error
-          imageUnavailable = true
+          imageUnavailable = ++imageFailures >= 2 || error instanceof ApiError &&
+            (error.kind === "quota" || error.kind === "model" || error.status === 404 || error.status === 405)
           const detail = failure(error)
-          output += "原因：" + detail
+          output = imageUnavailable ? output + "原因：" + detail : "这一张未生成。原因：" + detail + "。可调整提示词后重试一次，或向用户说明。"
           yield { drawing: false, activity: "图像生成不可用：" + detail }
         }
       }

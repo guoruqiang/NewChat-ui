@@ -203,7 +203,7 @@ for (const status of [403, 503]) {
     await expect(page.getByText("正在生成图像")).toHaveCount(0)
     const body = requests[1].postDataJSON()
     expect(body.input.at(-1).output).toContain("HTTP " + status)
-    expect(body.tools).not.toContainEqual(expect.objectContaining({ name: "generate_image" }))
+    expect(body.tools.some((tool: { name: string }) => tool.name === "generate_image")).toBe(status === 503)
     expect(requests[1].postData()).not.toContain("渠道内部信息")
   })
 }
@@ -429,3 +429,25 @@ for (const protocol of ["responses", "chat"] as const) {
     ])
   })
 }
+
+test("普通聊天按要求生成 SVG，清理后可下载、刷新并查看", async ({ page }) => {
+  await conversation(page, { ...draw, arguments: JSON.stringify({ prompt: "蓝色圆", format: "svg" }) }, answer("矢量图完成"))
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><script>bad()</script><circle fill="blue" cx="32" cy="32" r="25"/><text>图</text></svg>'
+  await page.route(generations, route => route.fulfill({ json: { data: [{ b64_json: Buffer.from(svg).toString("base64") }] } }))
+  await start(page)
+  const sent = page.waitForRequest(generations)
+  await ask(page, "生成 SVG")
+  expect((await sent).postDataJSON()).toMatchObject({ n: 1, output_format: "svg" })
+  const image = page.getByRole("img", { name: "生成的图像" })
+  await expect(image).toBeVisible()
+  const src = await image.getAttribute("src")
+  expect(src).toMatch(/^data:image\/svg\+xml;base64,/)
+  expect(Buffer.from(src!.split(",")[1], "base64").toString()).not.toContain("bad")
+  const file = page.waitForEvent("download")
+  await page.getByRole("button", { name: "下载图片" }).click()
+  expect((await file).suggestedFilename()).toMatch(/\.svg$/)
+  await waitForSavedReply(page, "矢量图完成")
+  await page.reload()
+  await page.getByRole("navigation", { name: "对话列表" }).getByRole("button", { name: "生成 SVG" }).click()
+  await expect(image).toHaveAttribute("src", src!)
+})

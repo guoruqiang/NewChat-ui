@@ -35,11 +35,14 @@ const endpoints = new Set(["models", "responses", "chat/completions", "alpha/sea
 let key
 let base
 let halted = false
+let imageModel, svgModel
 
 function configure() {
   process.chdir(root)
   const { overrides, apiKey } = readDevConfig(root)
   base = typeof overrides.apiBase === "string" ? overrides.apiBase.trim() : ""
+  imageModel = String(overrides.imageModel || "gpt-image-2.6-flare").trim()
+  svgModel = String(overrides.svgModel || "").trim()
   key = apiKey
   if (!base || !key) {
     console.log("未配置探查密钥")
@@ -95,7 +98,7 @@ function reserve(id, endpoint, body) {
   const entries = ledger()
   const number = entries.length + 1
   if (!endpoints.has(endpoint) || number > 40 || entries.some(entry => entry.id === id)) throw new Error()
-  if (action !== "retest" && (number > 31 || entries.some(entry => entry.id.startsWith("T.")))) throw new Error()
+  if (action !== "retest" && action !== "svg" && (number > 31 || entries.some(entry => entry.id.startsWith("T.")))) throw new Error()
   if (["responses", "chat/completions"].includes(endpoint) && body?.max_output_tokens !== 300) throw new Error()
   if (endpoint === "images/generations" && (body.n !== 1 || body.quality !== "low")) throw new Error()
   const prefix = String(number).padStart(2, "0")
@@ -311,7 +314,7 @@ async function send(id, endpoint, body) {
   try {
     response = await nativeFetch(base + "/v1/" + endpoint, {
       method: body ? "POST" : "GET", headers, body: payload, redirect: "manual",
-      signal: AbortSignal.timeout(180_000),
+      signal: AbortSignal.timeout(action === "svg" ? 600_000 : 180_000),
     })
     const raw = await response.text()
     result = await describe(endpoint, response, raw)
@@ -323,7 +326,11 @@ async function send(id, endpoint, body) {
   }
   const status = response?.status ?? null
   save(prefix + "-response.json", { status, ...result.summary })
-  console.log(prefix, clean(id), status ?? "未收到状态码", result.summary.error ? "含错误" : "")
+  if (action === "svg") {
+    const data = result.data?.data?.[0]?.b64_json
+    const svg = typeof data === "string" && /^\s*<(svg\b|\?xml\b)/.test(Buffer.from(data, "base64").toString("utf8", 0, 256))
+    console.log(clean(id), status ?? "未收到状态码", svg ? "SVG" : "没有 SVG", clean(result.summary.error?.message ?? "").slice(0, 300))
+  } else console.log(prefix, clean(id), status ?? "未收到状态码", result.summary.error ? "含错误" : "")
   if (!status || status === 401 || status === 429 || result.summary.failed ||
       /quota|duplicate_request_blocked/.test(result.summary.error?.code)) {
     halted = true
@@ -588,16 +595,41 @@ async function acceptance() {
   }
 }
 
+// SVG 验收限两次。只在内存清理和栅格化，不下载临时链接。
+async function checkSvg() {
+  const { JSDOM } = await import("jsdom")
+  const { createCanvas, loadImage } = await import("@napi-rs/canvas")
+  const { window } = new JSDOM()
+  Object.assign(globalThis, { DOMParser: window.DOMParser, XMLSerializer: window.XMLSerializer })
+  const { svgData } = await import("../src/lib/svg.ts")
+  const spec = { model: imageModel, quality: "low", output_format: "svg" }
+  const first = await send("S.generate", "images/generations", { ...spec, prompt: "白底蓝色圆形图标", n: 1,
+    ...svgModel && { svg: { model: svgModel } } })
+  const svg = first.data?.data?.[0]?.b64_json
+  if (!svg || first.summary.error) return
+  const safe = svgData(svg, key)
+  const bitmap = await loadImage(Buffer.from(safe.split(",")[1], "base64"))
+  const canvas = createCanvas(1024, 1024)
+  canvas.getContext("2d").drawImage(bitmap, 0, 0, 1024, 1024)
+  const body = new FormData()
+  for (const [name, value] of Object.entries(spec)) body.append(name, value)
+  if (svgModel) body.append("svg[model]", svgModel)
+  body.append("prompt", "把圆形改为绿色")
+  body.append("image", new Blob([canvas.toBuffer("image/png")], { type: "image/png" }), "icon.png")
+  await send("S.edit", "images/edits", body)
+}
+
 async function main() {
   if (action === "status") {
     const count = ledger().length
     return console.log("全任务已登记", count, "/ 40，剩余", 40 - count)
   }
   if (action === "pdf-check") return console.log("已离线校验 PDF 页数和各页内容", (await pdfFixture()).pages)
-  if (!["models", "matrix", "tools", "protocol", "baseline", "retest"].includes(action)) {
-    return console.log("node scripts/probe.mjs models | matrix | tools | protocol | baseline | retest | status | pdf-check")
+  if (!["models", "matrix", "tools", "protocol", "baseline", "retest", "svg"].includes(action)) {
+    return console.log("node scripts/probe.mjs models | matrix | tools | protocol | baseline | retest | svg | status | pdf-check")
   }
   if (!configure()) return
+  if (action === "svg") return checkSvg()
   if (action === "models") return send("P1", "models")
   if (action === "matrix") return matrix()
   if (action === "tools") return toolProbe()

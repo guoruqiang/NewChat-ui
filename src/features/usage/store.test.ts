@@ -97,7 +97,7 @@ test("遮罩编辑按实际图像模型统计一次，失败也计请求，不�
   const session = await login("sk-mask-usage")
   const req: ChatRequest = {
     threadId: "图片对话", model: "聊天模型", imageModel: "绘图模型", signal: new AbortController().signal, messages: [],
-    imageEdit: { image: "data:image/png;base64,AA==", prompt: "替换天空", mask: new Blob(["x"], { type: "image/png" }) },
+    imageTask: { images: ["data:image/png;base64,AA=="], prompt: "替换天空", mask: new Blob(["x"], { type: "image/png" }) },
   }
   const calls = mockTurns("responses", Response.json({ data: [{ b64_json: png }] }),
     Response.json({ error: { message: "拒绝编辑" } }, { status: 422 }),
@@ -109,4 +109,21 @@ test("遮罩编辑按实际图像模型统计一次，失败也计请求，不�
   expect(await readUsage(session.accountId)).toMatchObject([{ model: "绘图模型", requests: 2, input: 0, output: 0 }])
   expect(await send(req)).toEqual([{ input: 7, output: 11, reasoning: 0 }])
   expect(await readUsage(session.accountId)).toMatchObject([{ model: "绘图模型", requests: 3, input: 7, output: 11 }])
+})
+
+test("交错完成的图像请求分开结算，SVG 编写模型统计用量但不多记请求", async () => {
+  const session = await login("sk-usage-image-parallel")
+  const request: ChatRequest = { model: "chat", imageModel: "paint", imageTask: { prompt: "画" },
+    threadId: "job", messages: [], signal: new AbortController().signal }
+  let i = 0
+  vi.stubGlobal("fetch", async () => {
+    const input = ++i
+    if (input === 1) await new Promise(resolve => setTimeout(resolve, 10))
+    return Response.json({ data: [{ b64_json: png }], usage: { input_tokens: input },
+      svg_usage: { model: "svg", output_tokens: 5 } })
+  })
+  await Promise.all([send(request), send(request)])
+  expect(await readUsage(session.accountId)).toMatchObject([
+    { model: "paint", requests: 2, input: 3 }, { model: "svg", requests: 0, output: 10 },
+  ])
 })

@@ -6,7 +6,7 @@ import { checkInitialScripts, checkLazyModules } from "./verify-build.ts"
 const required = [
   ...["katex", "shiki", "react-shiki", "beautiful-mermaid", "pdfjs-dist", "mammoth", "jszip", "parse5"]
     .map(lib => `D:/app/node_modules/${lib}/dist/browser.js`),
-  "D:/app/src/i18n/en.ts", "D:/app/src/runtime/tasks/engine.ts", "D:/app/src/features/artifacts/workspace.tsx",
+  "D:/app/src/i18n/en.ts", "D:/app/src/i18n/en-more.ts", "D:/app/src/runtime/tasks/engine.ts", "D:/app/src/features/artifacts/workspace.tsx",
   "D:/app/src/features/artifacts/code/review.tsx", "D:/app/src/features/artifacts/code/preview.ts",
   "D:/app/src/features/search/index.ts", "D:/app/src/lib/memories.ts", "D:/app/src/features/memory/store.ts",
   "D:/app/src/features/memory/settings.tsx", "D:/app/src/components/assistant-ui/elements/chart-block.tsx",

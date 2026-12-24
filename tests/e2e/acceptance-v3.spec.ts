@@ -1,10 +1,13 @@
 import { expect, type Page } from "@playwright/test"
-import en from "../../src/i18n/en"
+import base from "../../src/i18n/en"
+import moreEnglish from "../../src/i18n/en-more"
 import type { Phrase } from "../../src/i18n/zh-CN"
 import { button, directory, download, proposed, selectAnswer, writeFile } from "./artifact-fixtures"
 import { openComposerMenu, selectCategory } from "./controls"
 import { site, storage, test, waitForSavedReply } from "./mock-api"
 import { ask, calculate, call, completions, join, latch, plan, question, responses, setup, shot, spawn, turn } from "./task-fixtures"
+
+const en = { ...base, ...moreEnglish }
 
 test.describe.configure({ mode: "parallel" })
 

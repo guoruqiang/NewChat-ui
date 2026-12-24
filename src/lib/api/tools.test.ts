@@ -747,7 +747,8 @@ test.each(callLinks)("Responses 同一调用 %j 的多个完成事件互相矛�
       const post = vi.fn().mockResolvedValueOnce(new Response(sse(events))).mockResolvedValueOnce(responses(answer))
       const generate = vi.fn(async (_body: object) => Response.json({ data: [{ b64_json: png }] }))
       await collect(streamResponses(options(), post, vi.fn(), { generate, edit: vi.fn() }))
-      expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: "落日" }))
+      expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: "落日" }),
+        expect.any(AbortSignal), expect.objectContaining({ prompt: "落日" }))
       const input = post.mock.calls[1][0].input
       expect(input[1]).toMatchObject({ call_id: "d", arguments: "{}" })
       expect(input.slice(-3)).toMatchObject([

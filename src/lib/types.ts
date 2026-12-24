@@ -75,6 +75,25 @@ export interface WireMessage {
 
 export type TaskMode = "work" | "code"
 
+export type Preset = "research" | "image"
+export type ImageFormat = "png" | "jpeg" | "webp" | "svg" | "gif"
+/** 用户在面板里选定的值。没有的字段表示自动。 */
+export type ImageOptions = {
+  format?: ImageFormat; ratio?: string; resolution?: string; quality?: string; count?: number; frameCount?: number; frameDuration?: number
+}
+/** 随图片保存，供改图、重新生成和重试使用。refs 是本分支的图片编号。 */
+export type ImageMeta = {
+  prompt: string; model: string; format?: ImageFormat; size?: string; quality?: string; background?: string; refs?: string[]
+  frameCount?: number; frameDuration?: number; job?: string
+}
+
+export type ImageTask = Omit<ImageMeta, "model"> & {
+  model?: string
+  images?: string[]
+  mask?: Blob
+  count?: number
+}
+
 export interface ChatRequest {
   /** 仅任务运行传入，不参与协议序列化。 */
   task?: import("./api/tools").TaskDriver
@@ -91,7 +110,8 @@ export interface ChatRequest {
   searchId?: string
   searchInput?: readonly { role: "user" | "assistant"; text: string }[]
   imageModel?: string
-  imageEdit?: { image: string; mask: Blob; prompt: string }
+  imageTask?: ImageTask
+  imageOptions?: ImageOptions
   editableImages?: readonly { image: string; role: "user" | "assistant" }[]
   /** 渠道没有独立搜索接口时，直接用对话接口自带的搜索。 */
   builtinSearch?: boolean
@@ -104,6 +124,7 @@ export interface ChatDelta {
   text?: string
   reasoning?: string
   image?: string
+  imageMeta?: ImageMeta
   source?: { url: string; title: string }
   activity?: string
   searching?: string

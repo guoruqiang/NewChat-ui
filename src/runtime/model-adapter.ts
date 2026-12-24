@@ -1,3 +1,4 @@
+import { picturePart, savedImage } from "@/lib/image-data"
 import { parseUsage, recordUsage } from "@/features/usage/store"
 import { onHistoryRemoval } from "@/lib/storage"
 import { report } from "@/features/attention/store"
@@ -50,7 +51,7 @@ function editableImages(messages: readonly ThreadMessage[]) {
       return file.content
     }) ?? []
     for (const part of [...message.content, ...attachments]) {
-      if (part.type === "image" && /^data:image\/(png|jpeg|webp);base64,/.test(part.image)) {
+      if (part.type === "image" && savedImage.test(part.image)) {
         images.push({ role: message.role, image: part.image })
       }
     }
@@ -93,14 +94,14 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       if (required.some(tool => !enabled[tool])) throw new ApiError("server", "当前模型未启用该工具，请切换模型或关闭工具。")
       const grant = takeRevision(runConfig)
       const revision = grant?.revision
-      let imageEdit: ChatRequest["imageEdit"]
+      let imageEdit: ChatRequest["imageTask"]
       if (grant?.imageEdit || runConfig.custom?.imageEdit) {
         const { branchImage } = await import("@/lib/api/images")
         const image = grant?.imageEdit && branchImage(messages, grant.imageEdit.imageId)
         const part = messages.at(-1)?.content[0]
         if (!grant?.imageEdit || !image || part?.type !== "text" || !enabled.image_generation)
           throw new ApiError("server", "请回到图片预览重新框选区域。")
-        imageEdit = { image, mask: grant.imageEdit.mask, prompt: part.text }
+        imageEdit = { images: [image], mask: grant.imageEdit.mask, prompt: part.text }
       }
       const selectedMode = taskMode(preset ? "work" : runConfig.custom?.mode)
       if (preset && !selectedMode) throw new ApiError("server", "当前模型未启用该工具，请切换模型或关闭工具。")
@@ -126,7 +127,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       const request: ChatRequest = {
         model,
         protocol: enabled.protocol,
-        imageEdit, enabledTools: isolated ? [] : enabled.enabledTools,
+        imageTask: imageEdit, enabledTools: isolated ? [] : enabled.enabledTools,
         imageModel: getImageModel(),
         builtinSearch,
         onSearchMode: mode.setValue,
@@ -182,7 +183,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
           if (!preview) extra.push({ type: "data", name: "activity", data: previewNotice })
           preview = true
         }
-        if (delta.image) extra.push({ type: "image", image: delta.image, filename: "生成的图像" })
+        if (delta.image) extra.push(picturePart(delta.image, delta.imageMeta))
         if (delta.activity) extra.push({ type: "data", name: "activity", data: delta.activity })
         // 每次传累计内容，收到正文前保留思考块的生成状态。
         const content: ThreadAssistantMessagePart[] = [

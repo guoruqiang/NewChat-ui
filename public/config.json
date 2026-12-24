@@ -39,6 +39,7 @@
   "quotaDisplayType": "USD",
   "usdExchangeRate": 1,
   "cleanupLegacyWorker": false,
+  "svgModel": "",
   "imageModel": "gpt-image-2.6-flare",
   "pdfModels": [],
   "maxPdfMB": 10,

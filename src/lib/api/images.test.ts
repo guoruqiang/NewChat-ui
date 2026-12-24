@@ -44,10 +44,10 @@ test("直接执行图像工具也按当前权限检查，无需先生成请求�
   const tools = createToolRun(options({ tool: "image_generation" }), undefined, { generate, edit: editImage })
   const run = tools.execute([draw], 1)
   expect((await run.next()).value).toEqual({ drawing: true })
-  expect((await run.next()).value).toEqual({ drawing: false, image })
+  expect((await run.next()).value).toEqual({ drawing: false, image, imageMeta: expect.objectContaining({ model: "paint", prompt: expect.any(String) }) })
   expect(await run.next()).toMatchObject({ done: true, value: [{ call_id: "draw", output: expect.stringContaining("已生成 img1") }] })
   tools.finish()
-  expect(await collect(tools.execute([edit], 2))).toEqual([{ drawing: true }, { drawing: false, image }])
+  expect(await collect(tools.execute([edit], 2))).toEqual([{ drawing: true }, { drawing: false, image, imageMeta: expect.objectContaining({ model: "paint", prompt: expect.any(String) }) }])
   expect(generate).toHaveBeenCalledOnce()
   expect(editImage).toHaveBeenCalledOnce()
 })
@@ -147,7 +147,7 @@ test("必用改图的编号无效时先交回错误，沿用调用编号纠正�
   const endpoints = { generate: vi.fn(), edit: vi.fn(async () => Response.json({ data: [{ b64_json: png }] })) }
   const input = options({ tool: "image_generation", editableImages: [{ role: "user", image }] })
   const chunks = await collect(streamResponses(input, post, undefined, endpoints))
-  expect(chunks).toEqual([{ drawing: true }, { drawing: false, image }, { text: "继续回答" }])
+  expect(chunks).toEqual([{ drawing: true }, { drawing: false, image, imageMeta: expect.objectContaining({ model: "paint", prompt: expect.any(String) }) }, { text: "继续回答" }])
   expect(endpoints.generate).not.toHaveBeenCalled()
   expect(endpoints.edit).toHaveBeenCalledOnce()
   expect(post.mock.calls[1][0].tool_choice).toBe("required")
@@ -178,8 +178,8 @@ test("本问先生成后编辑，编辑接口收到文件，续答只收到编�
   const success = async () => Response.json({ data: [{ b64_json: png }] })
   const endpoints = { generate: vi.fn(success), edit: vi.fn((_body: object) => success()) }
   const result = await collect(streamResponses(options({ tool: "image_generation" }), post, undefined, endpoints))
-  expect(result).toEqual([{ drawing: true }, { drawing: false, image },
-    { drawing: true }, { drawing: false, image }, { text: "继续回答" }])
+  expect(result).toEqual([{ drawing: true }, { drawing: false, image, imageMeta: expect.objectContaining({ model: "paint", prompt: expect.any(String) }) },
+    { drawing: true }, { drawing: false, image, imageMeta: expect.objectContaining({ model: "paint", prompt: expect.any(String) }) }, { text: "继续回答" }])
   const form = endpoints.edit.mock.calls[0][0] as FormData
   expect(form.get("model")).toBe("paint")
   expect(form.get("prompt")).toBe("改蓝天")
@@ -208,7 +208,8 @@ test("兼容接口的编辑失败不重传附件，不重复计费，保留本�
     .toEqual(["generate_image", "edit_image"])
   const body = post.mock.calls[1][0]
   expect(body.messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "e1", content: expect.stringContaining("HTTP 429") })
-  expect(JSON.stringify(body)).not.toMatch(/base64|generate_image/)
+  expect(JSON.stringify(body)).not.toContain("base64")
+  expect(JSON.stringify(body.tools)).toContain("generate_image")
 })
 
 test("无效响应和不安全的地址不下载，交回错误后继续回答", async () => {
@@ -260,10 +261,10 @@ test("停止生成时不调用图像端点，下载中取消时不展示临时�
 test("两种协议正常结束时允许只给图，缺图和未完成的续答仍会报错", async () => {
   const endpoints = { generate: async () => Response.json({ data: [{ b64_json: png }] }), edit: vi.fn() }
   const post = vi.fn().mockResolvedValueOnce(output(draw)).mockResolvedValueOnce(output())
-  expect(await collect(streamResponses(options(), post, undefined, endpoints))).toContainEqual({ drawing: false, image })
+  expect(await collect(streamResponses(options(), post, undefined, endpoints))).toContainEqual({ drawing: false, image, imageMeta: expect.objectContaining({ model: "paint", prompt: expect.any(String) }) })
   const blank = vi.fn().mockResolvedValueOnce(output(draw))
     .mockResolvedValueOnce(output({ type: "message", content: [{ type: "output_text", text: "\n " }] }))
-  expect(await collect(streamResponses(options(), blank, undefined, endpoints))).toContainEqual({ drawing: false, image })
+  expect(await collect(streamResponses(options(), blank, undefined, endpoints))).toContainEqual({ drawing: false, image, imageMeta: expect.objectContaining({ model: "paint", prompt: expect.any(String) }) })
   expect(blank).toHaveBeenCalledTimes(2)
   await expect(collect(streamResponses(options(), async () => output()))).rejects.toThrow(/未返回/)
   for (const finish_reason of ["stop", "length"]) {
@@ -272,7 +273,7 @@ test("两种协议正常结束时允许只给图，缺图和未完成的续答�
       finish_reason: "tool_calls",
     }] })).mockResolvedValueOnce(Response.json({ choices: [{ message: { content: "" }, finish_reason }] }))
     const result = collect(streamChatCompletions(options({ protocol: "chat" }), chat, vi.fn(), endpoints))
-    if (finish_reason === "stop") await expect(result).resolves.toContainEqual({ drawing: false, image })
+    if (finish_reason === "stop") await expect(result).resolves.toContainEqual({ drawing: false, image, imageMeta: expect.objectContaining({ model: "paint", prompt: expect.any(String) }) })
     else await expect(result).rejects.toThrow(/未返回/)
   }
 })
@@ -302,7 +303,7 @@ test.each(["responses", "chat"] as const)("%s 生图同批和跨轮默认只生�
   const images = { generate, edit: vi.fn() }
   const request = options({ protocol })
   const chunks = await collect(stream(request, post, vi.fn(), images))
-  expect(chunks.filter(delta => delta.image)).toEqual([{ drawing: false, image }])
+  expect(chunks.filter(delta => delta.image)).toEqual([{ drawing: false, image, imageMeta: expect.objectContaining({ model: "paint", prompt: expect.any(String) }) }])
   expect(generate).toHaveBeenCalledOnce()
   const last = post.mock.calls[2][0]
   const results = protocol === "responses"
@@ -359,7 +360,7 @@ test("明确要求多张时第一张完成后停止，不再生成下一张或�
   const generate = vi.fn(async () => Response.json({ data: [{ b64_json: png }] }))
   const reader = streamResponses(options({ signal: controller.signal }), post, undefined, { generate, edit: vi.fn() })
   expect((await reader.next()).value).toEqual({ drawing: true })
-  expect((await reader.next()).value).toEqual({ drawing: false, image })
+  expect((await reader.next()).value).toEqual({ drawing: false, image, imageMeta: expect.objectContaining({ model: "paint", prompt: expect.any(String) }) })
   controller.abort()
   await expect(reader.next()).rejects.toMatchObject({ name: "AbortError" })
   expect(generate).toHaveBeenCalledOnce()
@@ -474,7 +475,7 @@ test("图片与续答携带正常状态说明，仍保留仅给图的成功响�
       .mockResolvedValueOnce(Response.json({ ...meta, output: [] }))
     const generate = vi.fn(async () => Response.json({ ...meta, data: [{ ...meta, b64_json: png }] }))
     const chunks = await collect(streamResponses(options(), post, undefined, { generate, edit: vi.fn() }))
-    expect(chunks).toEqual([{ drawing: true }, { drawing: false, image }])
+    expect(chunks).toEqual([{ drawing: true }, { drawing: false, image, imageMeta: expect.objectContaining({ model: "paint", prompt: expect.any(String) }) }])
     expect(generate).toHaveBeenCalledOnce()
   }
 })
@@ -550,7 +551,7 @@ test("本问生图上限以首次有效声明为准，后续同批与跨轮的�
 })
 
 test("只有当前分支本地助手图片可用，按消息和位置区分同名图，遮罩不能写入历史或再次授权", () => {
-  const other = "data:image/png;base64," + png + "AA"
+  const other = "data:image/png;base64," + btoa(atob(png) + "AA")
   const parts = [image, other, "https://example.test/remote"].map(image => ({ type: "image" as const, filename: "同名", image }))
   const base = { createdAt: new Date(), content: parts,
     metadata: { custom: {}, unstable_annotations: [], unstable_data: [], unstable_state: null, steps: [] } }
@@ -584,4 +585,34 @@ test("返回地址带本轮密钥原文或编码时不下载、不预览，正�
   url = "https://cdn.example.test/file?signature=a%2Fb%3D"
   await expect(requestImage({ prompt: "图片" }, options(), endpoints)).resolves.toEqual({ previewUrl: url })
   expect(download).toHaveBeenCalledTimes(1)
+})
+
+test.each(["responses", "chat"] as const)("%s SVG 格式、作者模型、返回格式不符及表单字段", async protocol => {
+  const { configureSite } = await import("@/config/site")
+  const data = btoa('<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>')
+  for (const svgModel of ["", "svg-author"]) {
+    configureSite({ svgModel }, "https://example.test")
+    const generate = vi.fn(async (_body: object) => Response.json({ data: [{ b64_json: data }] }))
+    const edit = vi.fn(async (_body: object) => Response.json({ data: [{ b64_json: png }] }))
+    const tools = createToolRun(options({ protocol, editableImages: [{ image, role: "user" }] }), undefined, { generate, edit })
+    const first = await collect(tools.execute([{ ...draw, arguments: JSON.stringify({ prompt: "图标", format: "svg" }) }], 1))
+    expect(first.at(-1)?.image).toMatch(/^data:image\/svg\+xml/)
+    expect(generate.mock.calls[0][0]).toEqual({ model: "paint", prompt: "图标", n: 1, quality: "auto", size: "auto",
+      output_format: "svg", ...svgModel && { svg: { model: svgModel } } })
+    const second = await collect(tools.execute([{ name: "edit_image", call_id: "e", arguments:
+      JSON.stringify({ prompt: "改图", image_id: "img1", format: "svg" }) }], 2))
+    expect((edit.mock.calls[0][0] as FormData).get("svg[model]")).toBe(svgModel || null)
+    expect(second.at(-1)).toMatchObject({ image, activity: "渠道返回了 PNG，未返回 SVG。" })
+  }
+  configureSite({}, "https://example.test")
+})
+
+test.each(["temporary", "quota", "twice"])("失败当前张并按错误类型决定是否允许后续生图 %s", async kind => {
+  const generate = vi.fn(async () => kind === "temporary" && generate.mock.calls.length === 2
+    ? Response.json({ data: [{ b64_json: png }] })
+    : Response.json({ error: { message: "拒绝", code: kind === "quota" ? "insufficient_user_quota" : "other" } }, { status: 500 }))
+  const run = createToolRun(options(), undefined, { generate, edit: vi.fn() })
+  const result = await collect(run.execute([1, 2, 3].map(i => ({ ...draw, call_id: "d" + i })), 1))
+  expect(generate).toHaveBeenCalledTimes(kind === "quota" ? 1 : 2)
+  expect(result.some(d => d.image)).toBe(kind === "temporary")
 })

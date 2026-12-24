@@ -15,6 +15,7 @@ import { getSession } from "@/lib/api/session"
 import { redactCredentials } from "@/runtime/tasks/redact"
 import type { Kind } from "@/features/artifacts/types"
 import { downloadBlob } from "@/features/export/use-export-markdown"
+import { savedImage } from "@/lib/image-data"
 import { validPageImage } from "@/features/pages/store"
 
 type Content = string | { message: ThreadMessage; body: string }[]
@@ -67,7 +68,7 @@ export async function offline(title: string, content: Content, kind: Kind = "mar
     content.filter(({ message }) => message.role === "user" || message.role === "assistant").map(({ message, body }) =>
       h("article", { key: message.id }, h("h2", null, t(message.role === "user" ? "用户" : "助手")), markdown(body),
         [...message.content, ...message.attachments?.filter(file => file.type === "image").flatMap(file => file.content) ?? []].flatMap((part, i) =>
-          part.type === "image" && validPageImage(part.image) ? [h("img", { key: i, src: part.image, alt: t("图片") })] : [])))
+          part.type === "image" && savedImage.test(part.image) ? [h("img", { key: i, src: part.image, alt: t("图片") })] : [])))
   const lang = getLanguage()
   const html = renderToStaticMarkup(h("html", { lang },
     h("head", null, h("meta", { charSet: "utf-8" }),

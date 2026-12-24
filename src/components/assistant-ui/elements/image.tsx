@@ -153,11 +153,13 @@ const copyImagePart = async (
   ) {
     throw new Error(translate("当前浏览器无法使用剪贴板。"));
   }
-  const blob = /^data:/i.test(part.image)
-    ? dataUriToBlob(part.image)
+  const image = /^data:image\/(jpeg|webp|gif|svg\+xml);/i.test(part.image)
+    ? await (await import("@/lib/image-canvas")).rasterize(part.image) : part.image
+  const blob = /^data:/i.test(image)
+    ? dataUriToBlob(image)
     : await fetch(part.image).then((r) => r.blob());
   if (!blob) return;
-  const mime = mimeFromImage(part.image) ?? blob.type ?? "image/png";
+  const mime = mimeFromImage(image) ?? blob.type ?? "image/png";
   await navigator.clipboard.write([new ClipboardItem({ [mime]: blob })]);
 };
 

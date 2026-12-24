@@ -1,3 +1,4 @@
+import { picturePart } from "@/lib/image-data"
 import type { ChatModelRunResult, ThreadAssistantMessagePart } from "@assistant-ui/react"
 import { loadArtifact } from "@/features/artifacts/store"
 import { versionOf } from "@/features/artifacts/types"
@@ -81,7 +82,7 @@ export class Task {
       const link = publicSource(delta.source, session)
       if (link) this.extra.push({ type: "source", sourceType: "url", id: link.url, ...link })
     }
-    if (delta.image) this.extra.push({ type: "image", image: delta.image, filename: "生成的图像" })
+    if (delta.image) this.extra.push(picturePart(delta.image, delta.imageMeta))
     if (delta.previewUrl) {
       rememberPreview(session, threadId, messageId, delta.previewUrl)
       this.extra.push({ type: "data", name: "activity", data: previewNotice })

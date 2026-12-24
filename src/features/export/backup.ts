@@ -1,3 +1,5 @@
+import { imageMeta, savedImage, rasterImage } from "@/lib/image-data"
+import { svgData } from "@/lib/svg"
 import { pageChanges, parsePages, readPages } from "@/features/pages/store"
 import { memoryLimit, parseMemories, readMemories, validMemory, validText, type Memory } from "@/lib/memories"
 import { exportedArtifacts, importArtifacts } from "@/features/artifacts/backup"
@@ -46,8 +48,17 @@ function parts(value: unknown, role: string) {
       return { type: part.type, name: "activity", data: part.data }
     }
     if (part.type === "image") {
-      check(typeof part.image === "string" && /^data:image\/(png|jpeg|webp);base64,[a-zA-Z0-9+/]+=*$/.test(part.image))
-      return { type: part.type, image: part.image, filename: typeof part.filename === "string" ? part.filename : undefined }
+      check(typeof part.image === "string" && (role === "assistant" ? savedImage : rasterImage).test(part.image))
+      const key = getSession()?.apiKey
+      let image = part.image
+      if (image.startsWith("data:image/svg+xml;")) {
+        try { image = svgData(image.split(",")[1], key) } catch { throw new BackupFormatError("对话备份格式不正确。") }
+      }
+      const provider = part.providerMetadata
+      const meta = role === "assistant" && provider && typeof provider === "object" && "newchat" in provider
+        ? imageMeta(provider.newchat, key) : undefined
+      return { type: part.type, image, filename: typeof part.filename === "string" ? part.filename : undefined,
+        ...meta && { providerMetadata: { newchat: meta } } }
     }
     check((part.type === "text" || part.type === "reasoning" && role === "assistant") && typeof part.text === "string")
     return { type: part.type, text: part.text }
@@ -268,11 +279,15 @@ async function decodeOriginals(value: unknown = []) {
     const raw = atob(data)
     const bytes = new Uint8Array(raw.length)
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
-    const file = await identify(new Blob([bytes], { type }), name, addedAt)
+    let file = await identify(new Blob([bytes], { type }), name, addedAt)
     check(file.sha256 === sha256)
+    if (type === "image/svg+xml" && (entry.origin === "generated" || entry.generatedIn !== undefined)) {
+      const safe = svgData(data, getSession()?.apiKey).split(",")[1]
+      if (safe !== data) file = await identify(new Blob([Uint8Array.from(atob(safe), ch => ch.charCodeAt(0))], { type }), name, addedAt)
+    }
     const { generatedIn, origin } = entry
     check(origin === undefined || origin === "upload" || origin === "generated")
-    check(generatedIn === undefined || Array.isArray(generatedIn) && /^image\/(png|jpeg|webp)$/.test(type)
+    check(generatedIn === undefined || Array.isArray(generatedIn) && /^image\/(png|jpeg|webp|gif|svg\+xml)$/.test(type)
       && generatedIn.every(i => Number.isSafeInteger(i) && i >= 0))
     files.set(id, { file, origin, generatedIn })
   }
