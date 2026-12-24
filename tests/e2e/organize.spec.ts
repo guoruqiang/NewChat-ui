@@ -339,6 +339,19 @@ test("500 个会话分批索引期间可输入，中英混合正文可跳转，�
   await page.reload()
   await expect(nav(page).getByText("会话 499", { exact: true })).toBeAttached()
   await page.evaluate(() => {
+    // 第一批读完后暂停空闲回调，避免索引在输入和断言之间恰好完成。
+    const idle = window.requestIdleCallback
+    let batches = 0
+    const pending: IdleRequestCallback[] = []
+    window.requestIdleCallback = callback => {
+      if (++batches === 1) return idle.call(window, callback)
+      pending.push(callback)
+      return -pending.length
+    }
+    window.addEventListener("resume-index", () => {
+      window.requestIdleCallback = idle
+      pending.forEach(callback => window.requestIdleCallback(callback))
+    }, { once: true })
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, isComposing: true }))
   })
   await expect(page.getByRole("dialog")).toHaveCount(0)
@@ -347,6 +360,8 @@ test("500 个会话分批索引期间可输入，中英混合正文可跳转，�
   await search.fill("编号 sample499")
   await expect(search).toHaveValue("编号 sample499")
   await expect(page.getByText("正在建立索引")).toBeVisible()
+  await page.evaluate(() => { window.dispatchEvent(new Event("resume-index")) })
+  await expect(page.getByText("正在建立索引")).toHaveCount(0)
   await expect(page.getByRole("option")).toContainText("会话 499")
   await search.press("Enter")
   await expect(page.getByText("数据编号 Sample499")).toBeVisible()

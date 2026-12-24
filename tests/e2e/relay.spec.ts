@@ -1,28 +1,20 @@
 import { buffer } from "node:stream/consumers"
 import { exportAll } from "./artifact-fixtures"
-import { createServer, type Server, type ServerResponse } from "node:http"
+import { createServer, type ServerResponse } from "node:http"
 import { expect, type Page } from "@playwright/test"
+import { closeServers, listen } from "./relay-server"
 import { createRelay } from "../../scripts/image-relay"
 import { testConfig } from "../../src/test/site"
 import { openComposerMenu } from "./controls"
-import { home, loginLink, site, storage, test } from "./mock-api"
+import { home, loginLink, site, storage, test, waitForSavedReply } from "./mock-api"
 import { ask, call, responses, setup, shot, turn } from "./task-fixtures"
 
 const png = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAIAAACDRijCAAAAI0lEQVR4nGNMmHSGgRqAiSqmMIwaRAwYDWzCYDSMCIPBF0YAPQAB3pMZjrIAAAAASUVORK5CYII="
-const servers: Server[] = []
-function listen(server: Server) {
-  servers.push(server)
-  return new Promise<string>(resolve => server.listen(0, "127.0.0.1", () => {
-    const address = server.address()
-    if (address && typeof address !== "string") resolve("http://127.0.0.1:" + address.port)
-  }))
-}
-test.afterEach(() => {
-  for (const server of servers.splice(0)) { server.closeAllConnections(); server.close() }
-})
+test.afterEach(closeServers)
 
 const prompt = "一棵小树"
 const draw = call("generate_image", "one", { prompt })
+const triplet = call("generate_images", "many", { images: ["红", "绿", "蓝"].map(prompt => ({ prompt })) })
 const answer = { data: [{ b64_json: png }], usage: { input_tokens: 1, output_tokens: 9 } }
 const thread = (page: Page) => page.getByRole("navigation", { name: "对话列表" }).getByRole("button", { name: prompt })
 const picture = (page: Page) => page.getByRole("img", { name: "生成的图像" })
@@ -78,6 +70,8 @@ async function fixture(page: Page, scenario: string) {
   })
   await page.route(responses, route => {
     chats.push(route.request().postData()!)
+    if (scenario === "triplet") return route.fulfill(turn("responses", chats.length === 1 ? [triplet] :
+      chats.length === 2 ? [{ ...triplet, call_id: "repeated" }] : "恢复后核对完成"))
     return route.fulfill(turn("responses", chats.length === 1 ? [draw] : "已经画好"))
   })
   await page.route(site.apiBase + "/v1/images/*", route => {
@@ -86,7 +80,7 @@ async function fixture(page: Page, scenario: string) {
   })
   await setup(page, 1280, "light", "")
   if (scenario === "temporary") await page.getByRole("button", { name: "临时聊天" }).click()
-  if (scenario === "agent") await (await openComposerMenu(page)).getByRole("menuitemcheckbox", { name: "创建图像" }).click()
+  if (scenario === "agent" || scenario === "triplet") await (await openComposerMenu(page)).getByRole("menuitemcheckbox", { name: "创建图像" }).click()
   await ask(page, prompt)
   return {
     relay, calls, bodies, paths, pending, chats, setOffline(value: boolean) { offline = value },
@@ -372,4 +366,84 @@ test("中继拒绝流式参数后以新编号重试，后续同模型不再发�
   expect(new Set(server.paths.filter(path => path.startsWith("POST "))).size).toBe(3)
   expect(server.direct).toBe(0)
   await expect.poll(() => records(page)).toEqual([])
+})
+
+for (const red of [true, false]) test("多图已有一张落库，刷新后" + (red ? "再取回一张" : "其余都失败") + "，确认恢复不会整批重画", async ({ page }) => {
+  const server = await fixture(page, "triplet")
+  await expect.poll(() => server.calls.length).toBe(3)
+  const local = await records(page)
+  expect(local).toHaveLength(3)
+  const { threadId, messageId } = local[0]
+  const get = async () => (await storage(page, "messages:" + threadId))?.messages
+    .find((entry: { message: { id: string } }) => entry.message.id === messageId)?.message.content
+  const colors = await page.evaluate(() => ["red", "green"].map(color => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 160, height: 120 })
+    const ctx = canvas.getContext("2d")!
+    ctx.fillStyle = color
+    ctx.fillRect(0, 0, 160, 120)
+    return canvas.toDataURL().split(",")[1]
+  }))
+  const respond = (color: string, status: number, data: object) => {
+    const index = server.bodies.findIndex(body => JSON.parse(body.toString()).prompt === color)
+    server.pending[index].writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(data))
+  }
+  respond("绿", 200, { data: [{ b64_json: colors[1] }] })
+  await expect(picture(page)).toHaveCount(1)
+  await expect.poll(async () => JSON.stringify(await get())).toContain(colors[1])
+  await expect.poll(() => server.relay.usage().jobs).toBe(2)
+  await page.reload()
+  await thread(page).click()
+  await expect(page.getByText("正在取回图片")).toBeVisible()
+  if (red) respond("红", 200, { data: [{ b64_json: colors[0] }] })
+  else respond("红", 429, { error: { message: "限流" } })
+  respond("蓝", 500, { error: { message: "渠道出图失败 sk-test-hidden" } })
+  await expect.poll(() => records(page)).toEqual([])
+  await expect(picture(page)).toHaveCount(red ? 2 : 1)
+  const content = await get()
+  const state = content.find((part: { name?: string }) => part.name === "task").data
+  expect(state.imageBudget).toEqual({ requests: 3, images: red ? 2 : 1, created: red ? 2 : 1 })
+  expect(state.calls[0]).toMatchObject({ phase: "completed", images: red ? { 0: "img2", 1: "img1" } : { 1: "img1" } })
+  expect(state.calls[0].output).toMatch(red ? /1\. img2\n2\. img1\n3\. / : /1\. .+\n2\. img1\n3\. /)
+  expect(state.uncertain).not.toContain("generate_images")
+  expect(state.calls[0].output).toMatch(/3\. HTTP 500 .*渠道出图失败/)
+  if (!red) expect(state.calls[0].output).toMatch(/1\. HTTP 429 .*限流/)
+  expect(JSON.stringify(content)).not.toContain("sk-test-hidden")
+  await expect(page.getByText(/渠道出图失败/).first()).toBeVisible()
+  await page.getByRole("button", { name: "从已保存步骤继续" }).click()
+  await page.getByRole("button", { name: "确认恢复" }).click()
+  await expect(page.getByText("恢复后核对完成", { exact: true })).toBeVisible()
+  expect(server.calls).toHaveLength(3)
+  expect(server.direct).toBe(0)
+  expect(server.chats[2]).toContain(red ? "img2" : "img1")
+  expect(server.chats[2]).toContain("渠道出图失败")
+  expect(server.chats[2]).not.toContain("sk-test-hidden")
+  await expect(picture(page)).toHaveCount(red ? 2 : 1)
+  await expect.poll(server.relay.usage).toEqual({ jobs: 0, bytes: 0 })
+})
+
+test("本机取回记录写满，历史先保存后刷新，仍只记一次用量和一张图", async ({ page }) => {
+  const server = await fixture(page, "full-record")
+  await expect.poll(() => server.calls.length).toBe(1)
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function(value, key) {
+      if (String(key).includes(":relay:") && value?.image) throw new DOMException("full", "QuotaExceededError")
+      return put.call(this, value, key)
+    }
+  })
+  server.finish()
+  await waitForSavedReply(page, "已经画好")
+  await expect(picture(page)).toHaveCount(1)
+  const usage = async () => (await storage(page, "usage") ?? []).filter((u: { model: string }) => u.model === site.imageModel)
+  expect(await usage()).toEqual([])
+  expect(server.relay.usage().jobs).toBe(1)
+  await page.reload()
+  await thread(page).click()
+  await expect.poll(server.relay.usage).toEqual({ jobs: 0, bytes: 0 })
+  await expect.poll(() => records(page)).toEqual([])
+  await expect(picture(page)).toHaveCount(1)
+  await expect(page.getByText("已经画好", { exact: true })).toBeVisible()
+  expect(await usage()).toMatchObject([{ output: 9, requests: 1 }])
+  expect(server.calls).toEqual(["/v1/images/generations"])
+  expect(server.paths.filter(path => path.startsWith("DELETE "))).toHaveLength(1)
 })

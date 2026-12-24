@@ -1,5 +1,7 @@
 # v0.4.0 开发详细文档
 
+实际接线、验证结果及与设计稿的差异见[验收报告](handoff/ACCEPTANCE-v0.4.0.md)。
+
 本文给出[第四版计划](PLAN-v0.4.0.md)各任务卡的实现方案：改哪些文件、数据怎么存、怎么接线、测什么。动手前先读 [AGENTS.md](../AGENTS.md)、[PROJECT.md](PROJECT.md) §3 和 [BC 的交接说明](handoff/BC.md)。
 
 行号以 `4c532b8`（v0.3.3）为准，改动后以函数名为准。写法、开关和测试约定沿用 [DEV-v0.3.0.md §0](DEV-v0.3.0.md#0-通用约定)，浏览器测试的新文件要加进 `tests/e2e/playwright.config.ts` 的 `ui` 项目。
@@ -422,7 +424,7 @@ function replay(messages: object[]) {
 
 **独占路径**　`AGENTS.md`（只加两条例外）、`Dockerfile`、`.dockerignore`、`deploy/{serve-config,start}.mjs`、`scripts/{image-relay,public-env}.ts`、`src/config/site.ts`、`src/lib/api/{relay,images,client}.ts`、`src/lib/{image-jobs,storage}.ts`、`src/app/App.tsx`、`tests/e2e/relay.spec.ts`、配置示例、`docs/{DEPLOY,PROJECT}.md`、中英文 README。
 
-中继、默认开启和保留 1 小时都已由负责人确认。`AGENTS.md` 的两段文字还没有确认，开工前先请负责人过目。
+中继、默认开启、保留 1 小时以及两条规则例外都已由负责人确认，见 [AGENTS.md](../AGENTS.md)。
 
 ### 1. 现成的原型
 
@@ -612,7 +614,7 @@ async function* pool<T, R>(items: readonly T[], size: number, run: (item: T) => 
 
 ### 上限
 
-`state.ts` 的 `limits` 加 `images: 8`、`imageRequests: 12`、`imageParallel: 3`（E8）。失败重画算请求，不算张数。计数放在 `createToolRun` 里，只对生图 Agent 生效。超出时告诉模型「已达到本问上限」，不发请求。恢复后的任务重新计数。
+`state.ts` 的 `limits` 加 `images: 8`、`imageRequests: 12`、`imageParallel: 3`（E8）。失败重画算请求，不算张数。计数放在 `createToolRun` 里，只对生图 Agent 生效。超出时告诉模型「已达到本问上限」，不发请求。原方案在恢复后重新计数。实现中按 E8 将计数存入检查点，恢复同一问时继续累计，以免重载后超出请求上限。
 
 ### 参数合并
 

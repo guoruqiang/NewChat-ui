@@ -1,3 +1,4 @@
+import type { ThreadMessage } from "@assistant-ui/react"
 import { del, get, promisifyRequest, set } from "idb-keyval"
 import { authStore, expireSession } from "@/features/auth/auth-store"
 import { addUsage, recordUsage, usageChanges } from "@/features/usage/store"
@@ -35,16 +36,22 @@ async function save(session: Session, job: ImageJob, result?: Result) {
   const id = key(session.accountId, job)
   const stored = await chatStore("readwrite", async store => {
     const done = promisifyRequest(store.transaction)
-    const current = await promisifyRequest<ImageJob | undefined>(store.get(id))
-    if (!current) return false // 用户已删除会话
-    if (!current.counted) {
-      await addUsage(store, session, job.meta.model, job.threadId, result?.usage)
-      if (result?.svg) await addUsage(store, session, result.svg.model, job.threadId, result.svg.usage, 0)
+    try {
+      const current = await promisifyRequest<ImageJob | undefined>(store.get(id))
+      if (!current) return false // 用户已删除会话
+      if (!current.counted) {
+        await addUsage(store, session, job.meta.model, job.threadId, result?.usage)
+        if (result?.svg) await addUsage(store, session, result.svg.model, job.threadId, result.svg.usage, 0)
+      }
+      store.put({ ...job, counted: true }, id)
+      await done
+      return true
+    } catch (error) {
+      // put 同步抛错时 IndexedDB 不会自动撤销前面已经排队的用量写入。
+      try { store.transaction.abort() } catch { /* 异步错误可能已中止事务 */ }
+      await done.catch(() => {})
+      throw error
     }
-    job.counted = true
-    store.put(job, id)
-    await done
-    return true
   })
   if (stored) usageChanges.dispatchEvent(new Event(session.accountId))
   return stored
@@ -138,15 +145,27 @@ export async function settleImages(account: string, thread: string, raw: string)
       ids.add(part.providerMetadata.newchat.job)
   }
   if (ids.size) await chatStore("readwrite", store => {
-    for (const id of ids) store.delete(prefix(account, thread) + id)
+    // 历史写入可能比取回记录先成功。此时保留编号，供下次读取用量并通知中继删除。
+    const start = prefix(account, thread)
+    const cursor = store.openCursor(IDBKeyRange.bound(start, start + "\uffff"))
+    cursor.onsuccess = () => {
+      const item = cursor.result
+      if (!item) return
+      if (ids.has(String(item.key).slice(start.length)) && item.value.counted && item.value.image) item.delete()
+      item.continue()
+    }
     return promisifyRequest(store.transaction)
   })
 }
 
-export async function recoverImages(session: Session, thread: string, signal: AbortSignal, refresh: () => Promise<void>) {
+export async function recoverImages(session: Session, thread: string, signal: AbortSignal, refresh: () => Promise<void>, finished?: ThreadMessage) {
   if (!navigator.locks) return
   const list = await jobs(session.accountId, thread)
-  await Promise.all(list.filter(job => owner(session) === job.keyId).map(item =>
+  const displayed = new Set(finished?.content.flatMap(part =>
+    part.type === "image" ? [part.providerMetadata?.newchat?.job] : []))
+  const pending = list.filter(job => owner(session) === job.keyId &&
+    !(job.image && job.messageId === finished?.id && displayed.has(job.id)))
+  await Promise.all(pending.map(item =>
     navigator.locks.request(lockName(item.id), { ifAvailable: true }, async lock => {
       if (!lock || signal.aborted || session !== getSession()) return
       const job = await get<ImageJob>(key(session.accountId, item), chatStore)

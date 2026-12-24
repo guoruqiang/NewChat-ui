@@ -382,10 +382,13 @@ for (const temporary of [false, true]) {
   })
 }
 
+// 这些草稿和附件回归检查「本次必用」的单次语义。工作模式关闭时仍走该入口。
+// 默认开启时的连续生图、参数快照和取消见 image-agent.spec.ts。
+const singleImageTool = { features: { work: false } }
 const sameQuestion = "test-new-doc"
 
 async function restoreWithFile(page: Page) {
-  await start(page)
+  await start(page, singleImageTool)
   await (await openComposerMenu(page)).getByRole("menuitem", { name: "对话设置" }).click()
   await page.getByRole("spinbutton", { name: "上下文条数" }).fill("1")
   await page.getByRole("button", { name: "保存", exact: true }).click()
@@ -497,7 +500,7 @@ test("切回有恢复稿的会话时立即输入同文并回车，只发送新�
 })
 
 test("重试和重新生成不借用新草稿的必用生图设置，新草稿发出时仍保留自己的选择", async ({ page, api }) => {
-  await start(page)
+  await start(page, singleImageTool)
   await page.route(site.apiBase + "/v1/responses", route => route.fulfill({
     status: 500, body: "服务繁忙",
   }), { times: 1 })
@@ -525,7 +528,7 @@ test("重试和重新生成不借用新草稿的必用生图设置，新草稿�
 })
 
 test("编辑早先的问题不借用新草稿选择的工具", async ({ page, api }) => {
-  await start(page)
+  await start(page, singleImageTool)
   await send(page, "原问题")
   const box = page.getByRole("textbox", { name: "输入问题" })
   await box.fill("另一个问题")
@@ -545,7 +548,7 @@ test("编辑早先的问题不借用新草稿选择的工具", async ({ page, ap
 
 for (const search of [false, true]) {
   test((search ? "搜索" : "普通") + "提问恢复后改选生图，取消保留选择，输入框发送只使用一次新工具", async ({ page }) => {
-    await start(page)
+    await start(page, singleImageTool)
     const requests: string[] = []
     const result = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
     await page.route(site.apiBase + "/v1/images/generations", route =>
@@ -589,7 +592,7 @@ for (const search of [false, true]) {
 
 for (const disable of [false, true]) {
   test("输入框重发恢复的问题时保留附件，" + (disable ? "设置禁用" : "手动取消") + "生图后不再必用", async ({ page, api }) => {
-    await start(page)
+    await start(page, singleImageTool)
     let original = ""
     await page.route(site.apiBase + "/v1/responses", route => {
       original = route.request().postData()!
@@ -648,7 +651,7 @@ test("切换会话时回车后立即继续输入，取消待发送并保留新�
 
 for (const change of ["新附件", "新工具"]) {
   test("历史加载期间加入" + change + "取消待发送，保留用户修改", async ({ page, api }) => {
-    await start(page)
+    await start(page, change === "新工具" ? singleImageTool : {})
     await send(page, "history")
     await waitForSavedReply(page, reply)
     await page.reload()
@@ -820,7 +823,7 @@ test("资料库按上传和生成筛选，切回全部可见两类文件", async
   await page.route(site.apiBase + "/v1/images/generations", route =>
     route.fulfill({ json: { data: [{ b64_json: result }] } }))
   await page.route(site.apiBase + "/v1/responses", route => route.fulfill({ json: { output: outputs.shift() } }))
-  await (await openComposerMenu(page)).getByRole("menuitem", { name: "创建图像" }).click()
+  await (await openComposerMenu(page)).getByRole("menuitemcheckbox", { name: "创建图像" }).click()
   await page.getByRole("textbox", { name: "输入问题" }).fill("画一张图")
   await page.getByRole("button", { name: "发送", exact: true }).click()
   await expect(page.getByRole("button", { name: "下载图片" })).toBeVisible()

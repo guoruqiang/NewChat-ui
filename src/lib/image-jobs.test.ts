@@ -32,7 +32,7 @@ test.each([true, false])("记录先于提交，图片成功写入才确认删除
   const session = await login("sk-write-" + ok)
   const events: string[] = []
   const put = IDBObjectStore.prototype.put
-  if (!ok) vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function(this: IDBObjectStore, value, key) {
+  const blocked = ok ? undefined : vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function(this: IDBObjectStore, value, key) {
     if (value?.image) throw new DOMException("full", "QuotaExceededError")
     return put.call(this, value, key)
   })
@@ -60,6 +60,23 @@ test.each([true, false])("记录先于提交，图片成功写入才确认删除
       { message: { content: [{ type: "image", providerMetadata: { newchat: result?.imageMeta } }] } },
     ] }))
     expect(await get(current(session.accountId, id), chatStore)).toBeUndefined()
+  } else {
+    // 图片写入同步失败时，用量也必须回滚。否则刷新后重取同一个结果会多记一次。
+    expect(await readUsage(session.accountId)).toEqual([])
+    blocked?.mockRestore()
+    locks(true)
+    const record = prefixFor(session.accountId) + "messages:thread"
+    await storage.setItem(record, JSON.stringify({ headId: "reply", messages: [
+      { parentId: null, message: { id: "parent", role: "user", content: [{ type: "text", text: "画图" }] } },
+      { parentId: "parent", message: { id: "reply", role: "assistant", metadata: { custom: {} },
+        content: [{ type: "image", image, providerMetadata: { newchat: result?.imageMeta } }] } },
+    ] }))
+    expect(await get(current(session.accountId, id), chatStore)).toMatchObject({ id })
+    await recoverImages(session, "thread", request().signal, async () => {})
+    expect(events).toEqual(["request saved", "image saved"])
+    expect(JSON.parse((await get<string>(record, chatStore))!).messages[1].message.content).toHaveLength(1)
+    expect(await get(current(session.accountId, id), chatStore)).toBeUndefined()
+    expect(await readUsage(session.accountId)).toMatchObject([{ requests: 1, input: 8 }])
   }
 })
 

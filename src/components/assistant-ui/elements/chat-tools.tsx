@@ -50,7 +50,7 @@ export function ToolItems() {
   if (!keys.length) return null
   const once = keys.filter(key => key !== "image_generation" || !image.available)
   return (
-    <DropdownMenuGroup>
+    <>
       {canResearch && <DropdownMenuCheckboxItem className="min-h-9 gap-2.5 rounded-lg pl-3"
         checked={research} closeOnClick onCheckedChange={toggleResearch}>
         <BookOpenIcon />{t("深度研究")}<span className="text-muted-foreground text-xs">{t(searchLabel)}</span>
@@ -59,19 +59,21 @@ export function ToolItems() {
         checked={image.active} closeOnClick onCheckedChange={on => image.choose(on)}>
         <ImageIcon />{t("创建图像")}
       </DropdownMenuCheckboxItem>}
-      {!!once.length && <><DropdownMenuSeparator />
-        <DropdownMenuLabel className="px-3">{t("本次必用")}{once.length > 1 && t(" · 可多选")}</DropdownMenuLabel></>}
-      {once.map(key => {
-        const { icon: Icon, title } = modes[key]
-        const selected = required.includes(key)
-        return (
-          <DropdownMenuItem key={key} onClick={() => choose(key, !selected)}>
-            <Icon />{t(title)}{selected && <CheckIcon className="ml-auto" />}
-          </DropdownMenuItem>
-        )
-      })}
+      {!!once.length && <DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="px-3">{t("本次必用")}{once.length > 1 && t(" · 可多选")}</DropdownMenuLabel>
+        {once.map(key => {
+          const { icon: Icon, title } = modes[key]
+          const selected = required.includes(key)
+          return (
+            <DropdownMenuItem key={key} onClick={() => choose(key, !selected)}>
+              <Icon />{t(title)}{selected && <CheckIcon className="ml-auto" />}
+            </DropdownMenuItem>
+          )
+        })}
+      </DropdownMenuGroup>}
       <DropdownMenuSeparator />
-    </DropdownMenuGroup>
+    </>
   )
 }
 

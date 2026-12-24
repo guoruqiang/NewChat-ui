@@ -9,27 +9,36 @@ import { chatStore, messageChanges, prefixFor, replyDraftKey, type ReplyDraftRec
 
 type Repo = { headId?: string; messages: { parentId: string | null; message: ThreadMessage }[] }
 
-function completeCall(content: ThreadAssistantMessagePart[], job: ImageJob, number: number) {
+function completeCall(content: ThreadAssistantMessagePart[], job: ImageJob, label?: string) {
   const part = content.find(p => p.type === "data" && p.name === "task")
-  if (part?.type !== "data" || !job.callId || !job.image) return
+  if (part?.type !== "data" || !job.callId) return
   const state = part.data as TaskState
   if (state.readOnly || state.threadId !== job.threadId || state.messageId !== job.messageId) return
   const call = state.calls.find(c => c.id === job.callId)
   if (!call) return
-  const done = call.images?.[job.index ?? 0]
-  if (state.imageBudget && !done) {
-    state.imageBudget.images++
-    if (call.name !== "edit_image") state.imageBudget.created++
-    state.imageBudget.requests = Math.max(state.imageBudget.requests, state.imageBudget.images)
+  const indexInBatch = job.index ?? 0
+  const done = call.images?.[indexInBatch]
+  if (done && call.phase === "completed") return
+  if (label) {
+    if (state.imageBudget && !done) {
+      state.imageBudget.images++
+      if (call.name !== "edit_image") state.imageBudget.created++
+      state.imageBudget.requests = Math.max(state.imageBudget.requests, state.imageBudget.images)
+    }
+    const saved = call.images ??= {}
+    saved[indexInBatch] = label
+  } else if (job.batchSize && job.activity) {
+    const errors = call.imageErrors ??= {}
+    errors[indexInBatch] = job.activity.slice(0, 160)
   }
+  // 检查点可能已含成功图片，刷新时只剩失败项。保留成功编号，禁止恢复时重新提交整批。
+  if (!call.images || !Object.keys(call.images).length) return
   call.phase = "completed"
   call.ended = Date.now()
-  const label = "img" + number
-  if (job.batchSize && job.index !== undefined) {
-    const saved = call.images ??= {}
-    saved[job.index] = label
-    call.output = Array.from({ length: job.batchSize }, (_, i) => (i + 1) + ". " + (saved[i] ?? "未取回，请向用户确认后再试")).join("\n")
-  } else call.output = "已生成 " + label
+  if (job.batchSize) {
+    call.output = Array.from({ length: job.batchSize }, (_, i) => (i + 1) + ". " +
+      (call.images?.[i] ?? call.imageErrors?.[i] ?? "未取回，请向用户确认后再试")).join("\n")
+  } else call.output = "已生成 " + call.images[0]
   if (!state.calls.some(c => c.name === call.name && (c.phase === "interrupted" || c.phase === "running"))) {
     state.uncertain = state.uncertain?.filter(name => name !== call.name)
   }
@@ -52,9 +61,11 @@ function attach(repo: Repo, job: ImageJob) {
   }
   const content = [...message.content]
   const present = content.some(p => p.type === "image" && p.providerMetadata?.newchat?.job === job.id)
-  if (!present) {
+  if (!present && job.image) content.push(picturePart(job.image, job.meta))
+  if (!present && job.activity) content.push({ type: "data", name: "activity", data: job.activity })
+  if (job.callId) {
+    let label: string | undefined
     if (job.image) {
-      content.push(picturePart(job.image, job.meta))
       const branch: ThreadMessage[] = []
       let parent: string | null = job.parentId
       while (parent && branch.length < byId.size) {
@@ -63,9 +74,9 @@ function attach(repo: Repo, job: ImageJob) {
         branch.unshift(entry.message)
         parent = entry.parentId
       }
-      completeCall(content, job, imageRefs(branch, content).length)
+      label = imageRefs(branch, content).find(ref => ref.meta?.job === job.id)?.id
     }
-    if (job.activity) content.push({ type: "data", name: "activity", data: job.activity })
+    completeCall(content, job, label)
   }
   const custom = { ...message.metadata.custom }
   const draft = !!custom.replyDraft
