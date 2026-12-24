@@ -138,6 +138,7 @@ export function parseSite(data: unknown, origin: string) {
     quotaPerUnit: positive("quotaPerUnit", 500_000),
     quotaDisplayType: currency,
     usdExchangeRate: positive("usdExchangeRate", 1),
+    imageRelay: config.imageRelay === true,
     svgModel: text("svgModel"),
     imageModel: text("imageModel") || "gpt-image-2.6-flare",
     pdfModels: new Set<string>(pdfModels.map(id => id.trim())),

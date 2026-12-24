@@ -91,6 +91,9 @@ export type ImageTask = Omit<ImageMeta, "model"> & {
   model?: string
   images?: string[]
   mask?: Blob
+  callId?: string
+  index?: number
+  batchSize?: number
   count?: number
 }
 
@@ -115,6 +118,7 @@ export interface ChatRequest {
   imageAgent?: boolean
   viewImages?: boolean
   imageTarget?: string
+  imageReply?: { parentId: string; messageId: string }
   imageTotal?: number
   editableImages?: readonly { id?: string; image: string; role: "user" | "assistant" }[]
   /** 渠道没有独立搜索接口时，直接用对话接口自带的搜索。 */

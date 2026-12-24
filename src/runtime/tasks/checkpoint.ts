@@ -85,7 +85,7 @@ export class Checkpoint {
       try {
         const saved = await saveProgress(state, {
           id: state.messageId, role: "assistant", createdAt: new Date(state.started),
-          content, status, metadata: { custom: {} },
+          content, status, metadata: snapshot.metadata ?? { custom: {} },
         })
         // 首问的用户消息和第一轮模型请求并行启动，等历史适配器写完父消息。
         if (!saved && !state.ended && !this.timer && !this.closed) this.timer = setTimeout(this.flush, 200)

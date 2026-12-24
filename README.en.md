@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**
 
-A web chat client for [New API](https://github.com/QuantumNous/new-api). It is a static site with no backend of its own: the browser talks directly to your New API instance, and conversations stay on the user's device.
+A web chat client for [New API](https://github.com/QuantumNous/new-api). Chats stay on the device. The browser contacts New API directly. Docker enables a same-origin image relay by default so you can retrieve images after a refresh or a network interruption. Static hosting also works.
 
 ![Desktop](docs/design/desktop.png)
 
@@ -58,6 +58,7 @@ Use `npm run typecheck` to check types, `npm run build` to build into `dist/`, a
 ## Data and privacy
 
 - API keys and conversations are stored in the user's browser. Export a backup in **Settings → Data** before changing devices.
+- For image generation and edits, the relay forwards the API key, prompt and reference images to the configured New API instance. It keeps the result in memory until the browser confirms receipt or for one hour after generation, whichever comes first. It writes no request data to disk or logs. Set `CHAT_IMAGE_RELAY=false` to disable it.
 - Prompts and attachments are sent to your New API instance and its providers. Their retention policies apply.
 - Medium effort or above, subagents, and deep research make multiple model calls and use more credits.
 

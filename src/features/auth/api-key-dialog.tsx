@@ -120,7 +120,8 @@ export function ApiKeyForm({ currentBase, draft, busy, onClose, onCancel }: Form
             autoComplete="off" spellCheck={false} readOnly={saving} className="h-9" placeholder="https://api.example.com" />
         ) : <output id="api-address" className="bg-muted/60 rounded-lg px-3 py-2 font-mono text-xs break-all">{address}</output>}
         <p className="text-muted-foreground text-xs leading-5">
-          {changed ? t("请确认新地址可信，重新输入 API 密钥并验证。验证通过后切换接口。") :
+          {site.imageRelay && address.trim().replace(/\/+$/, "") === site.apiBase ? t("生图和改图时，密钥会经本站中继转发。图片只在中继内存中暂存，最多保留一小时。") :
+            changed ? t("请确认新地址可信，重新输入 API 密钥并验证。验证通过后切换接口。") :
             currentBase ? t("对话和模型按接口地址与 API 密钥分别保存在本机。") : t("API 密钥保存在本机，只发送到上方接口。")}
         </p>
       </div>

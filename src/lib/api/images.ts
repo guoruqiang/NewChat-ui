@@ -13,6 +13,7 @@ import type { FunctionCall } from "./tools"
 type Usage = ChatDelta["usage"]
 export type ImagePost = (body: object, signal: AbortSignal, meta: ImageMeta) => Promise<Response>
 export type ImageEndpoints = {
+  relay?(body: object, meta: ImageMeta, task: ImageTask): Promise<ChatDelta | undefined>
   generate: ImagePost
   edit: ImagePost
   finish?(body: object, usage?: Usage, svg?: { model: string; usage: Usage }): Promise<void> | undefined
@@ -180,11 +181,13 @@ export async function requestImage(task: ImageTask, options: ChatRequest, endpoi
   const fields = { model, prompt, ...size && { size }, ...quality && { quality }, ...background && { background },
     ...format && { output_format: format } }
   const author = format === "svg" && site?.svgModel
-  const timeout = AbortSignal.timeout(600_000)
-  const signal = anySignal([options.signal, timeout])
   const body = images?.length
     ? await editBody(images, { ...fields, ...author && { "svg[model]": author } }, mask)
     : { ...fields, n: 1, ...author && { svg: { model: author } } }
+  const relayed = await endpoints.relay?.(body, meta, task)
+  if (relayed) return relayed
+  const timeout = AbortSignal.timeout(600_000)
+  const signal = anySignal([options.signal, timeout])
   let result
   try {
     signal.throwIfAborted()

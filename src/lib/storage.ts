@@ -36,6 +36,7 @@ async function write(key: string, value?: string) {
       // 先停止生成中的存档，再删除会话和未合并的存档，避免删除后又被写回。
       removals.dispatchEvent(new Event(key))
       await del(replyDraftKey(match[1], match[2]), chatStore)
+      await (await import("./image-jobs")).removeImageJobs(match[1], match[2])
     }
     if (match && (value === undefined || value.includes('"fileId":') || value.includes('"scanPages":'))) {
       const { writeMessages } = await import("./files")
@@ -51,6 +52,7 @@ async function write(key: string, value?: string) {
   void requestPersistence()
   // 清理失败只会留下一份被会话覆盖的旧存档，不影响本次写入。
   await settleReplyDraft(match[1], match[2], value).catch(() => {})
+  if (value.includes('"job":')) await (await import("./image-jobs")).settleImages(match[1], match[2], value).catch(() => {})
 }
 
 export const storage: AsyncStorageLike = {
@@ -156,6 +158,7 @@ export async function clearChatStorage(accountId: string): Promise<void> {
   const { forgetDrafts } = await import("./files")
   const prefix = prefixFor(accountId)
   removals.dispatchEvent(new Event(prefix))
+  await (await import("./image-jobs")).removeImageJobs(accountId)
   // 同一事务内删除账号的整个键区间，避免枚举后又写入新的原件。
   await chatStore("readwrite", store => {
     store.delete(IDBKeyRange.bound(prefix, prefix + "\uffff"))

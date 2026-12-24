@@ -352,7 +352,7 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
         yield { drawing: true }
         options.signal.throwIfAborted()
         try {
-          const result = await requestImage(task.draw, options, images)
+          const result = await requestImage({ ...task.draw, callId: id }, options, images)
           options.signal.throwIfAborted()
           let imageId
           if (result.image) {

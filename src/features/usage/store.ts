@@ -40,25 +40,31 @@ export async function readUsage(account: string) {
   return recent(await get(prefixFor(account) + "usage", chatStore))
 }
 
-export async function recordUsage(session: Session, model: string, threadId = "", usage?: Tokens, requests = 1) {
+// 图片记录与本机用量在同一事务里提交，页面关闭后取回不会重复记账。
+export async function addUsage(store: IDBObjectStore, session: Session, model: string, threadId = "", usage?: Tokens, requests = 1) {
   const day = firstDay(1)
   const key = prefixFor(session.accountId) + "usage"
   model = redactCredentials(model, session.apiKey)
   threadId = redactCredentials(threadId, session.apiKey)
+  const rows = recent(await promisifyRequest(store.get(key)))
+  const row = rows.find(r => r.day === day && r.model === model && r.threadId === threadId)
+  if (row) {
+    row.requests += requests
+    if (usage) {
+      row.input += usage.input
+      row.output += usage.output
+      row.reasoning += usage.reasoning
+    }
+  } else rows.push({ day, model, threadId, requests, input: 0, output: 0, reasoning: 0, ...usage })
+  store.put(rows, key)
+}
+
+export async function recordUsage(session: Session, model: string, threadId = "", usage?: Tokens, requests = 1) {
   try {
     await chatStore("readwrite", async store => {
-      const rows = recent(await promisifyRequest(store.get(key)))
-      const row = rows.find(r => r.day === day && r.model === model && r.threadId === threadId)
-      if (row) {
-        row.requests += requests
-        if (usage) {
-          row.input += usage.input
-          row.output += usage.output
-          row.reasoning += usage.reasoning
-        }
-      } else rows.push({ day, model, threadId, requests, input: 0, output: 0, reasoning: 0, ...usage })
-      store.put(rows, key)
-      await promisifyRequest(store.transaction)
+      const done = promisifyRequest(store.transaction)
+      await addUsage(store, session, model, threadId, usage, requests)
+      await done
     })
     usageChanges.dispatchEvent(new Event(session.accountId))
   } catch {

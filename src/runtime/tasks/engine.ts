@@ -109,11 +109,12 @@ export class Task {
     const state = this.state
     const { session, request } = this.input
     const unsubscribe = authStore.subscribe(() => {
-      if (getSession() !== session) this.stop()
+      if (getSession() !== session) this.controller.abort(Object.assign(new DOMException("会话已切换", "AbortError"), { detach: true }))
     })
     const deadline = setTimeout(() => this.controller.abort(budgetError()), limits.taskMs)
     const options = {
       ...request, signal: this.signal, enabledTools: state.enabled,
+      imageReply: this.input.temporary ? undefined : { messageId: state.messageId, parentId: state.parentId },
       effort: state.effort, requiredTools: this.input.recovery ? [] : request.requiredTools,
     }
     const files = new TaskFiles(this.input, state)

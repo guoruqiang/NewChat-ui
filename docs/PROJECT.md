@@ -4,7 +4,7 @@
 
 ## 1. 项目概述
 
-NewChat-ui 是一个独立的静态网页客户端，配合部署方的 New API 实例使用。它基于 assistant-ui，浏览器直接请求配置的 API，由 New API 控制台负责登录和令牌管理。站点通过 [config.json](../public/config.json) 配置，部署说明见 [DEPLOY.md](DEPLOY.md)。
+NewChat-ui 是一个独立的网页客户端，配合部署方的 New API 实例使用。它基于 assistant-ui，浏览器直接请求配置的 API，由 New API 控制台负责登录和令牌管理。Docker 默认只为生图和改图提供本站内存中继。站点通过 [config.json](../public/config.json) 配置，部署说明见 [DEPLOY.md](DEPLOY.md)。
 
 ## 2. 功能范围
 
@@ -127,7 +127,7 @@ New API 聊天预设使用本站地址加 `#key={key}&url={address}`。控制台
 | 文件解析 | pdfjs-dist、mammoth | 按需加载 |
 | 压缩与静态预览 | JSZip、parse5 | 3.10.2、8.1.1，按需加载 |
 | 测试 | Vitest + jsdom + Testing Library；端到端用 Playwright | Vitest 5.1 |
-| 部署 | Nginx 静态站点或现有 Docker 镜像 | 均只分发前端和公开配置 |
+| 部署 | Nginx 静态站点或现有 Docker 镜像 | 静态站点直连，Docker 可启用仅转发图片的中继 |
 
 要求 Node.js `>=22.13`。依赖版本写死。
 
@@ -351,7 +351,7 @@ export interface ChatSettings {
 
 ## 8. 安全与数据
 
-- API 密钥只保存在浏览器 localStorage，只发往会话绑定的 `apiBase`。切换接口地址时要求用户重新填写 API 密钥。不写进日志，不进 URL 查询参数，不上报。
+- API 密钥只保存在浏览器 localStorage，发送到会话绑定的 `apiBase`。唯一例外是启用本站图片中继时，生图和改图可经中继转发到部署方配置的 New API。自定义根地址直连。切换接口地址时要求用户重新填写 API 密钥。不写进日志，不进 URL 查询参数，不上报。
 - OAuth 访问令牌仅在当前页内存中使用，只发往授权时指定的 `oauthBase`。浏览器不保存 ID 令牌或刷新令牌。展示资料暂存在 sessionStorage，刷新时校验本机账号、授权地址和客户端 ID，退出、密钥失效和手动重新登录时清除。
 - 页面不加载任何第三方脚本、字体或统计。
 - Markdown 不渲染原始 HTML。

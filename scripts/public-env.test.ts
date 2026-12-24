@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { parseEnv } from "node:util"
 import { expect, test } from "vitest"
@@ -56,7 +56,7 @@ function generatedConfig(env: Record<string, string>) {
     const source = join(cwd, "dist/config.json")
     mkdirSync(join(cwd, "dist"))
     mkdirSync(join(cwd, "web"))
-    const original = JSON.stringify({ siteName: "原站", features: { readAloud: true }, apiBase: "/api" })
+    const original = JSON.stringify({ siteName: "原站", imageRelay: true, features: { readAloud: true }, apiBase: "/api" })
     writeFileSync(source, original)
     execFileSync(process.execPath, ["--experimental-strip-types", resolve("deploy/serve-config.mjs")], {
       cwd, stdio: "pipe", env: { SystemRoot: process.env.SystemRoot, TMP: cwd, TEMP: cwd, TMPDIR: cwd, ...env },
@@ -75,7 +75,8 @@ function generatedConfig(env: Record<string, string>) {
     expect(policy).toContain("sandbox allow-scripts;")
     expect(policy).not.toMatch(/allow-same-origin|'unsafe-eval'/)
     expect(csp).toContain("worker-src 'self';")
-    return { web: JSON.parse(web), csp, widget: widget.find(h => h.key === "Content-Security-Policy")!.value }
+    const relay = join(cwd, "relay.json")
+    return { relay: existsSync(relay) ? JSON.parse(readFileSync(relay, "utf8")) : undefined, web: JSON.parse(web), csp, widget: widget.find(h => h.key === "Content-Security-Policy")!.value }
   } finally {
     rmSync(cwd, { recursive: true, force: true })
   }
@@ -93,6 +94,8 @@ test("镜像默认沿用只读配置和同源策略，不打开授权框架", ()
 test.each([
   ["CHAT_API_BASE", "https://invalid:private-value"],
   ["CHAT_OAUTH_ON_PRESET", "private-value"],
+  ["RELAY_UPSTREAM", "https://private-value@api.example.test"],
+  ["CHAT_IMAGE_RELAY", "private-value"],
   ["API_ORIGIN", "private-value"],
   ["CONSOLE_ORIGIN", "https://private-value@console.example.test"],
 ])("容器拒绝无效的 %s，启动错误不包含配置值", (name, value) => {
@@ -229,4 +232,19 @@ test("允许手动修改接口地址需要显式开启，错误只提示变量�
 test("公开变量可以只关闭合并，不影响手动工作模式", () => {
   const config = mergePublicConfig({ features: { work: true } }, readPublicEnv({ CHAT_UNIFIED: "false" }))
   expect(parseSite(config, "http://localhost").features).toMatchObject({ unified: false, work: true })
+})
+
+test("容器默认开启中继，关闭或同源缺上游时剔除手填的中继开关，内网地址不公开", () => {
+  const url = "https://example.test/api"
+  const enabled = generatedConfig({ CHAT_API_BASE: url })
+  expect(enabled.web.imageRelay).toBe(true)
+  expect(enabled.relay).toEqual({ upstream: url })
+  for (const result of [generatedConfig({}), generatedConfig({ CHAT_API_BASE: url, CHAT_IMAGE_RELAY: "false" })]) {
+    expect(result.web).not.toHaveProperty("imageRelay")
+    expect(result.relay).toBeUndefined()
+  }
+  const proxy = generatedConfig({ RELAY_UPSTREAM: "http://private.test:3010/api/" })
+  expect(proxy.web.imageRelay).toBe(true)
+  expect(proxy.relay.upstream).toBe("http://private.test:3010/api/")
+  expect(JSON.stringify(proxy.web)).not.toContain("private.test")
 })

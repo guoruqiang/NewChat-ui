@@ -20,7 +20,7 @@ import { createAttachmentAdapter } from "@/features/attachments/adapter"
 import { authStore, expireSession, getOAuthDraft, isSessionExpired } from "@/features/auth/auth-store"
 import { RestoreDraft } from "@/features/auth/restore-draft"
 import { ProjectContext, useProjectDirectory } from "@/lib/projects"
-import { createChatStorage } from "@/lib/storage"
+import { createChatStorage, historyErrors } from "@/lib/storage"
 import { savedEffort, savePreference, Options, useFeature } from "@/lib/chat-options"
 import type { Session } from "@/lib/types"
 import { rememberQueued } from "@/runtime/context"
@@ -57,6 +57,31 @@ function useTaskQueue(model: ChatModelAdapter, adapters: LocalRuntimeOptions["ad
   const runtime = useLocalRuntime(adapter, { adapters: { ...adapters, suggestion }, unstable_enableMessageQueue: enabled })
   const thread = runtime.thread
   const history = useRuntimeAdapters()?.history
+  useEffect(() => {
+    if (temporary || !history || !site.imageRelay || !navigator.locks) return
+    const session = authStore.getSession()
+    if (!session || session.apiBase !== site.apiBase) return
+    const controller = new AbortController()
+    const { signal } = controller
+    let checked = false
+    const ready = () => !signal.aborted && !thread.getState().isLoading && !thread.getState().isRunning &&
+      authStore.getSession() === session
+    const recover = () => {
+      if (thread.getState().isRunning) checked = false
+      if (!ready() || checked) return
+      const id = aui.threadListItem.getState().remoteId
+      if (!id) return
+      checked = true
+      void import("@/lib/image-jobs").then(({ recoverImages }) => recoverImages(session, id, signal, async () => {
+        if (!ready()) return
+        const repo = await history.load()
+        if (ready() && repo.messages.length && aui.threadListItem.getState().remoteId === id) thread.import(repo)
+      })).catch(() => { if (!signal.aborted) historyErrors.dispatchEvent(new Event("error")) })
+    }
+    const stop = thread.subscribe(recover)
+    recover()
+    return () => { stop(); controller.abort() }
+  }, [aui, history, temporary, thread])
   useEffect(() => {
     if (!history || temporary || !navigator.locks || !site.features.schedule) return
     const id = aui.threadListItem.getState().id

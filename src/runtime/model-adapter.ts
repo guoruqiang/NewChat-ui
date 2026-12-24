@@ -121,6 +121,8 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
         viewImages: preset === "image" && supportsImages(model),
         requiredTools: required,
         threadId: threadId || undefined,
+        imageReply: threadId && unstable_parentId && unstable_assistantMessageId
+          ? { parentId: unstable_parentId, messageId: unstable_assistantMessageId } : undefined,
         searchId: unstable_threadId || messages[0]?.id,
         searchInput: enabled.web_search && !isolated ? recentText(messages, settings.contextCount) : undefined,
         effort: enabled.reasoning && effort && reasoningEfforts.includes(effort) ? effort : undefined,

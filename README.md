@@ -2,7 +2,7 @@
 
 **简体中文** · [English](README.en.md)
 
-配合 [New API](https://github.com/QuantumNous/new-api) 使用的网页对话客户端。纯静态站点，没有自己的后端，浏览器直接请求你的 New API，对话保存在用户本机。
+配合 [New API](https://github.com/QuantumNous/new-api) 使用的网页对话客户端。对话保存在用户本机。浏览器直连 New API，Docker 默认启用本站图片中继，让刷新或短暂断网后的用户能取回生成的图片。也支持纯静态部署。
 
 ![桌面界面](docs/design/desktop.png)
 
@@ -68,6 +68,7 @@ npm run dev
 ## 数据与隐私
 
 - API 密钥和对话保存在用户的浏览器里，换设备前请在「设置 → 数据」导出备份。
+- Docker 图片中继只转发生图和改图。密钥、提示词和参考图经过本站服务器，服务端不写日志或磁盘。图片在内存里暂存，浏览器确认保存后删除，生成后最长保留 1 小时。设置 `CHAT_IMAGE_RELAY=false` 可关闭。详见[图片中继](docs/DEPLOY.md#图片中继)。
 - 提问和附件会发送给你配置的 New API 及其上游，留存规则以服务方为准。
 - 「中」及以上强度、分工和深度研究会多次调用模型，消耗更多额度。
 

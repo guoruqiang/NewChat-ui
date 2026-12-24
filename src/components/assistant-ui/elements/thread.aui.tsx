@@ -1,3 +1,4 @@
+import { useCollecting } from "@/lib/image-progress"
 import { useFolder } from "@/features/workspace-folder/entry"
 import { PageContext } from "@/features/pages/context"
 import { useT } from "@/i18n"
@@ -387,6 +388,7 @@ function CopyButton() {
 }
 
 function UserMessage({ mobile }: { mobile: boolean }) {
+  const collecting = useCollecting(useAuiState(s => s.message.id))
   const t = useT()
   const [focused, setFocused] = useState(false)
   return (
@@ -422,6 +424,7 @@ function UserMessage({ mobile }: { mobile: boolean }) {
         </ActionBarPrimitive.Root>
         <BranchPicker className="h-8" />
       </div>
+      {collecting && <p role="status" className="text-muted-foreground self-start text-sm">{t("正在取回图片")}</p>}
     </MessagePrimitive.Root>
   )
 }

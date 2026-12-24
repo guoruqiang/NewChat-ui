@@ -1,6 +1,12 @@
 import type { Phrase } from "./zh-CN"
 
 export default {
+  "生图和改图时，密钥会经本站中继转发。图片只在中继内存中暂存，最多保留一小时。": "This site relays your key for image generation and editing. The relay holds images in memory for up to one hour.",
+  "渠道可能已计费。": "The provider may have charged for this request.",
+  "图片已过期或中继已重启，无法取回。": "The image expired or the relay restarted. It cannot be retrieved.",
+  "连接长时间没有数据。": "The connection timed out.",
+  "中继暂时不可用。": "Image relay is temporarily unavailable.",
+  "正在取回图片": "Retrieving image",
   "查看图片": "View image",
   "在浏览器中运行代码": "Run code in the browser",
   "运行代码": "Run code",

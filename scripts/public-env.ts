@@ -25,6 +25,13 @@ const numbers = {
   CHAT_MAX_DOCUMENT_CHARS: "maxDocumentChars",
 }
 
+export function readFlag(name: string, env: Record<string, string | undefined> = process.env) {
+  const flag = env[name]?.trim().toLowerCase()
+  if (!flag) return
+  if (flag !== "true" && flag !== "false") throw new Error(`${name} 应为 true 或 false。`)
+  return flag === "true"
+}
+
 export function readPublicEnv(env: Record<string, string | undefined>) {
   const overrides: Record<string, unknown> = {}
   function value(name: string) {
@@ -32,10 +39,8 @@ export function readPublicEnv(env: Record<string, string | undefined>) {
   }
   function readFlags(fields: Record<string, string>, target: Record<string, unknown>) {
     for (const [name, field] of Object.entries(fields)) {
-      const flag = value(name)?.toLowerCase()
-      if (!flag) continue
-      if (flag !== "true" && flag !== "false") throw new Error(`${name} 应为 true 或 false。`)
-      target[field] = flag === "true"
+      const flag = readFlag(name, env)
+      if (flag !== undefined) target[field] = flag
     }
   }
   for (const [name, field] of Object.entries(texts)) {

@@ -85,7 +85,15 @@ export const apiClient: ApiClient = {
         if (session !== authStore.getSession()) throw new DOMException("会话已切换", "AbortError");
         return response;
       });
-      const images = { generate: imagePost("/v1/images/generations"), edit: imagePost("/v1/images/edits"), finish: finishImage };
+      const images: ImageEndpoints = {
+        generate: imagePost("/v1/images/generations"), edit: imagePost("/v1/images/edits"), finish: finishImage,
+        relay: site.imageRelay && session.apiBase === site.apiBase ? (body, meta, task) => withSession(async current => {
+          const { relayImage } = await import("../image-jobs");
+          signal.throwIfAborted();
+          if (current !== session || authStore.getSession() !== session) throw new DOMException("会话已切换", "AbortError");
+          return relayImage(session, options, body, meta, task);
+        }) : undefined,
+      };
       if (options.imageTask) {
         const { requestImage } = await import("./images");
         yield { drawing: true };

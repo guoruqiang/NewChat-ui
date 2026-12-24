@@ -1,6 +1,6 @@
 # 部署 NewChat-ui
 
-应用只包含静态资源。浏览器向部署方指定的 New API 实例发送请求，控制台负责登录和签发令牌。
+支持纯静态部署。Docker 镜像默认启用本站图片中继。浏览器向部署方指定的 New API 实例发送请求，控制台负责登录和签发令牌。
 
 ## 1. 构建
 
@@ -57,9 +57,26 @@ docker compose ps
 - **从旧模板迁移**。替换 Compose 文件，或删除原有的 `build`、`pull_policy: build` 和 `./public/config.json:/app/dist/config.json:ro` 挂载。曾通过挂载配置的站点应先把自定义设置转入部署变量。若旧 `.env` 中有 `NEW_CHAT_IMAGE=new-chat:latest`，删除这行或换成带仓库名的镜像地址。执行 `docker compose pull` 后运行 `docker compose up -d --force-recreate`。旧挂载报 `not a directory` 时也可按此方法恢复，无需删除宿主机目录。
 - 只改变量后运行 `docker compose up -d`。更新镜像时先运行 `docker compose pull`。需要自行构建时，在源码目录执行 `docker build -t new-chat:local .`，再用 `NEW_CHAT_IMAGE=new-chat:local docker compose up -d --pull never` 启动。
 - 容器以普通用户运行。启动时读取镜像内置的 `/app/dist/config.json`，用公开变量覆盖对应字段，生成浏览器可见的 `/config.json`。部署配置只填公开信息，包括公共客户端 ID。请勿在 `.env` 或 `config.json` 中填写 API 密钥或 OAuth 客户端密钥。
-- 每位用户通过 OAuth 获取自己的聊天密钥，也可以从控制台预设进入或手动输入密钥。密钥由用户浏览器的 `localStorage` 保存，直接用于访问配置的聊天接口。聊天容器只提供静态文件。
+- 每位用户通过 OAuth 获取自己的聊天密钥，也可以从控制台预设进入或手动输入密钥。密钥由用户浏览器的 `localStorage` 保存，直接用于访问配置的聊天接口。启用图片中继时，只有生成和编辑图片的请求可由本站转发。
 - 容器自动允许连接配置的 API 和 OAuth 源。需要额外的可信接口源时填写 `API_ORIGIN`。控制台内嵌聊天页时，填写 `CONSOLE_ORIGIN`，例如 `https://console.example.com`。这两个变量只填协议、主机和必要的端口。开启预设授权后，容器还会允许在页面内加载授权服务和同源回调。
 - HTTPS 由外层反向代理提供。同源部署时，将 API 路径和授权服务路径交给 New API，保留 `/auto_login` 和 `/oauth/callback` 给聊天容器。跨域部署需在 New API 开放对应的跨域请求。
+
+### 图片中继
+
+Docker 的 `CHAT_IMAGE_RELAY` 默认为 `true`。设置为 `false` 并重建容器可恢复全部直连。静态站点、本机开发和用户自定义的 API 地址均直连。只有容器入口会生成公开的 `imageRelay` 开关，手填值在启动时被覆盖。
+
+中继只向部署方指定的 New API 转发 `/v1/images/generations` 和 `/v1/images/edits`。密钥、提示词和参考图会经过本站服务器。中继不记录请求内容，不写磁盘，按密钥摘要验证取图权限。图片在内存里等浏览器确认本机保存后立即删除，生成后最长保留 1 小时。临时聊天不写恢复记录，取到即确认，刷新后无法恢复。部署方和上游各自的留存策略仍需核对。
+
+| 部署情况 | 操作 |
+|---|---|
+| `CHAT_API_BASE` 为完整地址 | 默认用该地址，可用仅服务端读取的 `RELAY_UPSTREAM` 指定同一 New API 的内网根地址，保留子路径 |
+| 旧版同源路径升级 | 填写 `RELAY_UPSTREAM`。缺少时会提示一次，网站照常运行并直连。宿主机上的 New API 请填容器可达地址，容器内的 localhost 只指向容器自身 |
+| 反向代理 | 将 `/relay/` 转到聊天容器，允许 HEAD、POST、GET、DELETE 和 100 MB 请求体。保留 `x-relay*` 响应头，关闭请求头、正文记录、缓存和磁盘缓冲。浏览器分段查询最长等 25 秒，中继到 New API 需允许 10 分钟 |
+| 访问控制 | 公开站点按 IP 限流，外层代理覆盖不可信来源的转发地址。启用令牌 IP 白名单时，核对 New API 的 `TRUSTED_PROXIES`，确保能从可信中继取得真实 IP |
+| 容量 | 单个请求或结果至多 100 MB，最多 200 个任务，每个密钥 16 个。建议为暂存预留 512 MB 并再留至少相同余量。暂存上限取 512 MB 和总内存四分之一中的较小值。伪造密钥在上游拒绝前也会占用额度 |
+| 多实例与升级 | 同一用户固定到同一实例。重启会丢失尚未取走的图，可能已经计费。升级前等待任务结束 |
+
+浏览器先以无密钥的 HEAD 确认本站中继在线。中继首次接收前用无密钥的模型列表请求核对上游。没有服务、容量已满、上游地址错误且明确未受理时，浏览器会改为直连。提交回执丢失后只查询原编号，不重新提交。恢复依赖浏览器本机存储和 Web Locks。再次打开原对话可取回正在生成的图，后续任务仍需手动确认恢复。
 
 ## 2. 配置 New API
 

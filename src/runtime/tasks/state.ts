@@ -17,6 +17,7 @@ export const limits = {
 export type Phase = "waiting" | "running" | "input" | "paused" | "interrupted" | "completed" | "failed" | "cancelled"
 export type Step = { id: string; title: string; phase: Phase; resultCallId?: string }
 export type Invocation = {
+  images?: Record<number, string>
   id: string; name: string; stepId?: string; started: number; ended?: number
   phase: Phase; output?: string; signature?: string; reusedFrom?: string
 }
