@@ -248,3 +248,12 @@ test("容器默认开启中继，关闭或同源缺上游时剔除手填的中�
   expect(proxy.relay.upstream).toBe("http://private.test:3010/api/")
   expect(JSON.stringify(proxy.web)).not.toContain("private.test")
 })
+
+test("站点按部署变量开启或停用图像中间预览，默认允许", () => {
+  const apiBase = "https://api.example.test"
+  for (const flag of [undefined, "true", "false"]) {
+    const config = mergePublicConfig({ apiBase }, readPublicEnv({ CHAT_IMAGE_PREVIEW: flag }))
+    expect(parseSite(config, apiBase).features.imagePreview).toBe(flag !== "false")
+  }
+  expect(() => readPublicEnv({ CHAT_IMAGE_PREVIEW: "off" })).toThrow("CHAT_IMAGE_PREVIEW")
+})

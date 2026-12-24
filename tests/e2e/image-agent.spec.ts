@@ -136,6 +136,8 @@ const select = (page: Page, name: string) => page.getByRole("combobox", { name, 
 async function choose(page: Page, field: string, name: string) {
   await select(page, field).click()
   await page.getByRole("option", { name, exact: true }).click()
+  // 等上一个选择框的退场动画结束，避免把键盘操作交给旧列表。
+  await expect(page.getByRole("listbox")).toHaveCount(0)
 }
 
 for (const width of [1280, 390]) {
@@ -147,8 +149,11 @@ for (const width of [1280, 390]) {
     await choose(page, "比例", "16:9")
     await choose(page, "清晰度", "4K")
     await choose(page, "质量", "最高")
+    await page.mouse.move(0, 0)
     await select(page, "张数").press("Enter")
+    await expect(page.getByRole("option", { name: "自动", exact: true })).toBeFocused()
     await page.keyboard.press("End")
+    await expect(page.getByRole("option", { name: "× 8" })).toBeFocused()
     await page.keyboard.press("Enter")
     await expect(select(page, "张数")).toContainText("8")
     await shot(page, "v04/options-" + width)
@@ -285,3 +290,115 @@ test("图片菜单沿用原始参数、参考图和模型，改比例、下载�
   expect(chats[2]).toContain("用户指定要修改的图片是 img2。")
   await expect(button(page, "移除参考图")).toHaveCount(0)
 })
+
+test("GIF 帧参数与第一帧改图，保留原格式、隐藏框选、界面标注", async ({ page }) => {
+  // 本地测试用的两帧纯色 GIF，第一帧红色，第二帧蓝色。
+  const gif = "R0lGODlhIAAQAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQABQAAACwAAAAAIAAQAAAIJwABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjxADAgAh+QQBBQABACwAAAAAIAAQAIEAAP8AAAAAAAAAAAAIJwABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjxADAgA7"
+  await setup(page, 390, "light", "")
+  const actions = [[generate], "已生成动画", [edit("gif-edit")], "已修改动画"]
+  await page.route(responses, route => route.fulfill(turn("responses", actions.shift()!)))
+  const result = { json: { data: [{ b64_json: gif }] } }
+  await page.route(site.apiBase + "/v1/images/*", route => route.fulfill(result))
+  await enable(page)
+  await panel(page).click()
+  await choose(page, "格式", "GIF")
+  await expect(select(page, "帧数").locator('[data-slot="select-value"]')).toHaveText("9")
+  const ms = page.getByRole("spinbutton", { name: "每帧时长（毫秒）" })
+  await expect(ms).toHaveValue("200")
+  await choose(page, "帧数", "16")
+  await ms.fill("147")
+  await ms.press("Enter")
+  await expect(ms).toHaveValue("150")
+  await shot(page, "v04/gif-390")
+  await page.keyboard.press("Escape")
+  const sent = page.waitForRequest(site.apiBase + "/v1/images/generations")
+  await ask(page, "做成动图")
+  expect((await sent).postDataJSON()).toEqual({ frame_count: 16, frame_duration_ms: 150, output_format: "gif", model: site.imageModel,
+    prompt: "一只猫", n: 1, size: "auto", quality: "auto" })
+  await waitForSavedReply(page, "已生成动画")
+  const image = page.getByRole("img", { name: "生成的图像" })
+  await expect(image).toHaveAttribute("src", "data:image/gif;base64," + gif)
+  await image.click()
+  await expect(button(page, "编辑区域")).toHaveCount(0)
+  await expect(page.getByText("修改 GIF 时仅使用第一帧，无法框选重画。")).toBeVisible()
+  await page.keyboard.press("Escape")
+  const modified = page.waitForRequest(site.apiBase + "/v1/images/edits")
+  await ask(page, "改为蓝色")
+  const req = await modified
+  const form = await new Response(new Uint8Array(req.postDataBuffer()!), { headers: { "content-type": req.headers()["content-type"] } }).formData()
+  expect(form.has("stream") || form.has("partial_images")).toBe(false)
+  expect([form.get("output_format"), form.get("frame_count"), form.get("frame_duration_ms")]).toEqual(["gif", "16", "150"])
+  const file = form.get("image") as File
+  expect(file.type).toBe("image/png")
+  const first = await page.evaluate(async b64 => {
+    const picture = new Image()
+    picture.src = "data:image/png;base64," + b64
+    await picture.decode()
+    const ctx = document.createElement("canvas").getContext("2d")!
+    ctx.drawImage(picture, 0, 0)
+    return [...ctx.getImageData(0, 0, 1, 1).data]
+  }, Buffer.from(await file.arrayBuffer()).toString("base64"))
+  expect(first).toEqual([255, 0, 0, 255])
+  await waitForSavedReply(page, "已修改动画")
+  await expect(image).toHaveCount(2)
+})
+
+test("通用设置关闭预览后刷新仍保留，生成和编辑均恢复原请求", async ({ page }) => {
+  await setup(page, 1280, "light", "")
+  await (await openComposerMenu(page)).getByRole("menuitem", { name: "对话设置" }).click()
+  const settings = await selectCategory(page, "通用")
+  await settings.getByRole("button", { name: "生成时预览图像，开启" }).click()
+  await page.getByRole("menuitemradio", { name: "停用" }).click()
+  await expect(settings.getByRole("button", { name: "生成时预览图像，停用" })).toBeVisible()
+  await page.reload()
+  const actions = [[generate], "完成一", [edit("again")], "完成二"]
+  await page.route(responses, route => route.fulfill(turn("responses", actions.shift()!)))
+  await page.route(site.apiBase + "/v1/images/*", route => route.fulfill({ json: { data: [{ b64_json: png }] } }))
+  const sent = page.waitForRequest(site.apiBase + "/v1/images/generations")
+  await ask(page, "画图")
+  expect((await sent).postDataJSON()).toEqual({ model: site.imageModel, prompt: "一只猫", size: "auto", quality: "auto", n: 1 })
+  await waitForSavedReply(page, "完成一")
+  const modified = page.waitForRequest(site.apiBase + "/v1/images/edits")
+  await ask(page, "改图")
+  const req = await modified
+  const form = await new Response(new Uint8Array(req.postDataBuffer()!), { headers: { "content-type": req.headers()["content-type"] } }).formData()
+  expect([...form.keys()]).toEqual(["model", "prompt", "image"])
+  await waitForSavedReply(page, "完成二")
+})
+
+for (const width of [390, 1280]) {
+  test("英文图像设置和图片菜单无混排 " + width, async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("new-api-chat:language", "en"))
+    await setup(page, width, width === 390 ? "dark" : "light", "")
+    await button(page, "Add files or change chat settings").click()
+    await page.getByRole("menuitemcheckbox", { name: "Create image" }).click()
+    await button(page, "Image settings").click()
+    await choose(page, "Format", "GIF")
+    const options = page.locator('[data-slot="popover-content"]')
+    await expect(options).toContainText("Frame duration")
+    await expect(options).not.toContainText(/[\u3400-\u9fff]/)
+    await shot(page, "v04/en-gif-" + width)
+    await button(page, "Reset to auto").click()
+    await page.keyboard.press("Escape")
+    const protocol = width === 390 ? "chat" : "responses"
+    if (protocol === "chat") {
+      await button(page, "Add files or change chat settings").click()
+      await page.getByRole("menuitem", { name: "Chat settings" }).click()
+      await button(page, "Back to categories").click()
+      await button(page, "Models").click()
+      await button(page, "Edit model " + site.defaultModel).click()
+      await page.getByLabel("Chat endpoint").selectOption("chat")
+      await button(page, "Save model").click()
+      await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click()
+    }
+    const actions = [[generate], "Ready"]
+    await page.route(protocol === "chat" ? completions : responses, route => route.fulfill(turn(protocol, actions.shift()!)))
+    await page.route(site.apiBase + "/v1/images/generations", route => route.fulfill({ json: { data: [{ b64_json: png }] } }))
+    await ask(page, "Draw a cat")
+    await waitForSavedReply(page, "Ready")
+    await button(page, "Image actions").click()
+    await expect(menu(page, "Regenerate image")).toBeVisible()
+    await expect(page.getByRole("menu")).not.toContainText(/[\u3400-\u9fff]/)
+    await shot(page, "v04/en-actions-" + width)
+  })
+}

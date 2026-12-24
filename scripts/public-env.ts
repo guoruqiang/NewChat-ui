@@ -60,6 +60,7 @@ export function readPublicEnv(env: Record<string, string | undefined>) {
     CHAT_SCHEDULE: "schedule",
     CHAT_RUN_CODE: "runCode",
     CHAT_WIDGETS: "widgets",
+    CHAT_IMAGE_PREVIEW: "imagePreview",
     CHAT_AUTO_OPEN: "autoOpen",
     CHAT_SUMMARY: "summary",
     CHAT_STATUS_ASK: "statusAsk",

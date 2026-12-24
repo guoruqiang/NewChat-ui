@@ -50,6 +50,7 @@ function parseFeatures(value: unknown = {}) {
     schedule: flag("schedule", true),
     runCode: flag("runCode", true),
     widgets: flag("widgets", true),
+    imagePreview: flag("imagePreview", true),
     autoOpen: flag("autoOpen", true),
     summary: flag("summary", true),
     statusAsk: flag("statusAsk", true),

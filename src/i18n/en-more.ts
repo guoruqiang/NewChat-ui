@@ -1,6 +1,11 @@
 import type { Phrase } from "./zh-CN"
 
 export default {
+  "图像流已结束，未收到最终图片。": "Image stream ended without a final image.",
+  "生成中的预览图": "Image in progress",
+  "生成时预览图像": "Preview images while generating",
+  "每帧时长（毫秒）": "Frame duration (ms)",
+  "帧数": "Frames",
   "修改 GIF 时仅使用第一帧，无法框选重画。": "GIF edits use only the first frame. Region edits are unavailable.",
   "请从图片菜单重新选择操作。": "Please choose the action again from the image menu.",
   "框选重画会将 SVG 转为 PNG。": "Region edits convert SVG to PNG.",

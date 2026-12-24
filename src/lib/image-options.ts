@@ -40,7 +40,7 @@ export function imageAbility(model: string) {
 export function imageChoices(model: string) {
   const ability = imageAbility(model)
   return {
-    format: ["png", "jpeg", "webp", ...ability.vector ? ["svg"] : []],
+    format: ["png", "jpeg", "webp", ...ability.vector ? ["svg", "gif"] : []],
     ratio: ability.custom ? ratios : ratios.slice(0, 3),
     resolution: ability.custom ? resolutions : [],
     quality: ["low", "medium", "high", ...ability.extended ? ["xhigh", "max"] : []],
@@ -54,6 +54,11 @@ export function validImageOptions(value: unknown, model: string): ImageOptions {
   const body = value as Record<string, unknown>
   for (const [field, choices] of Object.entries(imageChoices(model))) {
     if ((choices as unknown[]).includes(body[field])) Object.assign(selected, { [field]: body[field] })
+  }
+  if (selected.format === "gif") {
+    const { frameCount, frameDuration } = body
+    selected.frameCount = typeof frameCount === "number" && Number.isInteger(frameCount) && frameCount >= 2 && frameCount <= 16 ? frameCount : 9
+    selected.frameDuration = typeof frameDuration === "number" && frameDuration % 10 === 0 && frameDuration >= 20 && frameDuration <= 2000 ? frameDuration : 200
   }
   return selected
 }

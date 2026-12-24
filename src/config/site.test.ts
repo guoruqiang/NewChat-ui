@@ -27,7 +27,7 @@ test("登录按钮名称默认为「使用 New API 登录」，可由配置修�
   expect(() => parseSite({ loginLabel: false }, origin)).toThrow("loginLabel")
 })
 
-const modes = { pages: true, schedule: true, runCode: true, widgets: true, autoOpen: true, summary: true, statusAsk: true, memory: true, suggestions: true, notify: true, unified: true, work: true, code: true, agents: true, office: true }
+const modes = { pages: true, schedule: true, runCode: true, widgets: true, imagePreview: true, autoOpen: true, summary: true, statusAsk: true, memory: true, suggestions: true, notify: true, unified: true, work: true, code: true, agents: true, office: true }
 
 test("语音开关可以分别启用，旧配置和未指定的开关默认关闭", () => {
   expect(parseSite({}, origin).features).toEqual({ dictation: false, voiceMode: false, readAloud: false, ...modes })
@@ -42,7 +42,7 @@ test("通知、工作、编程、子智能体和办公导出默认开启，站�
     .toMatchObject({ pages: false, schedule: false, runCode: false, widgets: false, autoOpen: false, summary: false, statusAsk: false, memory: false, suggestions: false, notify: false, work: false, code: true, agents: true, office: false })
 })
 
-test.each([null, [], "true", { dictation: "true" }, { readAloud: null }, { voiceMode: 1 }, { work: "false" }, { agents: 0 }, { pages: "true" }, { schedule: 1 }, { runCode: "false" }, { widgets: "true" }, { autoOpen: 1 }, { summary: "on" }, { statusAsk: "on" }, { memory: "on" }])(
+test.each([null, [], "true", { dictation: "true" }, { readAloud: null }, { voiceMode: 1 }, { work: "false" }, { agents: 0 }, { pages: "true" }, { schedule: 1 }, { runCode: "false" }, { widgets: "true" }, { autoOpen: 1 }, { imagePreview: "true" }, { summary: "on" }, { statusAsk: "on" }, { memory: "on" }])(
   "拒绝格式错误的语音功能配置 %o", features => {
     expect(() => parseSite({ features }, origin)).toThrow("features")
   },

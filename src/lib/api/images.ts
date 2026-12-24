@@ -1,15 +1,17 @@
 import type { ImageGrant } from "@/features/artifacts/grant"
 import type { ImageRef } from "@/runtime/image-refs"
 import type { ThreadMessage } from "@assistant-ui/react"
+import { readEvents } from "./sse"
+import { previewSlot } from "./image-preview"
 import { getSession } from "./session"
 import { parseUsage } from "@/features/usage/store"
 import { site } from "@/config/site"
-import { ApiError, type ChatDelta, type ChatRequest, type ImageMeta, type ImageOptions, type ImageTask } from "@/lib/types"
-import { formats, imageMeta, imageTools, rasterImage, savedImage } from "@/lib/image-data"
+import { ApiError, type ChatDelta, type ChatRequest, type ImageMeta, type ImageOptions, type ImageTask, type Session } from "@/lib/types"
+import { formats, imageLimits, imageMeta, imageTools, rasterImage, savedImage } from "@/lib/image-data"
 import { imageAbility, mergeSize, ratios, resolutions, sizeOf } from "@/lib/image-options"
 import { svgData } from "@/lib/svg"
 import { anySignal, parseUrl } from "@/lib/compat"
-import { emptyResultError, isAbortError, readToolPayload } from "./errors"
+import { apiError, emptyResultError, isAbortError, readToolPayload } from "./errors"
 import type { FunctionCall } from "./tools"
 
 type Usage = ChatDelta["usage"]
@@ -30,7 +32,7 @@ function parameters(model = site?.imageModel ?? "") {
       ? ["auto", ...ratios.flatMap(ratio => resolutions.map(tier => sizeOf(ratio, tier)))] : sizes },
     quality: { type: "string", enum: ability.extended ? [...qualities, "xhigh", "max"] : qualities },
     background: { type: "string", enum: backgrounds },
-    format: { type: "string", enum: formats.slice(0, ability.vector ? 4 : 3), description: "仅当用户要求 SVG、矢量图或指定格式时填写。" },
+    format: { type: "string", enum: formats.slice(0, ability.vector ? 5 : 3), description: "仅当用户要求 SVG、矢量图、动态 GIF 或指定格式时填写。" },
   }
 }
 const backgrounds = ["auto", "transparent", "opaque"]
@@ -85,7 +87,8 @@ export function imageFunctions(refs: Map<string, Reference>, model?: string, age
 
 export function applyImageOptions(task: ImageTask, selected: ImageOptions = {}): ImageTask {
   const format = selected.format ?? task.format ?? (task.images?.[0]?.startsWith("data:image/svg+xml;") ? "svg" : undefined)
-  return { ...task, format, quality: selected.quality ?? task.quality, size: mergeSize(task.size, selected),
+  const gif = format === "gif" ? { frameCount: selected.frameCount ?? 9, frameDuration: selected.frameDuration ?? 200 } : {}
+  return { ...task, format, ...gif, quality: selected.quality ?? task.quality, size: mergeSize(task.size, selected),
     background: format === "jpeg" && task.background === "transparent" ? undefined : task.background }
 }
 
@@ -205,8 +208,27 @@ async function download(url: string, signal: AbortSignal, key?: string) {
   return localImage(data, key)
 }
 
-export async function parseImage(response: Response, signal: AbortSignal, key?: string) {
-  const payload = await readToolPayload(response, "image")
+async function readImageStream(response: Response, signal: AbortSignal, key?: string, message?: string) {
+  const update = previewSlot(getSession(), message)
+  try {
+    for await (const frame of readEvents(response.body!, signal, response.status)) {
+      if (frame.error || frame.type === "error" || frame.status === "failed") throw apiError(frame, response.status)
+      if (frame.type === "image_generation.partial_image" || frame.type === "image_edit.partial_image") {
+        if (typeof frame.b64_json === "string" && update) {
+          try { update(localImage(frame.b64_json, key)) } catch { /* 损坏的预览帧不应丢掉最终图 */ }
+        }
+      } else if (frame.type === "image_generation.completed" || frame.type === "image_edit.completed") {
+        return { data: [frame], usage: frame.usage, svg_usage: undefined }
+      }
+    }
+    signal.throwIfAborted()
+    throw new ApiError("server", "图像流已结束，未收到最终图片。", response.status)
+  } finally { update?.() }
+}
+
+export async function parseImage(response: Response, signal: AbortSignal, key?: string, message?: string) {
+  const stream = response.ok && response.body && /^text\/event-stream\b/i.test(response.headers.get("content-type") ?? "")
+  const payload = stream ? await readImageStream(response, signal, key, message) : await readToolPayload(response, "image")
   const usage = parseUsage(payload?.usage)
   const svg = typeof payload?.svg_usage?.model === "string"
     ? { model: payload.svg_usage.model as string, usage: parseUsage(payload.svg_usage.usage ?? payload.svg_usage) } : undefined
@@ -255,19 +277,46 @@ export async function restoreRegion(delta: ChatDelta, original?: string, mask?: 
   return delta
 }
 
+const noStream = new WeakMap<Session, Set<string>>()
+
 export async function requestImage(task: ImageTask, options: ChatRequest, endpoints?: ImageEndpoints): Promise<ChatDelta> {
   if (!endpoints) throw new Error("缺少图像接口。")
-  const key = getSession()?.apiKey
+  const session = getSession()
   const model = task.model ?? options.imageModel ?? site.imageModel
+  const stream = !!options.imagePreview && task.format !== "svg" && task.format !== "gif" &&
+    !(session && noStream.get(session)?.has(model))
+  try {
+    return await sendImage(task, options, endpoints, model, stream)
+  } catch (error) {
+    // 只在上游明确拒绝流式请求后重试。断网、500 和没有终帧的流均不重投。
+    if (!stream || !(error instanceof ApiError) || (error.status !== 400 && error.status !== 422) ||
+        options.signal.aborted || getSession() !== session || options.allowImage?.() === false) throw error
+    const budget = options.imageBudget
+    if (budget) {
+      if (budget.requests >= imageLimits.imageRequests) throw error
+      budget.requests++
+      if (task.callId) options.imageProgress?.(task.callId)
+    }
+    const result = await sendImage(task, options, endpoints, model, false)
+    if (session) noStream.set(session, (noStream.get(session) ?? new Set<string>()).add(model))
+    return result
+  }
+}
+
+async function sendImage(task: ImageTask, options: ChatRequest, endpoints: ImageEndpoints, model: string, stream: boolean): Promise<ChatDelta> {
+  const key = getSession()?.apiKey
   const { prompt, size, quality, background, format, images, mask } = task
   const meta = imageMeta({ ...task, model }, key)
   if (!meta) throw new Error("图像参数或图片编号无效，请重新指定图片和要求。")
   const fields = { model, prompt, ...size && { size }, ...quality && { quality }, ...background && { background },
     ...format && { output_format: format } }
   const author = format === "svg" && site?.svgModel
+  const animation = format === "gif" ? { frame_count: meta.frameCount ?? 9, frame_duration_ms: meta.frameDuration ?? 200 } : undefined
   const body = images?.length
-    ? await editBody(images, { ...fields, ...author && { "svg[model]": author } }, mask)
-    : { ...fields, n: 1, ...author && { svg: { model: author } } }
+    ? await editBody(images, { ...fields, ...author && { "svg[model]": author },
+        ...animation && { frame_count: String(animation.frame_count), frame_duration_ms: String(animation.frame_duration_ms) },
+        ...stream && { stream: "true", partial_images: "2" } }, mask)
+    : { ...fields, n: 1, ...author && { svg: { model: author } }, ...animation, ...stream && { stream: true, partial_images: 2 } }
   const relayed = await endpoints.relay?.(body, meta, task)
   if (relayed) return relayed
   const timeout = AbortSignal.timeout(600_000)
@@ -276,7 +325,7 @@ export async function requestImage(task: ImageTask, options: ChatRequest, endpoi
   try {
     signal.throwIfAborted()
     const response = await (images?.length ? endpoints.edit : endpoints.generate)(body, signal, meta)
-    result = await parseImage(response, signal, key)
+    result = await parseImage(response, signal, key, stream ? options.imageMessageId ?? options.imageReply?.messageId : undefined)
     signal.throwIfAborted()
     return await restoreRegion(imageResult(result, meta), images?.[0], mask)
   } catch (error) {

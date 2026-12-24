@@ -59,6 +59,8 @@ features:
   runCode: true
   widgets: true
   autoOpen: true
+  # Display partial images while generating. The user can opt out.
+  imagePreview: true
   # Allow on-demand summaries. Users opt in before generating one.
   summary: true
   # Allow progress questions. Each request is initiated by the user.

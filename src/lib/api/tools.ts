@@ -385,7 +385,7 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
           budget.requests++
           options.imageProgress?.(id)
         }
-        const value = await requestImage({ ...task, callId: id, ...batch && { index, batchSize: tasks.length } }, options, images)
+        const value = await requestImage({ ...task, callId: id, ...batch && { index, batchSize: tasks.length } }, options.imageAgent ? { ...options, imageBudget: budget } : options, images)
         return { value }
       } catch (error) {
         if (isAbortError(error) || options.signal.aborted || error instanceof ApiError && error.kind === "auth") {

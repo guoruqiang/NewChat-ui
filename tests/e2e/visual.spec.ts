@@ -283,7 +283,7 @@ test("取消、编程优先和切换草稿都不把研究带入普通请求", as
 })
 
 for (const mobile of [false, true]) test.describe(mobile ? "触屏" : "鼠标", () => {
-  test.use({ hasTouch: mobile })
+  test.use({ hasTouch: mobile, features: { imagePreview: false } })
   test("反向框选生成原尺寸 PNG，原图、新图和草稿保留，失败不重发", async ({ page }) => {
     const editRequests: Request[] = []
     const chatRequests: string[] = []

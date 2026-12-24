@@ -128,6 +128,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
         viewImages: preset === "image" && supportsImages(model),
         requiredTools: required,
         threadId: threadId || undefined,
+        imagePreview: featureEnabled("imagePreview"), imageMessageId: unstable_assistantMessageId,
         imageReply: threadId && unstable_parentId && unstable_assistantMessageId
           ? { parentId: unstable_parentId, messageId: unstable_assistantMessageId } : undefined,
         searchId: unstable_threadId || messages[0]?.id,

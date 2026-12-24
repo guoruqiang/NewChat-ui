@@ -25,7 +25,7 @@ export function activity(text: string) {
     const reason = text.slice(prefix.length)
     return t(prefix) + (prefix === "联网搜索不可用。独立搜索："
       ? reason.replace("。自带搜索：", t("。自带搜索：")).replace("。对话接口：", t("。对话接口："))
-      : reason)
+      : notice(reason))
   }
   return notice(text)
 }

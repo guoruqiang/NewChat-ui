@@ -1,10 +1,12 @@
+import { buffer } from "node:stream/consumers"
+import { exportAll } from "./artifact-fixtures"
 import { createServer, type Server, type ServerResponse } from "node:http"
 import { expect, type Page } from "@playwright/test"
 import { createRelay } from "../../scripts/image-relay"
 import { testConfig } from "../../src/test/site"
 import { openComposerMenu } from "./controls"
 import { home, loginLink, site, storage, test } from "./mock-api"
-import { ask, call, responses, setup, turn } from "./task-fixtures"
+import { ask, call, responses, setup, shot, turn } from "./task-fixtures"
 
 const png = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAIAAACDRijCAAAAI0lEQVR4nGNMmHSGgRqAiSqmMIwaRAwYDWzCYDSMCIPBF0YAPQAB3pMZjrIAAAAASUVORK5CYII="
 const servers: Server[] = []
@@ -42,6 +44,7 @@ async function records(page: Page) {
 }
 
 async function fixture(page: Page, scenario: string) {
+  const bodies: Buffer[] = []
   const calls: string[] = []
   const paths: string[] = []
   const pending: ServerResponse[] = []
@@ -54,7 +57,7 @@ async function fixture(page: Page, scenario: string) {
       expect(req.headers.authorization).toBeUndefined()
       return res.writeHead(401, { "content-type": scenario === "wrong" ? "text/html" : "application/json" }).end("{}")
     }
-    for await (const _ of req) { /* 接收完整请求体 */ }
+    bodies.push(await buffer(req))
     calls.push(req.url!)
     expect(req.headers.authorization).toBe("Bearer sk-browser-test")
     pending.push(res)
@@ -86,7 +89,7 @@ async function fixture(page: Page, scenario: string) {
   if (scenario === "agent") await (await openComposerMenu(page)).getByRole("menuitemcheckbox", { name: "创建图像" }).click()
   await ask(page, prompt)
   return {
-    relay, calls, paths, pending, chats, setOffline(value: boolean) { offline = value },
+    relay, calls, bodies, paths, pending, chats, setOffline(value: boolean) { offline = value },
     finish() { pending[0].writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(answer)) },
     get closed() { return closed }, get direct() { return direct },
   }
@@ -249,3 +252,124 @@ for (const mode of ["direct", "relay", "reload"]) {
     expect(server?.chats.length ?? count).toBe(2)
   })
 }
+
+const eventLine = (body: object) => "data: " + JSON.stringify(body) + "\n\n"
+async function storedText(page: Page) {
+  return page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>(resolve => {
+      const req = indexedDB.open("keyval-store")
+      req.onsuccess = () => resolve(req.result)
+    })
+    try {
+      const req = db.transaction("keyval").objectStore("keyval").getAll()
+      return await new Promise<string>(resolve => { req.onsuccess = () => resolve(JSON.stringify(req.result)) })
+    } finally { db.close() }
+  })
+}
+
+for (const scenario of ["direct", "reconnect", "refresh"]) {
+  test("预览帧只在内存展示，断线和刷新取回最终图 " + scenario, async ({ page }) => {
+    const draft = await page.evaluate(() => {
+      const canvas = Object.assign(document.createElement("canvas"), { width: 240, height: 160 })
+      const ctx = canvas.getContext("2d")!
+      ctx.fillStyle = "#e6f0fa"
+      ctx.fillRect(0, 0, 240, 160)
+      ctx.fillStyle = "#416d58"
+      ctx.fillRect(116, 70, 8, 70)
+      ctx.beginPath()
+      ctx.arc(120, 62, 42, 0, Math.PI * 2)
+      ctx.fill()
+      return canvas.toDataURL().split(",")[1]
+    })
+    const first = eventLine({ type: "image_generation.partial_image", b64_json: draft })
+    const end = eventLine({ type: "image_generation.completed", b64_json: png, usage: answer.usage })
+    const preview = page.getByRole("img", { name: "生成中的预览图" })
+    let server
+    if (scenario === "direct") {
+      // Playwright 的 fulfill 会一次交付整个响应。在浏览器内按真实帧边界分两次交付已拦截的响应。
+      await page.addInitScript(({ path, first, end }) => {
+        const original = window.fetch
+        window.fetch = async (input, init) => {
+          if (String(input) !== path) return original(input, init)
+          const response = await original(input, init)
+          if (!response.ok) return response
+          return new Response(new ReadableStream({
+            start(ctrl) {
+              const enc = new TextEncoder()
+              ctrl.enqueue(enc.encode(first))
+              window.addEventListener("test-final", () => { ctrl.enqueue(enc.encode(end)); ctrl.close() }, { once: true })
+            },
+          }), { headers: { "Content-Type": "text/event-stream" } })
+        }
+      }, { path: site.apiBase + "/v1/images/generations", first, end })
+      let calls = 0
+      await page.route(responses, route => route.fulfill(turn("responses", ++calls === 1 ? [draw] : "已经画好")))
+      await page.route(site.apiBase + "/v1/images/generations", route => {
+        expect(route.request().postDataJSON()).toMatchObject({ stream: true, partial_images: 2 })
+        return route.fulfill({ status: 200, body: "" })
+      })
+      await setup(page, 390, "dark", "")
+      await (await openComposerMenu(page)).getByRole("menuitemcheckbox", { name: "创建图像" }).click()
+      await ask(page, prompt)
+    } else {
+      server = await fixture(page, "preview")
+      await expect.poll(() => server!.calls.length).toBe(1)
+      expect(JSON.parse(server.bodies[0].toString())).toMatchObject({ stream: true, partial_images: 2 })
+      server.pending[0].writeHead(200, { "content-type": "text/event-stream; charset=utf-8" }).write(first)
+    }
+    await expect(preview).toHaveAttribute("src", "data:image/png;base64," + draft)
+    await expect(picture(page)).toHaveCount(0)
+    expect(await storedText(page)).not.toContain(draft)
+    await shot(page, "v04/preview-" + scenario)
+    if (server) {
+      if (scenario === "refresh") {
+        await page.reload()
+        await thread(page).click()
+        await expect(preview).toHaveAttribute("src", "data:image/png;base64," + draft)
+      } else {
+        const offset = "?from=" + Buffer.byteLength(first)
+        server.setOffline(true)
+        await expect.poll(() => server!.paths.filter(p => p.endsWith(offset)).length).toBeGreaterThanOrEqual(2)
+        await expect(preview).toBeVisible()
+        server.setOffline(false)
+        await page.evaluate(() => window.dispatchEvent(new Event("online")))
+      }
+      server.pending[0].end(end)
+    } else await page.evaluate(() => window.dispatchEvent(new Event("test-final")))
+    await expect(picture(page)).toHaveAttribute("src", "data:image/png;base64," + png)
+    await expect(preview).toHaveCount(0)
+    if (server) {
+      expect(server.calls).toHaveLength(1)
+      expect(server.direct).toBe(0)
+      await expect.poll(() => records(page)).toEqual([])
+    }
+    expect(await storedText(page)).not.toContain(draft)
+    if (scenario === "reconnect") {
+      const backup = JSON.stringify(await exportAll(page))
+      expect(backup).not.toContain(draft)
+      expect(backup).toContain(png)
+    }
+  })
+}
+
+test("中继拒绝流式参数后以新编号重试，后续同模型不再发送预览参数", async ({ page }) => {
+  const server = await fixture(page, "retry")
+  await expect.poll(() => server.calls.length).toBe(1)
+  server.pending[0].writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "不支持 stream" } }))
+  await expect.poll(() => server.calls.length).toBe(2)
+  server.pending[1].writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(answer))
+  await expect(page.getByText("已经画好")).toBeVisible()
+  await page.getByRole("button", { name: "图片操作" }).click()
+  await page.getByRole("menuitem", { name: "重新生成图片" }).click()
+  await expect.poll(() => server.calls.length).toBe(3)
+  server.pending[2].writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(answer))
+  await expect(picture(page)).toHaveCount(2)
+  const [first, second, third] = server.bodies.map(value => JSON.parse(value.toString()))
+  expect(first).toEqual({ ...second, stream: true, partial_images: 2 })
+  expect(second).not.toHaveProperty("stream")
+  expect(second).not.toHaveProperty("partial_images")
+  expect(third).toEqual(second)
+  expect(new Set(server.paths.filter(path => path.startsWith("POST "))).size).toBe(3)
+  expect(server.direct).toBe(0)
+  await expect.poll(() => records(page)).toEqual([])
+})

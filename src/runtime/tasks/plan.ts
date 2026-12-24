@@ -20,6 +20,7 @@ export function imagePrompt(options: ImageOptions, target?: string) {
     "结果不符合明确要求时最多自行重画一次。不要为了更好看而反复生成。失败时说明原因。",
     "图片会自动展示。完成后用一两句话回应，不要输出图片链接或复述提示词。",
     "用户要 SVG 或矢量图时，在生图工具里把 format 设为 svg。不要在回答里自己写 SVG 代码，也不要用文字或代码代替图片。失败时说明原因，不改用其他格式。",
+    "用户明确需要动态 GIF 时选 format 为 gif，在提示词中说明动作和循环。修改 GIF 时只参考第一帧。",
     target ? "用户指定要修改的图片是 " + target + "。" : "",
     options.count ? "用户本次要 " + options.count + " 张新图。" : "",
   ].filter(Boolean).join("\n")

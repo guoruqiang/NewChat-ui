@@ -47,7 +47,7 @@ async function checkEdit(req: Request, expected: string, prompt = "把天空改�
   expect(type).toContain("multipart/form-data; boundary=")
   expect(req.headers().authorization).toBe("Bearer sk-browser-test")
   const form = await new Response(new Uint8Array(req.postDataBuffer()!), { headers: { "content-type": type } }).formData()
-  expect([...form.keys()]).toEqual(["model", "prompt", "image"])
+  expect([...form.keys()]).toEqual(["model", "prompt", "stream", "partial_images", "image"])
   expect(form.get("model")).toBe("gpt-image-2.6-flare")
   expect(form.get("prompt")).toBe(prompt)
   const image = form.get("image") as File
@@ -93,7 +93,7 @@ test("自动生成并展示图片，放大、下载、刷新后按编号编辑�
     const req = await sent
     expect(req.method()).toBe("POST")
     expect(req.headers().authorization).toBe("Bearer sk-browser-test")
-    expect(req.postDataJSON()).toEqual({ model: "gpt-image-2.6-flare", ...params, n: 1 })
+    expect(req.postDataJSON()).toEqual({ model: "gpt-image-2.6-flare", ...params, n: 1, stream: true, partial_images: 2 })
   } finally { release() }
   await expect(page.getByText("落日画好了。")).toBeVisible()
   await expect(page.getByText("正在生成图像")).toHaveCount(0)
@@ -265,7 +265,7 @@ for (const saved of [true, false]) {
 
 test("兼容接口自动生图，图像模型按账号记忆，清空后沿用站点配置", async ({ page }) => {
   const requests: Request[] = []
-  await page.route("**/config.json", route => route.fulfill({ json: { ...testConfig, imageModel: "site-image" } }))
+  await page.route("**/config.json", route => route.fulfill({ json: { ...testConfig, imageModel: "site-image", features: { imagePreview: false } } }))
   await page.route(completions, route => {
     requests.push(route.request())
     const fn = { name: draw.name, arguments: draw.arguments }

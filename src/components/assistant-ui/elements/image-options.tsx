@@ -1,4 +1,5 @@
 import { useAui, useAuiState } from "@assistant-ui/react"
+import { useState } from "react"
 import { ImageIcon, XIcon } from "lucide-react"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -9,6 +10,27 @@ import { imageChoices } from "@/lib/image-options"
 
 const labels = { format: "格式", ratio: "比例", resolution: "清晰度", quality: "质量", count: "张数" } as const
 const quality = { low: "低", medium: "中", high: "高", xhigh: "极高", max: "最高" } as const
+
+function FrameDuration({ value, change }: { value: number; change(value: number): void }) {
+  const t = useT()
+  const [draft, setDraft] = useState(String(value))
+  function apply() {
+    const next = draft ? Math.max(20, Math.min(2000, Math.round(Number(draft) / 10) * 10)) : value
+    setDraft(String(next))
+    change(next)
+  }
+  return <label className="flex items-center justify-between gap-2">
+    {t("每帧时长（毫秒）")}
+    <input type="number" min="20" max="2000" step="10" value={draft} onBlur={apply}
+      onChange={event => {
+        const { value, valueAsNumber, validity } = event.currentTarget
+        setDraft(value)
+        if (value && validity.valid) change(valueAsNumber)
+      }}
+      onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur() }}
+      className="border-input h-8 w-32 rounded-lg border px-2.5 text-sm" />
+  </label>
+}
 
 function Target({ id }: { id: string }) {
   const aui = useAui()
@@ -61,6 +83,17 @@ export default function ImageOptions({ close }: { close(): void }) {
               </Select>
             </div>
           })}
+          {selected.format === "gif" && <>
+            <div className="flex items-center justify-between gap-2">
+              <span>{t("帧数")}</span>
+              <Select value={String(selected.frameCount)} onValueChange={value => value && change("frameCount", Number(value))}>
+                <SelectTrigger className="w-32" aria-label={t("帧数")}><SelectValue /></SelectTrigger>
+                <SelectContent>{Array.from({ length: 15 }, (_, i) =>
+                  <SelectItem key={i} value={String(i + 2)}>{i + 2}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+            <FrameDuration value={selected.frameDuration!} change={value => change("frameDuration", value)} />
+          </>}
           <p className="text-muted-foreground text-xs">{t("张数只用于生成新图。")}</p>
         </PopoverContent>
       </Popover>

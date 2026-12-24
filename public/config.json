@@ -24,6 +24,7 @@
     "runCode": true,
     "widgets": true,
     "autoOpen": true,
+    "imagePreview": true,
     "summary": true,
     "statusAsk": true,
     "memory": true,

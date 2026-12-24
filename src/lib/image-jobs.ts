@@ -87,7 +87,7 @@ export async function relayImage(session: Session, options: ChatRequest, body: o
         return
       }
       received = true
-      result = await parseImage(response, signal, session.apiKey)
+      result = await parseImage(response, signal, session.apiKey, options.imagePreview ? options.imageMessageId ?? options.imageReply?.messageId : undefined)
       signal.throwIfAborted()
       const delta = await restoreRegion(imageResult(result, job?.meta ?? meta), task.images?.[0], task.mask)
       if (job && persisted && delta.image) {
@@ -161,7 +161,8 @@ export async function recoverImages(session: Session, thread: string, signal: Ab
           try {
             const response = await collectRelay(job.id, auth(session), active)
             if (typeof response === "string") throw new ApiError("network", expired)
-            result = await parseImage(response, active, session.apiKey)
+            const { featureEnabled } = await import("./chat-options")
+            result = await parseImage(response, active, session.apiKey, featureEnabled("imagePreview") ? job.parentId : undefined)
             const delta = imageResult(result, job.meta)
             if (job.meta.region && job.originalId) {
               try {

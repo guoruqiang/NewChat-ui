@@ -114,6 +114,7 @@ function GeneralSettings() {
   const [scheduleError, setScheduleError] = useState(false)
   const [runCode, setRunCode] = useFeature("runCode")
   const [widgets, setWidgets] = useFeature("widgets")
+  const [imagePreview, setImagePreview] = useFeature("imagePreview")
   const [autoOpen, setAutoOpen] = useFeature("autoOpen")
   const [summary, setSummary] = useFeature("summary")
   const [statusAsk, setStatusAsk] = useFeature("statusAsk")
@@ -158,6 +159,8 @@ function GeneralSettings() {
         choices={{ on: t("开启"), off: t("停用") }} onChange={value => setRunCode(value === "on")} />}
       {siteFeature("widgets") && <Choice label={t("图表和交互小工具")} value={widgets ? "on" : "off"}
         choices={{ on: t("开启"), off: t("停用") }} onChange={value => setWidgets(value === "on")} />}
+      {siteFeature("imagePreview") && <Choice label={t("生成时预览图像")} value={imagePreview ? "on" : "off"}
+        choices={{ on: t("开启"), off: t("停用") }} onChange={value => setImagePreview(value === "on")} />}
       {siteFeature("autoOpen") && <Choice label={t("自动打开成果")} value={autoOpen ? "on" : "off"}
         choices={{ on: t("开启"), off: t("停用") }} onChange={value => setAutoOpen(value === "on")} />}
       {siteFeature("summary") && <div>

@@ -126,6 +126,8 @@ export interface ChatRequest {
   attachmentsOnly?(): boolean
   viewImages?: boolean
   imageTarget?: string
+  imagePreview?: boolean
+  imageMessageId?: string
   imageReply?: { parentId: string; messageId: string }
   imageTotal?: number
   editableImages?: readonly { id?: string; imageId?: string; current?: boolean; image: string; role: "user" | "assistant" }[]
