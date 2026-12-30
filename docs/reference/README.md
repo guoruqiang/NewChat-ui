@@ -34,6 +34,23 @@
 | `verified-image-relay-deploy.patch` | 用 `git apply` 应用 | 启动脚本和环境变量的改动，默认开启，用 `CHAT_IMAGE_RELAY=false` 关闭 |
 | `verified-image-relay-test.ts` | `scripts/image-relay.test.ts` | 21 项测试，搬过去后改导入路径 |
 
+## Rust 后端原型
+
+供 v0.5.0 的 CF 使用，方案见 [DEV-v0.5.0.md](../DEV-v0.5.0.md#3-cf-任务内核)。在 `verified-backend/` 目录，只请求过本机的模拟接口，没有在 Linux、镜像、HTTPS 上游和真实渠道中运行。转发、容量上限、过期清理、生成时限和日志还没有写。原型里的 `unwrap()` 和忽略的错误要换成正式处理。
+
+| 文件 | 内容 |
+|---|---|
+| `src/bin/proto.rs` | 静态网页、任务接口、续取、停止、加密、合并写入、重启恢复、正常退出 |
+| `migrations/0001_jobs.sql` | 两张表 |
+| `Cargo.toml` | 一起编译通过的依赖版本 |
+| `check.mjs` | 14 项检查，含强制结束后重启和 200 路并发，约 11 秒 |
+
+```bash
+# 复制到被忽略的目录再运行，不要在 docs/ 里编译
+cp -R docs/reference/verified-backend test-results/ && cd test-results/verified-backend
+cargo build --release && node check.mjs
+```
+
 ## 已知问题的修复补丁
 
 `verified-known-bugs.patch` 供 v0.4.0 的 BX 使用，含修复和回归测试，说明见 [DEV-v0.4.0.md](../DEV-v0.4.0.md#bx-修复已知问题)。用 `git apply` 应用，基于 `c0a6cfc` 的代码。应用并提交后可以删掉这个文件。
