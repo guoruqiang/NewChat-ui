@@ -52,7 +52,7 @@
 | 镜像里的 Node 和 `serve` | 同上 |
 | `src/lib/api/relay.ts` 及测试 | `src/lib/api/backend.ts` |
 | `CHAT_IMAGE_RELAY`、`imageRelay` | 公开配置里的 `backend`，由后端自动写入 |
-| 提交前的 `HEAD /relay/ready` 探测和上游探测 | 不需要。公开配置已说明后端存在 |
+| 浏览器提交前的 `HEAD /relay/ready` 探测 | 公开配置里的 `backend`。能不能连上 New API 由后端启动时自己检查 |
 | 后端拒绝后退回直连 | 直接显示原因 |
 
 `scripts/public-config.ts` 和 `scripts/dev-config.ts` 保留，本机开发和打包仍在用。
@@ -74,7 +74,9 @@ server/
   public-env.json         环境变量和公开配置字段的对照表
   migrations/0001_jobs.sql
   src/
-    main.rs               启动、关闭、health 子命令
+    main.rs               启动、监听信号、health 子命令
+    lib.rs                组装和关闭，测试也从这里启动
+    error.rs              后端自己的错误说明
     config.rs             读环境变量，合并并检查 config.json
     site.rs               网页文件、响应头、内容安全策略
     api.rs                路由、鉴权、错误格式、转发
@@ -116,7 +118,7 @@ server/
 2. 按 `public-env.json` 读取 `CHAT_*`，与文件合并。规则与现在的 [public-env.ts](../scripts/public-env.ts)、[public-config.ts](../scripts/public-config.ts) 相同，包括「改了 `apiBase` 就重置 `loginUrl` 和 `oauthBase`」。
 3. 拒绝任何层级的密钥字段和形似密钥的值。
 4. 检查地址格式，算出内容安全策略。
-5. 覆盖写入 `backend: true`，在内存里生成 `/config.json`。**不再写任何网页目录里的文件**，容器可以用只读根目录运行。
+5. 去掉手填的 `imageRelay` 和 `backend`，按下文「启动自检」的结果写入 `backend`，在内存里生成 `/config.json`。**不再写任何网页目录里的文件**，容器可以用只读根目录运行。
 
 报错只写变量名，不写值。配置无效时程序退出，不带着错误配置运行。
 
@@ -130,6 +132,12 @@ server/
 | `CHAT_IMAGE_RELAY` | — | 不再使用。设置了就在日志里提示一次 |
 
 **没有上游地址时。** `apiBase` 是同源路径又没有填 `API_UPSTREAM`，后端不知道 New API 在哪里。此时照常提供网页，公开配置写 `backend: false`，浏览器直连，日志说明怎么开启。这样 v0.4.0 的同源部署升级后不会打不开。
+
+**启动自检。** v0.4.0 的 `CHAT_API_BASE` 只要求浏览器能访问，容器不一定能访问，例如 `http://localhost:3000`。所以后端启动后不带密钥请求一次 `{上游}/v1/models`：
+
+- 回答是 JSON（通常是 401），说明连上了，公开配置写 `backend: true`。
+- 连不上，或者回答的是网页，先写 `backend: false`，浏览器照旧直连，日志说明怎么填 `API_UPSTREAM`。之后每分钟重试，连上后自动启用，不再改回。
+- `/config.json` 等第一次检查有结果再回答，最多 5 秒。
 
 **两种语言共用一份判断标准。** 地址检查在 Rust 和 [site.ts](../src/config/site.ts) 里各有一份。用 `server/tests/config-cases.json` 列出输入和应有结果，`cargo test` 和 Vitest 读同一个文件，任何一边改了规则另一边就会失败。
 
@@ -166,7 +174,7 @@ server/
 | `GET /backend/jobs/{编号}?from=N` | 从第 N 字节起的原始内容。只读，不续期 |
 | `DELETE /backend/jobs/{编号}` | `204`。中断上游并删除内容。停止和确认保存用同一个接口 |
 | `GET`、`POST` `/backend/api/{路径}` | 转发，见下文 |
-| `GET /backend/health` | `{"status":"ok","version":"0.5.0"}`，数据库不可用时返回 `503` |
+| `GET /backend/health` | `{"status":"ok","version":"0.5.0","upstream":"ok"}`，数据库不可用时返回 `503`。`upstream` 是启动自检的结果：`ok`、`unreachable`、`unset` |
 
 `kind` 是固定的四个值，对应唯一的上游路径，请求里没有任何能拼接地址的内容：
 
@@ -239,9 +247,9 @@ server/
 | `beat` | `tokio::sync::watch`，有变化就唤醒等待的读取者 |
 | `stop` | `CancellationToken`，停止时中断上游 |
 
-**读取。** 在同一把锁里取出 `stored` 和 `tail`。位置小于 `stored` 的从 SQLite 读，其余从 `tail` 读。所以刚收到的字不用等落盘就能交给浏览器，而内存里只留最近几十毫秒的内容。
+**读取。** 在同一把锁里取出 `stored` 和 `tail`。位置小于 `stored` 的从 SQLite 读，其余从 `tail` 读。所以刚收到的字不用等落盘就能交给浏览器，而内存里只留最近几十毫秒的内容。后端崩溃时这几十毫秒会丢，浏览器收到的可能比数据库里多，此时先补一个空行结束半个事件，再给出完整的错误说明。
 
-**事件边界。** 事件流只登记完整的事件（以空行结束），不完整的部分留在接收缓冲里。上游中途断开时，浏览器不会拿到半个事件。普通 JSON 在收完后一次登记。
+**事件边界。** 收到就写入，同时用 `whole` 标出到哪里为止是完整的事件（以空行结束），浏览器只能取到这个位置。上游中途断开时，浏览器不会拿到半个事件。普通 JSON 要全部收完才能取，大图也不会在内存里攒成一份。
 
 **分块。** 每块最多 256 KB。加密、写入和读取都按块进行，大图不会长时间占住一个线程。
 
@@ -250,11 +258,11 @@ server/
 ```sql
 CREATE TABLE jobs(
   id INTEGER PRIMARY KEY, uuid BLOB NOT NULL UNIQUE, owner BLOB NOT NULL, salt BLOB NOT NULL,
-  status INTEGER, type TEXT, note TEXT, created INTEGER NOT NULL, ended INTEGER
+  status INTEGER, type TEXT, size INTEGER, note TEXT, created INTEGER NOT NULL, ended INTEGER
 ) STRICT;
 CREATE TABLE chunks(
   job INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE, start INTEGER NOT NULL,
-  data BLOB NOT NULL, PRIMARY KEY(job, start)
+  whole INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(job, start)
 ) STRICT;
 ```
 
@@ -318,7 +326,7 @@ CREATE TABLE chunks(
 | 同一密钥的任务数 | 32，含等待取走的 | 503 |
 | 全站任务数 | 400 | 503 |
 | 内存：上传中、接收缓冲和未提交的内容 | 512 MB 与容器内存四分之一中较小的 | 503 |
-| 磁盘：全部暂存内容 | 2 GB | 507 |
+| 磁盘：全部暂存内容 | 2 GB。放不下一个最大的结果时就不再受理 | 507 |
 
 容器内存从 cgroup 读取。图片和对话合并计算。满了就拒绝新任务，不清退别人还没取的回答。
 
@@ -714,7 +722,7 @@ CE 先改 [AGENTS.md](../AGENTS.md)，再写代码。
 | 层 | 工具 | 说明 |
 |---|---|---|
 | 后端单元测试 | `cargo test` | 配置、响应头、加密、事件边界 |
-| 后端集成测试 | `cargo test` | 启动真实的后端和模拟上游，走真实 HTTP。用暂停时钟测时限，不靠长时间等待 |
+| 后端集成测试 | `cargo test` | 启动真实的后端和模拟上游，走真实 HTTP。时限可由测试调小，不靠长时间等待。强制结束和停止信号用编译好的程序测 |
 | 前后端契约 | Vitest | `src/test/backend.ts` 启动编译好的后端，浏览器代码连它。取代现在直接引用 TypeScript 中继的写法 |
 | 浏览器 | Playwright | 同一个后端程序提供网页，与镜像一致。用 `node:sqlite` 打开临时数据库核对是否清空，不为测试增加接口 |
 
@@ -738,7 +746,7 @@ CE 先改 [AGENTS.md](../AGENTS.md)，再写代码。
 | V12 | 图片先到、文字先到、两者同时到。另测没打开的会话 | 图、文、工具记录各一份，一次完成提醒 |
 | V13 | 强制结束后端时留下进行中、已完成、已过期的任务，再启动。另测磁盘写满、达到各项上限、正常停止 | 已完成可取，进行中的保留片段并说明原因，过期不可读，不重新请求上游 |
 | V14 | 检查数据库文件、日志、公开配置、备份和静态下载，访问未放行的路径，上游重定向 | 没有明文正文、密钥和提问，不转发到别处 |
-| V15 | 有后端、没有上游地址、纯静态、自填地址、临时聊天 | 每种情况的请求去向与[第 1 节](#每个请求走哪里)的表一致。直连的请求与 v0.4.0 逐字节一致 |
+| V15 | 有后端、没有上游地址、容器连不上上游再恢复、纯静态、自填地址、临时聊天 | 每种情况的请求去向与[第 1 节](#每个请求走哪里)的表一致。直连的请求与 v0.4.0 逐字节一致 |
 | V16 | 每 100 毫秒一段共 50 段。另测断线一次、静默 60 秒、代理缓冲、慢读 | 正常不超过 2 次 GET，断线一次不超过 3 次。静默和缓冲时最终内容一致，慢读不拖慢入库 |
 | V17 | 约 1 MiB 的会话，4 秒内追加 10 次正文。另测工具和审批变化 | 整个会话的写入从 10 次降到不超过 1 次，工具和审批仍立即写入 |
 | V18 | 2、16、64、200 路并发，对比直连与经过后端 | 本机模拟下首字中位数比直连多不超过 50 毫秒，200 路时内容全部一致，内存不超过 100 MB |
@@ -751,7 +759,7 @@ CE 先改 [AGENTS.md](../AGENTS.md)，再写代码。
 | V25 | 对网页里的每个文件和一组不存在的路径，比较 v0.4.0 容器与新后端的状态码、类型和响应头 | 除压缩方式和 `Date`、`ETag` 外完全一致，不一致的逐条说明 |
 | V26 | 经过转发读取模型列表和用量、搜索、临时聊天，中途关页，上游返回 401 和 429 | 内容和状态码原样返回，关页后上游立即断开，数据库没有新增内容 |
 | V27 | 用 GitHub Actions 构建测试镜像并启动，跑健康检查、一次模拟对话、删除并重建容器 | 数据卷里的回答仍可取，运行用户不是 root，镜像里没有 Node。记录镜像大小 |
-| V28 | v0.4.0 的 `docker-compose.yml`、`.env` 和挂载配置一字不改，只换镜像。覆盖完整地址、同源地址、`RELAY_UPSTREAM`、中继开关为真和为假、有无数据卷 | 都能正常打开、登录和聊天，浏览器里的会话、设置和登录状态不丢 |
+| V28 | v0.4.0 的 `docker-compose.yml`、`.env` 和挂载配置一字不改，只换镜像。覆盖完整地址、同源地址、只有浏览器能访问的地址、`RELAY_UPSTREAM`、中继开关为真和为假、有无数据卷 | 都能正常打开、登录和聊天，浏览器里的会话、设置和登录状态不丢 |
 
 ### 遗留问题
 

@@ -1,0 +1,30 @@
+[package]
+name = "newchat-server"
+version = "0.5.0"
+edition = "2024"
+rust-version = "1.94"
+license = "MIT"
+publish = false
+
+[dependencies]
+aes-gcm = "=0.11.1"
+axum = "=0.8.9"
+futures-util = { version = "=0.3.34", default-features = false }
+hkdf = "=0.13.0"
+reqwest = { version = "=0.13.6", default-features = false, features = ["rustls", "stream"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+sha2 = "=0.11.3"
+sqlx = { version = "=0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
+tokio = { version = "=1.55.1", features = ["rt-multi-thread", "macros", "signal", "sync", "time", "net"] }
+tokio-util = { version = "=0.7.20", features = ["rt"] }
+tower-http = { version = "=0.7.1", features = ["fs"] }
+tracing = { version = "=0.1.45", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "=0.3.24", default-features = false, features = ["fmt", "std"] }
+uuid = { version = "=1.30.0", features = ["v4", "serde"] }
+
+# 显式关闭去符号。新版 macOS 会拒绝加载处理过的编译期宏库。镜像构建时用环境变量打开。
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "none"

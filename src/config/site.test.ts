@@ -1,7 +1,16 @@
 import { expect, test } from "vitest"
+import cases from "../../server/tests/config-cases.json"
 import { parseSite } from "./site"
 
 const origin = "https://app.example.test"
+
+// 后端启动时用同一份用例检查配置，两边的规则不会各走各的。
+test.each(cases as { config: unknown; error?: string }[])("与后端的检查结果一致 $config", ({ config, error, ...expected }) => {
+  const parse = () => parseSite(config, "https://chat.invalid")
+  if (error !== undefined) return expect(parse).toThrow(error)
+  const { apiBase, loginUrl, oauth } = parse()
+  expect({ apiBase, loginUrl, ...oauth && { oauthBase: oauth.base } }).toEqual(expected)
+})
 
 test("默认使用本站根地址，普通登录不重复跳转到聊天首页", () => {
   expect(parseSite({}, origin)).toMatchObject({
