@@ -128,7 +128,17 @@ export interface ChatRequest {
   imageTarget?: string
   imagePreview?: boolean
   imageMessageId?: string
-  imageReply?: { parentId: string; messageId: string }
+  /** 回答写进哪条消息。有后端时凭它在关闭页面后取回。 */
+  reply?: {
+    parentId: string; messageId: string
+    /** 工作模式的子任务编号。 */
+    agentId?: string
+    custom?: Record<string, unknown>
+    /** 每轮提交前调用。普通聊天返回已累计的内容，工作模式等检查点写完。 */
+    prepare?(): Promise<import("@/runtime/reply-content").SavedReply | void>
+    /** 后端已接收，此后关闭页面也会继续生成。 */
+    accepted?(): void
+  }
   imageTotal?: number
   editableImages?: readonly { id?: string; imageId?: string; current?: boolean; image: string; role: "user" | "assistant" }[]
   /** 渠道没有独立搜索接口时，直接用对话接口自带的搜索。 */

@@ -10,12 +10,15 @@ import { useComposerAddAttachment } from "@assistant-ui/core/react"
 import { openComposerFilePicker } from "@assistant-ui/core/internal"
 import { documentTypes, imageTypes, registerComposer, scanOverflow } from "@/features/attachments/adapter"
 import { FileNotice, type FileAlert } from "@/features/attachments/file-notice"
+import { requestScan } from "@/lib/image-progress"
 import { historyErrors, onHistoryRemoval } from "@/lib/storage"
 import { getAccountId } from "@/lib/api/session"
 import { composerResets, ThreadSwitchContext } from "./thread-switch"
 import { ComposerAttachments as AttachmentList } from "./attachment.shared"
 
 export { UserMessageAttachments } from "./attachment.shared"
+
+const unsavedReply = "回答还没存到本机。请清理存储空间后重试。"
 
 function AttachmentNotice({ vision }: { vision: boolean }) {
   const t = useT()
@@ -27,7 +30,8 @@ function AttachmentNotice({ vision }: { vision: boolean }) {
     a.status.type === "incomplete" && (a as DocumentMeta).limit))
   useAuiEvent("composer.send", () => setProblem(""))
   useEffect(() => {
-    const show = () => setProblem("本机记录保存失败，请检查浏览器存储权限和剩余空间。")
+    const show = (event: Event) => setProblem((event as CustomEvent).detail === "unsaved" ? unsavedReply
+      : "本机记录保存失败，请检查浏览器存储权限和剩余空间。")
     const clear = () => setProblem("")
     historyErrors.addEventListener("error", show)
     composerResets.addEventListener("reset", clear)
@@ -88,6 +92,8 @@ function AttachmentNotice({ vision }: { vision: boolean }) {
       {error && (
         <div role="alert" className="text-destructive flex items-start gap-2 px-2 text-sm wrap-anywhere">
           {failed && failed.name + "  "}<div className="min-w-0"><FileNotice message={error} overflow={!!overflow} />{limited && <p><FileNotice message={limited} /></p>}</div>
+          {error === unsavedReply && <button type="button" className="hover:bg-muted shrink-0 rounded-full border px-3 py-0.5"
+            onClick={() => { setProblem(""); requestScan() }}>{t("重试")}</button>}
           {error === problem && (
             <button
               type="button"

@@ -6,7 +6,7 @@ import { readOAuthQuota } from "@/features/auth/oauth";
 import { ApiError, type ApiClient, type ChatDelta, type Balance, type Session } from "@/lib/types";
 import type { ImageEndpoints } from "./images";
 import { isAbortError } from "./errors";
-import { listModels, readData, requestWithKey } from "./http";
+import { listModels, readData, requestWithKey, viaBackend } from "./http";
 
 async function withSession<T>(run: (session: Session) => Promise<T>, source?: "models") {
   const session = authStore.getSession();
@@ -49,24 +49,26 @@ export const apiClient: ApiClient = {
       await recordUsage(session, model, options.threadId, tokens);
       if (svg) await recordUsage(session, svg.model, options.threadId, svg.usage, 0);
     };
+    // 有后端时每轮对话按编号暂存，关闭页面后可以取回。临时聊天只转发，不暂存。
+    const jobs = viaBackend(session) && options.threadId && options.reply && !options.imageTask
+      ? (await import("../reply-jobs")).trackReply(session, options) : undefined;
     function finish(tokens = usage) {
       if (!pending) return;
       const model = pending;
       pending = undefined;
       options.task?.clearIdleTimer();
-      return recordUsage(session!, model, options.threadId, tokens);
+      return jobs ? jobs.settle(tokens) : recordUsage(session!, model, options.threadId, tokens);
     }
     const post = (path: string) => (body: object) => withSession(async current => {
       signal.throwIfAborted();
       if (session !== current) throw new DOMException("会话已切换", "AbortError");
-      if (path !== "/v1/alpha/search") {
+      const chat = path !== "/v1/alpha/search";
+      if (chat) {
         usage = undefined;
         pending = options.model;
       }
-      const response = await requestWithKey(current, path, {
-        method: "POST", signal,
-        headers: body instanceof FormData ? undefined : { "Content-Type": "application/json" },
-        body: body instanceof FormData ? body : JSON.stringify(body),
+      const response = jobs && chat ? await jobs.send(path, body) : await requestWithKey(current, path, {
+        method: "POST", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
       });
       if (session !== authStore.getSession()) throw new DOMException("会话已切换", "AbortError");
       return response;
@@ -87,11 +89,11 @@ export const apiClient: ApiClient = {
       });
       const images: ImageEndpoints = {
         generate: imagePost("/v1/images/generations"), edit: imagePost("/v1/images/edits"), finish: finishImage,
-        relay: site.imageRelay && session.apiBase === site.apiBase ? (body, meta, task) => withSession(async current => {
-          const { relayImage } = await import("../image-jobs");
+        job: viaBackend(session) ? (body, meta, task) => withSession(async current => {
+          const { drawImage } = await import("../image-jobs");
           signal.throwIfAborted();
           if (current !== session || authStore.getSession() !== session) throw new DOMException("会话已切换", "AbortError");
-          return relayImage(session, options, body, meta, task);
+          return drawImage(session, options, body, meta, task);
         }) : undefined,
       };
       if (options.imageTask) {
@@ -110,7 +112,7 @@ export const apiClient: ApiClient = {
       }
     } catch (error) {
       if (error instanceof ApiError && error.kind === "auth") throw error;
-      if (signal.aborted || isAbortError(error)) return;
+      if (signal.aborted || jobs?.removed || isAbortError(error)) return;
       if (!options.imageTask && options.protocol !== "chat" && error instanceof ApiError && error.kind === "server" &&
           (error.status === 404 || error.status === 405)) {
         throw new ApiError("server", "无法访问 /v1/responses。请检查接口地址，或在「设置 → 模型」中将此模型的对话接口改为 /v1/chat/completions。", error.status, error.serverMessage);
@@ -118,7 +120,8 @@ export const apiClient: ApiClient = {
       throw error;
     } finally {
       stop();
-      await finish();
+      if (jobs) await jobs.close(usage);
+      else await finish();
       await Promise.all([...sent.keys()].map(body => finishImage(body)));
     }
   },

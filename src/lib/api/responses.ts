@@ -491,8 +491,8 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
           searchRound.confirmed()) throw cause
       const error = tools.tryingFallback && !res && cause instanceof TypeError ? networkError(cause) : cause
       const searchError = searchRound.error()
-      // 只有回退被明确拒绝，或建立连接前网络失败时才可关闭搜索续答。已有正文及中断的流不重发。
-      const recoverable = tools.tryingFallback && error instanceof ApiError && error.status !== 413 &&
+      // 只有回退被明确拒绝，或建立连接前网络失败时才可关闭搜索续答。已有正文、中断的流和可能已计费的请求不重发。
+      const recoverable = tools.tryingFallback && error instanceof ApiError && error.status !== 413 && !/可能.*计费/.test(error.message) &&
         ["network", "server", "model", "rate"].includes(error.kind)
       if (recoverable && !text.trim() && (rejected || !res?.ok && (error.status || error.kind === "network"))) {
         const notice = searchError ? tools.failFallback(searchError, error) : tools.failFallback(error)

@@ -275,7 +275,7 @@ test("两种协议正常结束时允许只给图，缺图和未完成的续答�
     }] })).mockResolvedValueOnce(Response.json({ choices: [{ message: { content: "" }, finish_reason }] }))
     const result = collect(streamChatCompletions(options({ protocol: "chat" }), chat, vi.fn(), endpoints))
     if (finish_reason === "stop") await expect(result).resolves.toContainEqual({ drawing: false, image, imageMeta: expect.objectContaining({ model: "paint", prompt: expect.any(String) }) })
-    else await expect(result).rejects.toThrow(/未返回/)
+    else await expect(result).rejects.toThrow(/长度上限/)
   }
 })
 

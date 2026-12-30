@@ -75,10 +75,28 @@ function ProgressQuestion({ task }: { task: TaskState }) {
 
   return <>
     <button type="button" className="hover:bg-muted rounded-full px-3 py-2"
-      disabled={answer === null} onClick={ask}>{t(answer === null ? "正在询问…" : "询问进度")}</button>
+      disabled={answer === null} onClick={ask}>{t(answer === null ? "正在询问…" : "请 AI 解释进度")}</button>
+    {!answer && <span>{t("会调用一次模型，可能计费")}</span>}
     {answer && <p role="status" className="basis-full whitespace-pre-wrap">{answer}</p>}
     {error && <p role="alert" className="text-destructive basis-full">{activity(error)}</p>}
   </>
+}
+
+/** 最后收到内容的时间，不请求模型。刚收到时不显示，避免一直跳动。 */
+function LastReceived() {
+  const t = useT()
+  const content = useAuiState(s => s.message.content)
+  const [seconds, elapse] = useState(0)
+  useEffect(() => {
+    const received = Date.now()
+    const timer = setInterval(() => elapse(Math.floor((Date.now() - received) / 1000)), 5000)
+    return () => {
+      clearInterval(timer)
+      elapse(0)
+    }
+  }, [content])
+  if (seconds < 10) return null
+  return <span>{seconds < 60 ? t("{n} 秒前收到内容", { n: seconds }) : t("{n} 分钟前收到内容", { n: Math.floor(seconds / 60) })}</span>
 }
 
 export function TaskControls({ task, compact }: { task: TaskState; compact?: boolean }) {
@@ -94,6 +112,7 @@ export function TaskControls({ task, compact }: { task: TaskState; compact?: boo
     </button>}
     <button type="button" className="hover:bg-muted rounded-full px-3 py-2"
       onClick={() => stopCurrentTask(aui, task.id)}>{t(compact ? "停止" : "全部停止")}</button>
+    {!compact && task.phase === "running" && <LastReceived />}
     {!compact && task.phase === "running" && <ProgressQuestion key={task.id} task={task} />}
     {!compact && paused && task.inFlight > 0 && <span>{t("仍有 {n} 个请求在途", { n: task.inFlight })}</span>}
   </div>

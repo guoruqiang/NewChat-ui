@@ -1,10 +1,11 @@
 import { useT } from "@/i18n"
-import { lazy, Suspense } from "react"
+import { Suspense } from "react"
+import { lazyPart } from "@/lib/lazy"
 import { findAssistant } from "@/config/assistants"
 import { getAccountId } from "@/lib/api/session"
 import { getChatSettings } from "./settings"
 
-const SettingsPanel = lazy(() => import("./settings-panel"))
+const SettingsPanel = lazyPart(() => import("./settings-panel"))
 
 export type AssistantSection = "选择助手" | "自定义提示词" | "对话设置"
 

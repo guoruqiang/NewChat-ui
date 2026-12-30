@@ -75,6 +75,9 @@ async fn 从任意位置断开后续取_逐字节一致() {
     for from in (0..=full.len()).step_by(7).chain([full.len()]) {
         assert_eq!(server.collect(id, from).await.body, &full.as_bytes()[from..], "{from}");
     }
+    // 写明剩余长度，代理截断时浏览器才能发现。
+    let answer = server.get(id, 10).send().await.unwrap();
+    assert_eq!((head(&answer, "x-job-state"), answer.content_length()), ("done".into(), Some(full.len() as u64 - 10)));
     assert_eq!(server.collect(id, full.len() + 1).await.state, "none");
     assert_eq!(server.mock.count(), 1);
 }

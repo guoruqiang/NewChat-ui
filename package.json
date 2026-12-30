@@ -9,6 +9,7 @@
   },
   "scripts": {
     "dev": "vite",
+    "dev:full": "node --experimental-strip-types scripts/dev-full.ts",
     "typecheck": "tsc -b",
     "lint": "oxlint src scripts tests/e2e public/serviceWorker.js vite.config.ts vitest.config.ts --deny-warnings",
     "test": "vitest run",

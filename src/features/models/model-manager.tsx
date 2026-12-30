@@ -197,7 +197,7 @@ function ModelForm({ model, models, onSave, onBack }: {
         </fieldset>
         {(["reasoning", "web", "images", "tools"] as const).map(key => (
           <label key={key} className="flex items-center justify-between gap-3">
-            {{ reasoning: t("推理与思考强度"), web: t("联网搜索"), images: t("图像生成"), tools: t("本机工具调用") }[key]}
+            {{ reasoning: t("推理与思考强度"), web: t("联网搜索"), images: t("图像生成"), tools: t("工具调用（含编程、工作和研究）") }[key]}
             <Switch checked={options[key]}
               onCheckedChange={value => setOptions({ ...options, [key]: value })} />
           </label>

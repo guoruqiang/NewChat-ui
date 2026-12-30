@@ -1480,10 +1480,14 @@ test.each(["length", "content_filter", "error"])("兼容接口工具调用已因
     const events = [prefix, ...chunks, { choices: [{ finish_reason: finish }] }]
     await expectRejectedTurn("chat", new Response(sse(events)), quotaReason, true)
   }
-  // 只有文字、没有调用时保留原先的结束和 EOF 处理。
-  for (const events of [[prefix], [prefix, { choices: [{ finish_reason }] }]]) {
-    const post = vi.fn(async () => new Response(sse(events)))
-    expect(await collect(streamChatCompletions(options({ protocol: "chat" }), post, vi.fn()))).toEqual([{ text: "前文" }])
+  // 只有文字、没有调用时保留原先的结束和 EOF 处理，被截断时加一条说明。
+  const notice = { length: "回答达到长度上限，可能不完整。", content_filter: "回答被渠道的内容过滤截断。" }[finish_reason]
+  for (const [events, activity] of [[[prefix]], [[prefix, { choices: [{ finish_reason }] }], notice],
+    [[prefix, { choices: [{ finish_reason, error: { message: "上游说明" } }] }], undefined]] as const) {
+    const post = vi.fn(async () => new Response(sse([...events])))
+    const run = collect(streamChatCompletions(options({ protocol: "chat" }), post, vi.fn()))
+    if (events.length === 2 && "error" in events[1].choices[0]) await expect(run).rejects.toThrow("上游说明")
+    else expect(await run).toEqual([{ text: "前文" }, ...activity ? [{ activity }] : []])
     expect(post).toHaveBeenCalledOnce()
   }
 })
@@ -1806,6 +1810,16 @@ test("回退自带搜索时登录失效或请求过长仍终止，其他对话�
     expect(fetchMock).toHaveBeenCalledTimes(status === 503 ? 1 : 3)
     if (status === 401) expect(authStore.getSession()).toBeNull()
   }
+})
+
+test("回退自带搜索时请求可能已计费，不再重发", async () => {
+  await login()
+  const message = "与 New API 的连接中断，回答没有收完。渠道可能已计费。"
+  const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(responses(web)).mockResolvedValueOnce(unsupported())
+    .mockResolvedValueOnce(Response.json({ error: { message } }, { status: 502 }))
+  vi.stubGlobal("fetch", fetchMock)
+  await expect(collect(apiClient.streamChat(options()))).rejects.toMatchObject({ status: 502, message })
+  expect(fetchMock).toHaveBeenCalledTimes(3)
 })
 
 test("回退自带搜索失败后立即停止，不再继续请求", async () => {

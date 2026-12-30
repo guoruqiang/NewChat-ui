@@ -1,7 +1,8 @@
 import { activity } from "@/i18n/notices"
 import { countLabel, useT } from "@/i18n"
 import { MessagePrimitive, TextMessagePartProvider, useAuiState } from "@assistant-ui/react"
-import { lazy, Suspense, useSyncExternalStore } from "react"
+import { Suspense, useSyncExternalStore } from "react"
+import { lazyPart } from "@/lib/lazy"
 import { imagePreviews, previewNotice, subscribePreviews } from "@/lib/api/image-preview"
 import { sourceLink } from "@/lib/api/search"
 import { getSession } from "@/lib/api/session"
@@ -9,8 +10,8 @@ import { visibleText } from "./citations"
 import { MarkdownText } from "./deferred-markdown"
 import { ReasoningContent, ReasoningRoot, ReasoningText, ReasoningTrigger } from "./reasoning.aui"
 
-const TaskActivity = lazy(() => import("./task-activity"))
-const GeneratedImage = lazy(() => import("./generated-image"))
+const TaskActivity = lazyPart(() => import("./task-activity"))
+const GeneratedImage = lazyPart(() => import("./generated-image"))
 const legacySearch = "正在搜索："
 
 // 历史消息里的来源在正文后面。按用途读取，避免依赖来源和思考块是否相邻。

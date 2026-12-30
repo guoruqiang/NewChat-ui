@@ -1,9 +1,11 @@
 import { expect, test, vi } from "vitest"
+import { configureSite } from "@/config/site"
 import { readTask } from "@/features/export/task-record"
 import { apiClient } from "@/lib/api/client"
 import { maxRounds } from "@/lib/api/tools"
 import { sse } from "@/test/chat"
 import { add, call, collectTask, deferred, mockTurns, taskInput, turn } from "@/test/tasks"
+import { testConfig } from "@/test/site"
 import { limits } from "./state"
 
 const start = call("update_plan", "p1", { steps: [{ id: "A", title: "核对数字", status: "in_progress", resultCallId: "" }] })
@@ -139,6 +141,34 @@ test("无数据 120 秒中断，等待中的请求响应取消信号", async () 
     expect(error).toMatchObject({ kind: "network" })
     expect(fetch).toHaveBeenCalledTimes(1)
   } finally { vi.useRealTimers() }
+})
+
+test("交给后端后不再用本页计时，长时间没有数据或切到后台都不误判为中断", async () => {
+  configureSite({ ...testConfig, backend: true }, location.origin)
+  const input = await taskInput()
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+  try {
+    const head = { "x-job-state": "pending" }
+    let ready = false
+    const send = vi.fn(async (_url: string, init: RequestInit) => {
+      if (init.method) return new Response(null, { status: 202, headers: head })
+      if (ready) return new Response(JSON.stringify({ output: [{ type: "message", content: [{ text: "完成" }] }] }),
+        { headers: { "x-job-state": "done", "x-job-status": "200", "x-job-type": "application/json" } })
+      await new Promise(resolve => setTimeout(resolve, 25_000))
+      return new Response(null, { status: 202, headers: head })
+    })
+    vi.stubGlobal("fetch", send)
+    const pending = collectTask(input)
+    await vi.waitFor(() => expect(send.mock.calls.length).toBeGreaterThan(1))
+    await vi.advanceTimersByTimeAsync(limits.idleMs * 3)
+    ready = true
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect((await pending).state.phase).toBe("completed")
+    expect(send.mock.calls.filter(([, init]) => init.method === "PUT")).toHaveLength(1)
+  } finally {
+    vi.useRealTimers()
+    configureSite(testConfig, location.origin)
+  }
 })
 
 test.each(["low", "ultra"])("%s 研究预设保留分工规则，自带搜索完成后再开放任务工具", async effort => {

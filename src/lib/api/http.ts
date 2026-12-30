@@ -1,13 +1,19 @@
 import { getModelInfo } from "@/config/models";
+import { site } from "@/config/site";
 import { ApiError, type ModelInfo, type Session } from "@/lib/types";
 import { apiError, emptyResultError, isCallFailure, networkError, readJson, responseError } from "./errors";
 
-export async function requestWithKey({ apiKey, apiBase }: Session, path: string, init: RequestInit = {}) {
+// 后端只服务部署配置里的 New API。用户自填的地址和没有后端的静态站点由浏览器直连。
+export function viaBackend({ apiBase }: Session) {
+  return site.backend && apiBase === site.apiBase;
+}
+
+export async function requestWithKey(session: Session, path: string, init: RequestInit = {}) {
   const headers = new Headers(init.headers);
-  headers.set("Authorization", `Bearer ${apiKey}`);
+  headers.set("Authorization", `Bearer ${session.apiKey}`);
   let res: Response;
   try {
-    res = await fetch(apiBase + path, {
+    res = await fetch((viaBackend(session) ? "/backend/api" : session.apiBase) + path, {
       ...init,
       headers,
       redirect: "error",

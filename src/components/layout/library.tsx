@@ -3,7 +3,7 @@ import { useOpenFile } from "./artifact-context"
 import type { ArtifactIndex } from "@/features/artifacts/types"
 import { refOf } from "@/features/artifacts/types"
 import { useT, countLabel, getLanguage, translate, localLabel } from "@/i18n"
-import { useEffect, useState } from "react"
+import { useContext, useEffect, useState } from "react"
 import { useAui, useAuiState } from "@assistant-ui/react"
 import { ChevronRightIcon, DownloadIcon, FileTextIcon, PlusIcon, Trash2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -13,6 +13,8 @@ import { getAccountId, getSession } from "@/lib/api/session"
 import { originalIssue } from "@/features/export/file-options"
 import { useTools } from "@/lib/chat-options"
 import { useProjects } from "@/lib/projects"
+import { messageChanges } from "@/lib/storage"
+import { PageContext } from "@/features/pages/context"
 import { site } from "@/config/site"
 import { addLibraryFile } from "@/features/attachments/adapter"
 import { truncatedLabel } from "@/features/attachments/limits"
@@ -68,7 +70,7 @@ async function availableSpace() {
 }
 
 export default function Library({ panel, onClose, onNavigate }: {
-  panel: "资料库" | "工具"; onClose(): void; onNavigate?(): void
+  panel: "资料库" | "图像" | "工具"; onClose(): void; onNavigate?(): void
 }) {
   const t = useT()
   const aui = useAui()
@@ -89,12 +91,14 @@ export default function Library({ panel, onClose, onNavigate }: {
   }
   const { projects } = useProjects()
   const { choose, enabled } = useTools()
+  const pages = useContext(PageContext)
   const [data, setData] = useState<Awaited<ReturnType<typeof listFiles>>>()
   const [available, setAvailable] = useState<string>()
   const [confirm, setConfirm] = useState<FileItem>()
   const [version, setVersion] = useState(0)
   const [query, setQuery] = useState("")
-  const [filter, setFilter] = useState("全部")
+  const pictures = panel === "图像"
+  const [filter, setFilter] = useState(pictures ? "生成" : "全部")
   const [error, setError] = useState<FileAlert>("")
   const account = getAccountId()
   const separator = getLanguage() === "en" ? ", " : "、"
@@ -107,6 +111,20 @@ export default function Library({ panel, onClose, onNavigate }: {
       () => { if (active) setError("无法读取本机资料。") })
     return () => { active = false }
   }, [tools, account, projects, version])
+  // 列表打开期间，后台取回的图片写进历史后重新读取。
+  useEffect(() => {
+    if (tools || !account) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const refresh = () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => setVersion(v => v + 1), 300)
+    }
+    messageChanges.addEventListener(account, refresh)
+    return () => {
+      clearTimeout(timer)
+      messageChanges.removeEventListener(account, refresh)
+    }
+  }, [tools, account])
 
   async function download(file: FileEntry) {
     if (!account) return
@@ -138,7 +156,8 @@ export default function Library({ panel, onClose, onNavigate }: {
       onNavigate?.()
     } catch (error) { setError(error instanceof FileProblem ? error.alert : "无法添加资料，请检查当前模型的图片能力。") }
   }
-  const matches = (data?.files ?? []).filter(f =>
+  // 生成的文件里也有文档成果，图像只列真正的图片。扫描件按文档处理。
+  const matches = (data?.files ?? []).filter(f => !pictures || !f.scans && !f.artifact && (f.image || f.original?.type.startsWith("image/"))).filter(f =>
     (filter === "全部" || filter === (f.generated ? "生成" : "上传")) &&
     [f.name, ...f.aliases ?? []].some(name => name.toLowerCase().includes(query.toLowerCase())))
 
@@ -147,7 +166,7 @@ export default function Library({ panel, onClose, onNavigate }: {
       <DialogContent className="max-h-[86dvh] overflow-auto rounded-2xl p-5 sm:max-w-lg">
         <DialogTitle>{t(panel)}</DialogTitle>
         <DialogDescription>{tools ? t("选择后，在输入框中提问。联网和生图由当前渠道提供，可能额外计费。") :
-          t("这里保存了本机的项目资料、对话附件、生成的图片和成果。")}</DialogDescription>
+          t(pictures ? "这里是本机对话里的图片。" : "这里保存了本机的项目资料、对话附件、生成的图片和成果。")}</DialogDescription>
         {tools ? <>
           {(["web_search", "image_generation", "local"] as const).map((key, index) => (
             <Button key={key} disabled={!enabled[key]} variant="outline" className="h-auto justify-start rounded-xl p-3"
@@ -165,6 +184,11 @@ export default function Library({ panel, onClose, onNavigate }: {
             <Button variant="destructive" onClick={() => remove(confirm.original!)}>{t("确认删除")}</Button>
           </div>
         </> : <>
+          {pictures && <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" disabled={!enabled.image_generation}
+              onClick={() => { pages?.close(); choose("image_generation"); onClose(); onNavigate?.() }}><PlusIcon />{t("创建图像")}</Button>
+            {!enabled.image_generation && <span className="text-muted-foreground text-xs">{t("当前模型未启用图像生成")}</span>}
+          </div>}
           {data && <p className="text-muted-foreground text-xs">
             {usage(data.used, data.artifacts)}{available && t(" · 浏览器可用约 {size}", { size: available })}
           </p>}
@@ -176,7 +200,7 @@ export default function Library({ panel, onClose, onNavigate }: {
             ))}
           </div>
           {!matches.length && !error && <p className="text-muted-foreground py-8 text-center">
-            {!data ? t("正在读取…") : query || filter !== "全部" ? t("没有匹配的资料") : t("暂无本机资料")}
+            {!data ? t("正在读取…") : query || !pictures && filter !== "全部" ? t("没有匹配的资料") : t(pictures ? "暂无图片" : "暂无本机资料")}
           </p>}
           {matches.map((file, i) => file.artifact ? (
             <div key={file.artifact.id} className="flex min-w-0 flex-wrap items-center gap-2">

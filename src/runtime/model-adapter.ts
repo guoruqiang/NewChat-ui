@@ -1,29 +1,29 @@
 import { validImageOptions } from "@/lib/image-options"
 import { imageRefs } from "./image-refs"
-import { picturePart } from "@/lib/image-data"
 import { parseUsage, recordUsage } from "@/features/usage/store"
+import { showAccepted } from "@/lib/image-progress"
 import { onHistoryRemoval } from "@/lib/storage"
 import { report } from "@/features/attention/store"
 import { isPartialRevision, takeRevision } from "@/features/artifacts/grant"
 import { unavailable } from "@/features/artifacts/types"
 import { VisionRequiredError } from "@/lib/types"
 import { createSuggestionAdapter, type ChatModelAdapter, type SuggestionAdapterGenerateOptions,
-  type ThreadAssistantMessagePart, type ThreadMessage, type ThreadSuggestion } from "@assistant-ui/react"
+  type ThreadMessage, type ThreadSuggestion } from "@assistant-ui/react"
 import { modelParameters } from "@/config/models"
 import { getSession } from "@/lib/api/session"
-import { sourceLink } from "@/lib/api/search"
 import { expireSession } from "@/features/auth/auth-store"
 import { requestWithKey } from "@/lib/api/http"
 import { modelCatalog } from "@/lib/model-catalog"
-import { featureEnabled, getImageModel, requiredTools, searchMode, taskMode, toolOptions } from "@/lib/chat-options"
+import { featureEnabled, getImageModel, requiredTools, searchMode, taskIssue, taskMode, toolOptions } from "@/lib/chat-options"
 import { readProjects } from "@/lib/projects"
 import { supportsImages } from "@/features/attachments/models"
 import { apiClient } from "@/lib/api/client"
 import { apiError, emptyResultError, isAbortError, isCallFailure, readJson, serverDetail } from "@/lib/api/errors"
 import { ApiError, type ChatRequest, type Session } from "@/lib/types"
-import { previewNotice, rememberPreview } from "@/lib/api/image-preview"
+import { rememberPreview } from "@/lib/api/image-preview"
 import type { TaskState } from "./tasks/state"
 import { contextHistory, contextSettings, reviewPrompt, takeContext } from "./context"
+import { ReplyContent } from "./reply-content"
 import { ReplyDraft } from "./reply-draft"
 
 // 只取最近两个用户回合的可见文字，尊重上下文限制，不带系统提示、项目资料和附件。
@@ -72,6 +72,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       (choice === "research" || choice === "image") ? choice : undefined
     if (preset === "research" && !required.includes("web_search")) required.push("web_search")
     let draft: ReplyDraft | undefined
+    let accepted: (() => void) | undefined
     try {
       if (!model) throw new ApiError("model", "请先选择可用模型。")
       if (snapshot && snapshot.model !== model) throw new ApiError("model", "模型已切换，请确认后重试。")
@@ -116,6 +117,10 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       const target = preset === "image" && runConfig.custom?.imageTarget
       const imageTarget = recovery?.state.imageTarget ?? (target ? refs?.find(ref => ref.imageId === target)?.id : undefined)
       if (target && !imageTarget) throw new ApiError("server", "原图已不在当前对话分支，请重新选择。")
+      const reply = new ReplyContent(session?.apiKey)
+      const chosenEffort = enabled.reasoning && effort && reasoningEfforts.includes(effort) ? effort : undefined
+      // 与出错时写入的字段一致，重新打开后重试仍沿用原提问的必用工具和模式。
+      const custom = { mode: "chat", effort: chosenEffort, requiredTools: required, preset: runConfig.custom?.preset }
       const request: ChatRequest = {
         model,
         protocol: enabled.protocol,
@@ -129,18 +134,24 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
         requiredTools: required,
         threadId: threadId || undefined,
         imagePreview: featureEnabled("imagePreview"), imageMessageId: unstable_assistantMessageId,
-        imageReply: threadId && unstable_parentId && unstable_assistantMessageId
-          ? { parentId: unstable_parentId, messageId: unstable_assistantMessageId } : undefined,
+        reply: threadId && unstable_parentId && unstable_assistantMessageId ? {
+          parentId: unstable_parentId, messageId: unstable_assistantMessageId, custom,
+          prepare: async () => reply.save(),
+          accepted: () => {
+            draft?.relax()
+            accepted ??= showAccepted(unstable_assistantMessageId)
+          },
+        } : undefined,
         searchId: unstable_threadId || messages[0]?.id,
         searchInput: enabled.web_search && !isolated ? recentText(messages, settings.contextCount) : undefined,
-        effort: enabled.reasoning && effort && reasoningEfforts.includes(effort) ? effort : undefined,
+        effort: chosenEffort,
         signal: abortSignal,
         messages: history,
         temperature: sendTemperature ? settings.temperature : undefined,
       }
       if (runConfig.custom?.resumeTask === true && (!recovery || !selectedMode || !session)) throw new ApiError("server", "无法读取已保存的任务。")
       if (selectedMode && session) {
-        if (selected?.tools === false) throw new ApiError("server", "当前模型不支持任务工具，请切换模型或返回聊天。")
+        if (taskIssue(selected ?? undefined)) throw new ApiError("server", "当前模型不支持任务工具，请切换模型或返回聊天。")
         const { runTask } = await import("./tasks/engine")
         yield* runTask({
           reviewDiff, folder: !reviewDiff && selectedMode === "code" ? snapshot?.folder : undefined,
@@ -155,43 +166,14 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       if (threadId && unstable_parentId && unstable_assistantMessageId) {
         draft = new ReplyDraft({ account: session.accountId, threadId, parentId: unstable_parentId, messageId: unstable_assistantMessageId })
       }
-      // 与出错时写入的字段一致，重新打开后重试仍沿用原提问的必用工具和模式。
-      const draftCustom = { mode: "chat", effort: request.effort, requiredTools: required, preset: runConfig.custom?.preset }
-      let text = ""
-      let reasoning = ""
-      let searching = ""
-      let drawing = false
-      let preview = false
-      const extra: ThreadAssistantMessagePart[] = []
-      const sources: ThreadAssistantMessagePart[] = []
       for await (const delta of stream) {
-        reasoning += delta.reasoning ?? ""
-        text += delta.text ?? ""
-        searching = delta.searching ?? searching
-        if (delta.source) {
-          const source = sourceLink(delta.source.url, delta.source.title, session?.apiKey)
-          if (source) sources.push({ type: "source", sourceType: "url", id: source.url, ...source })
+        reply.add(delta)
+        if (delta.previewUrl && session && unstable_assistantMessageId) {
+          rememberPreview(session, unstable_threadId, unstable_assistantMessageId, delta.previewUrl)
         }
-        drawing = delta.drawing ?? drawing
-        if (delta.previewUrl) {
-          if (session && unstable_assistantMessageId) {
-            rememberPreview(session, unstable_threadId, unstable_assistantMessageId, delta.previewUrl)
-          }
-          if (!preview) extra.push({ type: "data", name: "activity", data: previewNotice })
-          preview = true
-        }
-        if (delta.image) extra.push(picturePart(delta.image, delta.imageMeta))
-        if (delta.activity) extra.push({ type: "data", name: "activity", data: delta.activity })
-        // 每次传累计内容，收到正文前保留思考块的生成状态。
-        const content: ThreadAssistantMessagePart[] = [
-          ...(reasoning ? [{ type: "reasoning" as const, text: reasoning }] : []),
-          ...(text ? [{ type: "text" as const, text }] : []),
-          ...extra, ...sources,
-          ...(drawing ? [{ type: "data" as const, name: "drawing", data: "" }] : []),
-          ...(searching ? [{ type: "data" as const, name: "searching", data: searching }] : []),
-        ]
-        draft?.update(content, draftCustom)
-        yield { metadata: { custom: { mode: "chat", effort: request.effort } }, content }
+        const content = reply.parts
+        draft?.update(content, custom)
+        yield { metadata: { custom: { mode: "chat", effort: chosenEffort } }, content }
       }
       if (threadId && !abortSignal.aborted) report(session.accountId, threadId, "done", unstable_assistantMessageId)
     } catch (error) {
@@ -200,6 +182,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       // 界面层捕获 ApiError，负责恢复草稿并提供相应操作。
       throw error
     } finally {
+      accepted?.()
       // 必须先于运行时写入最终结果完成，否则旧存档会覆盖完整回答。
       await draft?.close()
       if (threadId && (abortSignal.aborted || session !== getSession())) report(session.accountId, threadId)
@@ -240,42 +223,46 @@ export async function requestText({ session, model, chat, threadId }: TextReques
   return text
 }
 
+/** 为一条已完成的回答生成追问建议。出错时返回一条只供显示的说明。 */
+export async function suggestFollowUps(run: TextRequest, messages: readonly ThreadMessage[], signal?: AbortSignal): Promise<ThreadSuggestion[]> {
+  const last = messages.at(-1)
+  if (run.session !== getSession() || last?.role !== "assistant" || last.status.type !== "complete") return []
+  if (last.content.some(part => part.type === "data" && part.name === "task" &&
+    (part.data as TaskState).phase !== "completed")) return []
+  const adapter = createSuggestionAdapter({
+    count: 3, maxMessages: 2, instructions: "给出 3 个简短的后续问题，每行一个",
+    async complete({ prompt, signal }) {
+      return (await requestText(run, prompt, "无法生成追问建议。", signal)).split("\n")
+    },
+  })
+  try {
+    // createSuggestionAdapter 的 generate 返回 Promise，接口也允许其他适配器返回生成器。
+    const results = await (adapter.generate({ messages, signal: signal ?? new AbortController().signal }) as Promise<readonly ThreadSuggestion[]>)
+    return results.map(({ prompt }) => ({ prompt, custom: { messageId: last.id } }))
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) expireSession(run.session, undefined, error)
+    if (signal?.aborted || isAbortError(error) || run.session !== getSession()) return []
+    // 上游会吞掉抛出的异常。随当前回答返回说明，界面仅显示错误，不能点击发送。
+    const detail = error instanceof ApiError ? serverDetail(error) || error.message : ""
+    return [{ prompt: "", custom: { messageId: last.id, error: detail } }]
+  }
+}
+
+export function textRun(model?: string): TextRequest | undefined {
+  const session = getSession()
+  if (!session || !model) return
+  return { session, model, chat: modelCatalog(session).snapshot().models.find(m => m.id === model)?.protocol === "chat" }
+}
+
 // 运行时安装适配器时也会为旧回答调用 generate。只有开启后启动的成功轮次可消费一次。
 export function createFollowUps(threadId?: () => string | undefined) {
   let pending: TextRequest | undefined
   return {
-    start(model?: string) {
-      const session = getSession()
-      if (!session || !model) return
-      const info = modelCatalog(session).snapshot().models.find(m => m.id === model)
-      pending = { session, model, chat: info?.protocol === "chat" }
-    },
+    start(model?: string) { pending = textRun(model) ?? pending },
     async generate({ messages, signal }: SuggestionAdapterGenerateOptions) {
       const run = pending
       pending = undefined
-      const last = messages.at(-1)
-      if (!run || run.session !== getSession() || last?.role !== "assistant" || last.status.type !== "complete") return []
-      if (last.content.some(part => part.type === "data" && part.name === "task" &&
-        (part.data as TaskState).phase !== "completed")) return []
-      const { session } = run
-      const adapter = createSuggestionAdapter({
-        count: 3, maxMessages: 2, instructions: "给出 3 个简短的后续问题，每行一个",
-        async complete({ prompt, signal }) {
-          const text = await requestText({ ...run, threadId: threadId?.() }, prompt, "无法生成追问建议。", signal)
-          return text.split("\n")
-        },
-      })
-      try {
-        // createSuggestionAdapter 的 generate 返回 Promise，接口也允许其他适配器返回生成器。
-        const results = await (adapter.generate({ messages, signal }) as Promise<readonly ThreadSuggestion[]>)
-        return results.map(({ prompt }) => ({ prompt, custom: { messageId: last.id } }))
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 401) expireSession(session, undefined, error)
-        if (signal?.aborted || isAbortError(error) || session !== getSession()) return []
-        // 上游会吞掉抛出的异常。随当前回答返回说明，界面仅显示错误，不能点击发送。
-        const detail = error instanceof ApiError ? serverDetail(error) || error.message : ""
-        return [{ prompt: "", custom: { messageId: last.id, error: detail } }]
-      }
+      return run ? suggestFollowUps({ ...run, threadId: threadId?.() }, messages, signal) : []
     },
   }
 }

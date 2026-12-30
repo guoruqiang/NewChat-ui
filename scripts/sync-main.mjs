@@ -9,6 +9,7 @@ const excluded = [
   /^(AGENTS|CLAUDE)\.md$/, /^\.oxlintrc\.json$/, /^components\.json$/, /^vitest\.config\.ts$/,
   /^docs\/(PLAN|DEV|PROJECT)/, /^docs\/(handoff|reference)\//,
   /^tests\//, /^src\/test\//, /\.test\.tsx?$/, /^scripts\/(sync-main|probe)\.mjs$/,
+  /^server\/tests\//, /^server\/rustfmt\.toml$/, /^\.github\/workflows\/check-image\.yml$/, /^scripts\/check-image\.mjs$/,
 ]
 const testing = /^(@playwright\/|@testing-library\/|fake-indexeddb$|jsdom$|oxlint$|vitest$)/
 const env = { ...process.env, GIT_INDEX_FILE: join(root, "test-results/main-index") }
@@ -31,8 +32,8 @@ try {
 
   const file = join(work, "package.json")
   const pkg = JSON.parse(readFileSync(file, "utf8"))
-  const { dev, typecheck, build, preview } = pkg.scripts
-  pkg.scripts = { dev, typecheck, build, preview }
+  const { dev, "dev:full": full, typecheck, build, preview } = pkg.scripts
+  pkg.scripts = { dev, "dev:full": full, typecheck, build, preview }
   pkg.devDependencies = Object.fromEntries(Object.entries(pkg.devDependencies).filter(([name]) => !testing.test(name)))
   writeFileSync(file, JSON.stringify(pkg, null, 2) + "\n")
   run("install", "--package-lock-only", "--ignore-scripts", "--prefer-offline", "--no-audit", "--no-fund")

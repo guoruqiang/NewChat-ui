@@ -490,12 +490,12 @@ test("定时检查、记忆与追问建议只用保存的模型及其协议", as
   await page.getByRole("combobox").click()
   await page.getByRole("option", { name: /DeepSeek Chat/ }).click()
   await (await openComposerMenu(page)).getByRole("menuitem", { name: "对话设置" }).click()
-  const settings = await selectCategory(page, "通用")
-  for (const name of ["记忆", "追问建议"]) {
+  for (const [category, name] of [["个性化", "记忆"], ["通用", "追问建议"]] as const) {
+    const settings = await selectCategory(page, category)
     await button(settings, name + "，停用").click()
     await page.getByRole("menuitemradio", { name: "开启" }).click()
   }
-  await button(settings, "关闭").click()
+  await button(page.getByRole("dialog", { name: "设置", exact: true }), "关闭").click()
   const sent: { model: string; chat: boolean; stream: boolean }[] = []
   for (const [protocol, endpoint] of [["chat", completions], ["responses", responses]] as const) {
     await page.route(endpoint, route => {

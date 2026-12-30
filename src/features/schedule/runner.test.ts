@@ -1,9 +1,12 @@
 import { renderHook } from "@testing-library/react"
+import { set } from "idb-keyval"
 import { afterEach, expect, test, vi } from "vitest"
 import type { ThreadListRuntime } from "@assistant-ui/react"
 import { authStore } from "@/features/auth/auth-store"
-import { createChatStorage, historyErrors, prefixFor } from "@/lib/storage"
+import { replyKey } from "@/lib/reply-jobs"
+import { chatStore, createChatStorage, historyErrors, prefixFor } from "@/lib/storage"
 import { login } from "@/test/chat"
+import { installLocks } from "@/test/locks"
 import { checkDue, histories, nextTime, parseSchedules, readSchedules, saveSchedules, useScheduleRunner, type Schedule } from "./runner"
 import { runCheck } from "./run"
 
@@ -50,9 +53,9 @@ test("单分钟时钟在忙时顺延，两标签争锁且旧快照重入也只�
   let busy = true
   const append = vi.fn()
   const updateCustom = vi.fn()
-  histories.set("one", { load: async () => ({ messages: [{ message: { id: "latest" } }] }) } as never)
+  histories.set("one", { load: async () => ({ messages: [{ message: { id: "latest", content: [] } }] }) } as never)
   const target = {
-    getState: () => ({ threadId: "one", isRunning: busy, messages: [{ id: "latest" }], metadata: { custom: { mode: "code" } } }),
+    getState: () => ({ threadId: "one", isRunning: busy, messages: [{ id: "latest", content: [] }], metadata: { custom: { mode: "code" } } }),
     unstable_on: (_event: string, end: () => void) => { queueMicrotask(end); return () => {} },
     append,
   }
@@ -61,23 +64,14 @@ test("单分钟时钟在忙时顺延，两标签争锁且旧快照重入也只�
     getItemById: () => ({ getState: () => ({ isMounted: true }), updateCustom }),
     getById: () => target,
   } as unknown as ThreadListRuntime
-  const locked = new Set<string>()
+  const { locks, remove } = installLocks()
   const pending: Promise<unknown>[] = []
-  const request = vi.fn((name: string, options: object, run: (lock: object | null) => unknown) => {
-    if (name.startsWith("schedule-open:")) {
-      if (!run) return Promise.resolve()
-      if (locked.has(name)) return Promise.resolve(run(null))
-      locked.add(name)
-      return Promise.resolve(run({})).finally(() => locked.delete(name))
-    }
-    expect(options).toEqual({ ifAvailable: true })
-    if (locked.has(name)) return Promise.resolve(run(null))
-    locked.add(name)
-    const operation = Promise.resolve(run({})).finally(() => locked.delete(name))
-    pending.push(operation)
+  const real = locks.request
+  const request = vi.spyOn(locks, "request").mockImplementation((name, ...rest) => {
+    const operation = real(name, ...rest)
+    if (name.startsWith("schedule:") || name.startsWith("schedule-thread:")) pending.push(operation)
     return operation
   })
-  vi.stubGlobal("navigator", { locks: { request } })
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] })
   vi.setSystemTime(start)
   const left = renderHook(() => useScheduleRunner(accountId, threads))
@@ -87,7 +81,8 @@ test("单分钟时钟在忙时顺延，两标签争锁且旧快照重入也只�
   expect(attempts()).toHaveLength(0)
   await vi.advanceTimersByTimeAsync(60_000)
   await Promise.all(pending)
-  expect(attempts()).toEqual(["schedule:a", "schedule:a"])
+  // 两个标签都开着，只有后打开的这个在计时。
+  expect(attempts()).toEqual(["schedule:a"])
   expect(append).not.toHaveBeenCalled()
   busy = false
   await vi.advanceTimersByTimeAsync(60_000)
@@ -107,6 +102,48 @@ test("单分钟时钟在忙时顺延，两标签争锁且旧快照重入也只�
   left.unmount()
   right.unmount()
   expect(vi.getTimerCount()).toBe(0)
+  remove()
+})
+
+test("计时的标签关闭后由排队的标签接手，切到前台的标签直接接管，期间只有一个计时器", async () => {
+  const { accountId } = await login("sk-lead")
+  saveSchedules(accountId, [{ ...sample, paused: true }])
+  const { remove } = installLocks()
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] })
+  vi.setSystemTime(start)
+  const threads = {} as ThreadListRuntime
+  const left = renderHook(() => useScheduleRunner(accountId, threads))
+  const right = renderHook(() => useScheduleRunner(accountId, threads))
+  await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1))
+  right.unmount()
+  await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1))
+  const third = renderHook(() => useScheduleRunner(accountId, threads))
+  await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1))
+  // 相当于切回第一个标签。
+  document.dispatchEvent(new Event("visibilitychange"))
+  await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1))
+  left.unmount()
+  await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1))
+  third.unmount()
+  await vi.waitFor(() => expect(vi.getTimerCount()).toBe(0))
+  remove()
+})
+
+test("上一条回答还没取回时，到期的检查顺延", async () => {
+  const session = await login("sk-pending")
+  const storage = createChatStorage(session.accountId)
+  await storage.initialize(sample.threadId)
+  saveSchedules(session.accountId, [sample])
+  const { remove } = installLocks()
+  const job = { id: crypto.randomUUID(), created: Date.now(), threadId: sample.threadId, parentId: "q", messageId: "m",
+    keyId: session.keyId ?? session.accountId, model: "gpt-6", protocol: "chat" as const }
+  await set(replyKey(session.accountId, job), job, chatStore)
+  const getState = vi.fn(() => ({ threadItems: {} }))
+  expect(await runCheck(session.accountId, { getState } as unknown as ThreadListRuntime, sample)).toBe(false)
+  // 还没去挂载会话就已顺延，计划保持原样。
+  expect(getState).not.toHaveBeenCalled()
+  expect(readSchedules(session.accountId)).toEqual([sample])
+  remove()
 })
 
 test("损坏的本机记录不能被启动、保存和删除流程覆盖", async () => {
@@ -153,7 +190,8 @@ test("同账号换密钥后其他标签存储变更不会误停或凭空累计�
   view.rerender()
   window.dispatchEvent(new StorageEvent("storage", { key: "other" }))
   await vi.advanceTimersByTimeAsync(60_000)
-  expect(request.mock.calls.map(c => c[0])).toEqual(["schedule-open:" + accountId + ":start", "schedule-open:" + accountId, "schedule:a"])
+  const open = "schedule-open:" + accountId
+  expect(request.mock.calls.map(c => c[0])).toEqual([open + ":start", open, open + ":timer", "schedule:a"])
   expect(readSchedules(accountId)).toEqual([sample])
   view.unmount()
 })

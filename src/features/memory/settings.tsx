@@ -13,6 +13,8 @@ export default function Memories({ session }: { session: Session }) {
   const { list, failed } = useMemories(session.accountId)
   const [editing, edit] = useState<Memory>()
   const [error, fail] = useState(false)
+  const [added, add] = useState("")
+  const fresh = redactCredentials(added.trim(), session.apiKey)
   const text = editing && redactCredentials(editing.text.trim(), session.apiKey)
   async function save(update: (items: Memory[]) => Memory[]) {
     fail(false)
@@ -21,13 +23,22 @@ export default function Memories({ session }: { session: Session }) {
       edit(undefined)
     } catch { fail(true) }
   }
-  return <section className="divide-y">
+  return <section aria-label={t("已保存的记忆")} className="divide-y">
     <div className="flex items-center justify-between gap-2 py-3">
       <h3 className="font-medium">{t("已保存的记忆")}</h3>
       <Button variant="outline" disabled={!list.length} onClick={() => save(() => [])}>{t("清空记忆")}</Button>
     </div>
     {(error || failed) && <p role="alert" className="text-destructive">{t("无法更新记忆。")}</p>}
     {list.some(m => m.review) && <p className="text-muted-foreground py-3">{t("导入的记忆待确认，编辑并保存后才会使用。")}</p>}
+    <form className="flex items-center gap-1 py-2" onSubmit={event => {
+      event.preventDefault()
+      if (!validText(fresh)) return
+      void save(items => items.some(m => m.text === fresh) ? items
+        : [...items, { id: crypto.randomUUID(), created: Date.now(), source: "manual", text: fresh }].slice(-100)).then(() => add(""))
+    }}>
+      <Input aria-label={t("添加记忆")} placeholder={t("添加一条偏好或事实，最多 200 字")} value={added} onChange={e => add(e.target.value)} />
+      <Button type="submit" variant="outline" disabled={!validText(fresh)}>{t("添加")}</Button>
+    </form>
     {!list.length && <p className="text-muted-foreground py-3">{t("暂无记忆")}</p>}
     {list.map(item => <div key={item.id} className="flex items-center gap-1 py-2">
       {editing?.id === item.id ? <>

@@ -1,11 +1,12 @@
 import { BellIcon } from "lucide-react"
-import { lazy, Suspense, useState } from "react"
+import { Suspense, useState } from "react"
+import { lazyPart } from "@/lib/lazy"
 import { useT } from "@/i18n"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { useInbox } from "./store"
 
-const Inbox = lazy(() => import("./inbox"))
+const Inbox = lazyPart(() => import("./inbox"))
 
 export function Bell({ onNavigate }: { onNavigate?(): void }) {
   const t = useT()

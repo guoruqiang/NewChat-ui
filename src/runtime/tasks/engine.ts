@@ -1,8 +1,6 @@
 import { imageTools, picturePart } from "@/lib/image-data"
 import type { ChatModelRunResult, ThreadAssistantMessagePart } from "@assistant-ui/react"
-import { loadArtifact } from "@/features/artifacts/store"
-import { versionOf } from "@/features/artifacts/types"
-import { ApiError, type ChatDelta } from "@/lib/types"
+import { ApiError, type ChatDelta, type ChatRequest } from "@/lib/types"
 import { apiClient } from "@/lib/api/client"
 import { getSession } from "@/lib/api/session"
 import { authStore } from "@/features/auth/auth-store"
@@ -19,7 +17,8 @@ import { register } from "./active"
 import { runCode, executeCode } from "./run-code"
 import { askUser, Interaction, questionScopes } from "./interaction"
 import { Driver } from "./driver"
-import { applyPlan, chartPrompt, citedReport, delegationRule, imagePrompt, invalid, researchPrompt, updatePlan, workPrompt } from "./plan"
+import { checkResult } from "./finish"
+import { applyPlan, chartPrompt, delegationRule, imagePrompt, invalid, researchPrompt, updatePlan, workPrompt } from "./plan"
 import {
   budgetError, clean, finishState, initialState, limits, publicError, publicSource,
   type Phase, type TaskEvent, type TaskInput, type TaskState,
@@ -37,6 +36,7 @@ export class Task {
   private readonly changed: () => void
   private readonly extra: ThreadAssistantMessagePart[] = []
   private answer = ""
+  checkpoint?: Checkpoint
 
   constructor(input: TaskInput, changed: () => void) {
     this.input = input
@@ -46,10 +46,22 @@ export class Task {
     this.changed = changed
     this.signal = anySignal([input.request.signal, this.controller.signal])
     this.scheduler = new Scheduler(input, this.state, {
+      reply: () => this.reply(),
       signal: this.signal, check: () => this.check(), changed, allowed: name => this.interaction.allowed(name),
       fatal: error => this.controller.abort(error),
     })
     this.interaction = new Interaction(input, this.state, this.scheduler, this.signal, changed)
+  }
+
+  private reply(): ChatRequest["reply"] {
+    const { messageId, parentId } = this.state
+    return this.input.temporary ? undefined : {
+      messageId, parentId, prepare: async () => { await this.checkpoint?.settle() },
+      accepted: () => {
+        this.checkpoint?.relax()
+        this.input.request.reply?.accepted?.()
+      },
+    }
   }
 
   warnStorage() {
@@ -123,7 +135,7 @@ export class Task {
         if (result) (call.images ??= {})[result.index] = result.id
         this.changed()
       },
-      imageReply: this.input.temporary ? undefined : { messageId: state.messageId, parentId: state.parentId },
+      reply: this.reply(),
       effort: state.effort, requiredTools: this.input.recovery ? [] : request.requiredTools,
     }
     const files = new TaskFiles(this.input, state)
@@ -243,29 +255,15 @@ export class Task {
       }
       driver.signal.throwIfAborted()
       await this.check()
-      if (state.preset === "research") {
-        const report = state.artifacts?.findLast(file => file.kind === "markdown")
-        if (!report) throw new ApiError("server", "深度研究未生成 Markdown 报告。")
-        if (!state.steps.length) throw new ApiError("server", "深度研究缺少章节计划。")
-        const sources = new Set(this.extra.flatMap(p => p.type === "source" && p.sourceType === "url" ? [p.url] : []))
-        for (const agent of state.agents) if (agent.phase === "completed")
-          for (const source of agent.sources) sources.add(source.url)
-        if (!sources.size) throw new ApiError("server", "深度研究未取得可核实的检索来源。")
-        const version = versionOf(await loadArtifact(state, report.id), report.version)
-        await this.check()
-        if (!citedReport(version.text, sources)) throw new ApiError("server", "研究报告缺少与检索来源对应的编号引用。")
-      }
-      if (state.partial && !state.artifacts?.length) throw new ApiError("server", "本次修改未生成新版本。")
-      if (!this.answer.trim() && !this.extra.some(part => part.type === "image")) {
-        throw new ApiError("server", "模型未返回可显示的内容，请重试。")
-      }
-      if (state.steps.some(s => s.phase !== "completed") ||
-          state.preset === "research" && state.calls.findLast(c => c.name === updatePlan.name)?.phase === "failed" ||
-          state.calls.findLast(c => c.name === "write_file" || c.name === "propose_change")?.phase === "failed") phase = "failed"
+      phase = await checkResult(state, this.answer, this.extra)
+      await this.check()
     } catch (cause) {
       const error = cause instanceof ApiError && cause.status === 401 ? cause :
         driver.signal.aborted ? driver.signal.reason : cause
-      if (driver.signal.aborted && !(error instanceof ApiError) || isAbortError(error)) phase = getSession() === session ? "cancelled" : "interrupted"
+      if (driver.signal.aborted && !(error instanceof ApiError) || isAbortError(error)) {
+        // 离开页面或换号不是用户停止，回来后还要接着做。
+        phase = getSession() === session && !driver.signal.reason?.detach ? "cancelled" : "interrupted"
+      }
       else {
         phase = error instanceof TypeError || error instanceof ApiError &&
           (error.kind === "network" || error instanceof IncompleteResponse) ? "interrupted" : "failed"
@@ -306,7 +304,7 @@ export async function* runTask(input: TaskInput): AsyncGenerator<ChatModelRunRes
   })
   const release = input.recovery?.release ?? (input.temporary ? () => {} : await holdTask(task.state.id))
   const unregister = register(task)
-  if (input.persistent && !input.temporary) checkpoint = new Checkpoint(task)
+  if (input.persistent && !input.temporary) checkpoint = task.checkpoint = new Checkpoint(task)
   const pending = task.run().catch(reason => { error = reason }).finally(async () => {
     await checkpoint?.finish()
     done = true

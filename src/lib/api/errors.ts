@@ -14,6 +14,11 @@ export function networkError(error: unknown, status?: number): ApiError {
 // 协议缺少结束信号时维持原错误分类，任务层据此区分断流和上游明确拒绝。
 export class IncompleteResponse extends ApiError {}
 
+// 后端已没有这个编号。说明里提到可能已计费，界面要照原文显示，不换成一般的断网提示。
+export class LostReply extends ApiError {
+  constructor(message = "无法取回回答，渠道可能已计费。") { super("network", message); }
+}
+
 // 搜索记录已显示完整断线详情，仍保留原分类与状态，供界面提供重试操作。
 export class ReportedNetworkError extends ApiError {
   constructor(error: ApiError) {

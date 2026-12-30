@@ -79,14 +79,14 @@ for (const protocol of ["responses", "chat"] as const) {
   })
 }
 
-test("无推理与无工具的模型都走普通聊天，显式编程优先并报告缺少工具", async ({ page, api }) => {
+test("无推理与无工具的模型都走普通聊天，编程入口说明缺少工具", async ({ page, api }) => {
   await page.goto(home)
   await effort(page, "中")
-  for (const capability of ["推理与思考强度", "本机工具调用"]) {
+  for (const capability of ["推理与思考强度", "工具调用"]) {
     const dialog = await settings(page, "模型")
     await button(dialog, "编辑模型 " + site.defaultModel).click()
     await dialog.getByRole("switch", { name: "推理与思考强度" }).click()
-    if (capability === "本机工具调用") await dialog.getByRole("switch", { name: capability }).click()
+    if (capability === "工具调用") await dialog.getByRole("switch", { name: /^工具调用/ }).click()
     await button(dialog, "保存模型").click()
     await button(dialog, "关闭").click()
     await expect(button(page, "返回聊天")).toHaveCount(0)
@@ -103,9 +103,9 @@ test("无推理与无工具的模型都走普通聊天，显式编程优先并�
   expect(JSON.parse(api.chats[1]).reasoning.effort).toBe("medium")
   const menu = await openComposerMenu(page)
   await expect(menu.getByRole("menuitemradio")).toHaveCount(0)
-  await menu.getByRole("menuitemcheckbox", { name: "编程" }).click()
-  await ask(page, "检查文件")
-  await expect(page.getByText(/当前模型不支持任务工具/)).toBeVisible()
+  const code = menu.getByRole("menuitemcheckbox", { name: /编程/ })
+  await expect(code).toHaveAttribute("aria-disabled", "true")
+  await expect(code).toContainText("当前模型已关闭工具调用。")
   expect(api.chats).toHaveLength(2)
 })
 

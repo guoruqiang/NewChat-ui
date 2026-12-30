@@ -1,24 +1,22 @@
-import { createServer } from "node:http"
-import { buffer } from "node:stream/consumers"
 import { expect, type Page } from "@playwright/test"
-import { createRelay } from "../../scripts/image-relay"
 import base from "../../src/i18n/en"
 import more from "../../src/i18n/en-more"
 import type { Phrase } from "../../src/i18n/zh-CN"
 import { testConfig } from "../../src/test/site"
 import { button } from "./artifact-fixtures"
+import { json, respond, test as backed, type Server } from "./backend"
 import { openComposerMenu, selectCategory } from "./controls"
-import { site, test, waitForSavedReply } from "./mock-api"
-import { closeServers, listen } from "./relay-server"
+import { site, test as direct, waitForSavedReply } from "./mock-api"
 import { ask, call, completions, responses, setup, shot, turn } from "./task-fixtures"
 
 const en = { ...base, ...more }
 const generations = "/v1/images/generations"
 const edits = "/v1/images/edits"
-test.afterEach(closeServers)
-test.describe.configure({ mode: "parallel" })
+const config = { ...testConfig, svgModel: "svg-author" }
+direct.describe.configure({ mode: "parallel" })
+backed.use({ config })
 
-// 同一个模拟渠道既接收直连请求，也接收本站内存中继转发的请求。SVG 仅含本地测试用图形。
+// 同一个模拟渠道既接收直连请求，也接收后端转发的请求。SVG 仅含本地测试用图形。
 function landscape(sun: string) {
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 270">' +
     '<rect width="480" height="270" fill="#f9e5ca"/><circle cx="342" cy="86" r="46" fill="' + sun + '"/>' +
@@ -29,76 +27,36 @@ function landscape(sun: string) {
   return { data: [{ b64_json: Buffer.from(svg).toString("base64") }] }
 }
 
-async function images(page: Page, enabled: boolean) {
-  const requests: { path: string; body: Buffer; type: string; authorization?: string }[] = []
-  const relayed: string[] = []
-  let direct = 0
-  const upstream = await listen(createServer(async (req, res) => {
-    res.setHeader("content-type", "application/json")
-    if (req.url === "/v1/models") return res.writeHead(401).end("{}")
-    requests.push({ path: req.url!, type: req.headers["content-type"]!, body: await buffer(req), authorization: req.headers.authorization })
-    res.end(JSON.stringify(landscape(req.url === generations ? "#df744f" : "#79acd6")))
-  }))
-  const relay = createRelay(upstream, { wait: 200 })
-  const relayUrl = await listen(createServer((req, res) => { if (!relay.handle(req, res)) res.writeHead(404).end() }))
-  await page.route("**/config.json", route => route.fulfill({ json: { ...testConfig, imageRelay: enabled, svgModel: "svg-author" } }))
-  await page.route("**/relay/**", async route => {
-    const request = route.request()
-    const url = new URL(request.url())
-    expect(url.search).not.toContain("sk-")
-    expect(request.headers().authorization).toBe(request.method() === "HEAD" ? undefined : "Bearer sk-browser-test")
-    relayed.push(request.method() + " " + url.pathname)
-    return route.fulfill({ response: await route.fetch({ url: relayUrl + url.pathname + url.search }) })
-  })
-  await page.route(site.apiBase + "/v1/images/*", async route => {
-    direct++
-    const req = route.request()
-    const path = req.url().slice(site.apiBase.length)
-    requests.push({ path, body: req.postDataBuffer()!, type: req.headers()["content-type"], authorization: req.headers().authorization })
-    return route.fulfill({ json: landscape(path === generations ? "#df744f" : "#79acd6") })
-  })
-  return async () => {
-    expect(direct).toBe(enabled ? 0 : 2)
-    if (!enabled) expect(relayed).toEqual([])
-    expect(relayed.filter(s => s.startsWith("POST "))).toHaveLength(enabled ? 2 : 0)
-    expect(relayed.filter(s => s.startsWith("DELETE "))).toHaveLength(enabled ? 2 : 0)
-    expect(relay.usage()).toEqual({ jobs: 0, bytes: 0 })
-    expect(requests.map(req => req.path)).toEqual([generations, edits])
-    for (const req of requests) expect(req.authorization).toBe("Bearer sk-browser-test")
-    const body = JSON.parse(requests[0].body.toString())
-    expect(body).toEqual({ model: site.imageModel, prompt: "山与湖", quality: "auto", size: "1664x928", n: 1,
-      output_format: "svg", svg: { model: "svg-author" } })
-    const form = await new Response(new Uint8Array(requests[1].body), { headers: { "content-type": requests[1].type } }).formData()
-    expect([...form.keys()]).toEqual(["model", "prompt", "size", "output_format", "svg[model]", "image"])
-    expect(form.get("svg[model]")).toBe("svg-author")
-    expect(form.get("size")).toBe("1664x928")
-    expect(form.get("output_format")).toBe("svg")
-    expect((form.get("image") as File).type).toBe("image/png")
-  }
+type Request = { path: string; body: Buffer; type: string; authorization?: string }
+const picture = (path: string) => landscape(path === generations ? "#df744f" : "#79acd6")
+
+async function check(requests: Request[]) {
+  expect(requests.map(req => req.path)).toEqual([generations, edits])
+  for (const req of requests) expect(req.authorization).toBe("Bearer sk-browser-test")
+  const body = JSON.parse(requests[0].body.toString())
+  expect(body).toEqual({ model: site.imageModel, prompt: "山与湖", quality: "auto", size: "1664x928", n: 1,
+    output_format: "svg", svg: { model: "svg-author" } })
+  const form = await new Response(new Uint8Array(requests[1].body), { headers: { "content-type": requests[1].type } }).formData()
+  expect([...form.keys()]).toEqual(["model", "prompt", "size", "output_format", "svg[model]", "image"])
+  expect(form.get("svg[model]")).toBe("svg-author")
+  expect(form.get("size")).toBe("1664x928")
+  expect(form.get("output_format")).toBe("svg")
+  expect((form.get("image") as File).type).toBe("image/png")
 }
 
+type Script = Parameters<typeof turn>[1][]
+const emptied = (server: Server) => expect.poll(() => server.rows()).toEqual([0, 0])
+
 for (const language of ["zh-CN", "en"]) for (const width of [1280, 390]) {
-  for (const color of ["light", "dark"] as const) for (const protocol of ["responses", "chat"] as const) for (const relay of [false, true]) {
+  for (const color of ["light", "dark"] as const) for (const protocol of ["responses", "chat"] as const) {
     const t = (key: Phrase) => language === "en" ? en[key] : key
-    const variant = [language, width, color, protocol, relay ? "relay" : "direct"].join("-")
-    test("第四版联调 " + variant, async ({ page, baseURL }) => {
+    const variant = [language, width, color, protocol].join("-")
+    const run = async (page: Page, name: string, script: Script, chats: string[]) => {
       if (language === "en") await page.addInitScript(() => localStorage.setItem("new-api-chat:language", "en"))
-      const verify = await images(page, relay)
       const questions = language === "en" ? ["Hello", "Draw a mountain lake", "Make the sun blue"] : ["你好", "画一幅山间湖景", "把太阳改成蓝色"]
       const answers = language === "en" ? ["Hi!", "Here is the lake.", "The sun is now blue."] : ["你好。", "画好了。", "太阳已改成蓝色。"]
-      const script = [answers[0], [call("generate_image", "draw", { prompt: "山与湖", format: "png" })], answers[1],
-        [call("edit_image", "edit", { prompt: "改为蓝色", image_id: "img1" })], answers[2]]
-      const chats: string[] = []
-      const unexpected: string[] = []
-      page.on("request", request => {
-        if (!request.headers().authorization) return
-        const url = request.url()
-        if (!url.startsWith(site.apiBase + "/") && !(relay && url.startsWith(baseURL + "/relay/"))) unexpected.push(new URL(url).pathname)
-      })
-      await page.route(protocol === "chat" ? completions : responses, route => {
-        chats.push(route.request().postData()!)
-        return route.fulfill(turn(protocol, script.shift()!))
-      })
+      script.push(answers[0], [call("generate_image", "draw", { prompt: "山与湖", format: "png" })], answers[1],
+        [call("edit_image", "edit", { prompt: "改为蓝色", image_id: "img1" })], answers[2])
       await setup(page, width, color, "")
       if (protocol === "chat") {
         await (await openComposerMenu(page, t)).getByRole("menuitem", { name: t("对话设置") }).click()
@@ -132,13 +90,47 @@ for (const language of ["zh-CN", "en"]) for (const width of [1280, 390]) {
           expect(url).toMatch(/^data:image\/svg\+xml;base64,/)
           expect(Buffer.from(url!.split(",")[1], "base64").toString()).toContain(index ? "#79acd6" : "#df744f")
         }
-        if (i === 1) await shot(page, "v04/matrix/" + variant)
+        if (i === 1) await shot(page, "v05/matrix/" + variant + "-" + name)
       }
       expect(chats).toHaveLength(5)
       expect(chats[3]).toContain("img1")
       expect(chats[3]).not.toContain("base64,")
+    }
+    direct("静态站点直连 " + variant, async ({ page }) => {
+      const requests: Request[] = []
+      const chats: string[] = []
+      const script: Script = []
+      const unexpected: string[] = []
+      page.on("request", request => {
+        if (request.headers().authorization && !request.url().startsWith(site.apiBase + "/")) unexpected.push(new URL(request.url()).pathname)
+      })
+      await page.route("**/config.json", route => route.fulfill({ json: config }))
+      await page.route(protocol === "chat" ? completions : responses, route => {
+        chats.push(route.request().postData()!)
+        return route.fulfill(turn(protocol, script.shift()!))
+      })
+      await page.route(site.apiBase + "/v1/images/*", route => {
+        const req = route.request()
+        const path = req.url().slice(site.apiBase.length)
+        requests.push({ path, body: req.postDataBuffer()!, type: req.headers()["content-type"], authorization: req.headers().authorization })
+        return route.fulfill({ json: picture(path) })
+      })
+      await run(page, "direct", script, chats)
       expect(unexpected).toEqual([])
-      await verify()
+      await check(requests)
+    })
+    backed("经过后端 " + variant, async ({ page, server }) => {
+      const chats: string[] = []
+      const script: Script = []
+      server.answers.chat = target => {
+        expect(target.path).toBe(protocol === "chat" ? "/v1/chat/completions" : "/v1/responses")
+        chats.push(target.body)
+        respond(target, script.shift()!)
+      }
+      server.answers.image = target => json(target, picture(target.path))
+      await run(page, "backend", script, chats)
+      await check(server.images.map(({ path, raw, headers }) => ({ path, body: raw, type: headers["content-type"]!, authorization: headers.authorization })))
+      await emptied(server)
     })
   }
 }

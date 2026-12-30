@@ -1,0 +1,41 @@
+name: 检查镜像
+
+# 只在 alpha 上构建并运行，不推送任何镜像。
+on:
+  push:
+    branches: [alpha]
+    paths: [Dockerfile, .dockerignore, docker-compose.yml, package-lock.json, 'server/**', 'src/**', 'public/**', 'scripts/**', .github/workflows/check-image.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-image
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: 构建并检查升级
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: 检出代码和标签
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 设置 Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: 构建镜像
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: new-chat:check
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: 检查运行和升级
+        run: node scripts/check-image.mjs new-chat:check

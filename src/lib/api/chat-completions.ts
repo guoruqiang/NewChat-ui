@@ -59,9 +59,15 @@ function readChoice(chunk: Chunk, status: number, json = false) {
     throw error
   }
   const reason = choice?.finish_reason
-  const interrupted = reason && reason !== "stop" && reason !== "tool_calls"
-    ? apiError(choice, status, chunk, ...messages) : undefined
-  return { choice, interrupted, chunk }
+  if (!reason || reason === "stop" || reason === "tool_calls") return { choice, chunk }
+  // 有服务端说明时用原文，否则按结束原因说明。
+  const interrupted = apiError(choice, status, chunk, ...messages)
+  const notice = interrupted.serverMessage ?? cutoffs[reason]
+  return { choice, chunk, notice, interrupted: interrupted.serverMessage || !notice ? interrupted : new ApiError("server", notice, status) }
+}
+
+const cutoffs: Record<string, string | undefined> = {
+  length: "回答达到长度上限，可能不完整。", content_filter: "回答被渠道的内容过滤截断。",
 }
 
 async function* choices(res: Response, signal: AbortSignal, received?: (bytes: number) => void) {
@@ -106,14 +112,16 @@ export async function* streamChatCompletions(options: ChatRequest, post: Post, s
     let reasoning = ""
     let finish: string | undefined
     let interruption: ApiError | undefined
+    let cutoff: string | undefined
     let emptyError: ApiError | undefined
     let usageError: ApiError | undefined
-    for await (const { choice, interrupted, chunk } of choices(res, signal, task?.received)) {
+    for await (const { choice, interrupted, notice, chunk } of choices(res, signal, task?.received)) {
       const usage = parseUsage(chunk?.usage)
       if (usage) yield { usage }
       const message = choice?.delta ?? choice?.message
       // 纯文字仍沿用原来的结束方式。只要出现调用，先前截断或过滤的结果就不能被 stop 覆盖。
       interruption ??= interrupted
+      cutoff ??= notice
       if (interruption && (calls.size || message?.tool_calls?.length)) {
         if (interruption.serverMessage) throw interruption
         throw new IncompleteResponse("server", "工具调用未完整返回，请重试。", res.status)
@@ -144,7 +152,7 @@ export async function* streamChatCompletions(options: ChatRequest, post: Post, s
     if (calls.size ? finish !== "tool_calls" && finish !== "stop" : finish === "tool_calls") {
       throw new IncompleteResponse("server", "工具调用未完整返回，请重试。", res.status)
     }
-    if (task && (!finish && !res.headers.get("content-type")?.includes("application/json") || interruption))
+    if (task && !task.lenient && (!finish && !res.headers.get("content-type")?.includes("application/json") || interruption))
       throw interruption ?? new ApiError("network", "对话未完整返回，请重试或检查模型的对话接口。", res.status)
     const batch = inOutputOrder(calls)
     if (task && !calls.size && !task.final && await task.review()) {
@@ -154,7 +162,8 @@ export async function* streamChatCompletions(options: ChatRequest, post: Post, s
     if (task?.final && calls.size) throw new ApiError("server", "已达到任务上限，有步骤尚未完成。")
     if (!calls.size || round === maxRounds && text) {
       tools.finish(batch)
-      if (empty) throw new ApiError("server", "模型未返回可显示的内容，请重试。", res.status)
+      if (empty) throw cutoff ? interruption : new ApiError("server", "模型未返回可显示的内容，请重试。", res.status)
+      if (cutoff) yield { activity: cutoff }
       return
     }
     const results = task ? await task.execute(batch, tools) : yield* tools.execute(batch, round)

@@ -1,5 +1,6 @@
 import { useT } from "@/i18n"
-import { lazy, Suspense, useState } from "react"
+import { Suspense, useState } from "react"
+import { lazyPart } from "@/lib/lazy"
 import { useAuiEvent } from "@assistant-ui/react"
 import { BookOpenIcon, CodeXmlIcon, BriefcaseBusinessIcon, MessageSquareIcon, CalculatorIcon, CheckIcon, GlobeIcon, ImageIcon, PencilIcon, XIcon } from "lucide-react"
 import {
@@ -8,8 +9,8 @@ import {
 import { useFeature, useTaskMode, useTools } from "@/lib/chat-options"
 import { useProjects } from "@/lib/projects"
 
-const ImageOptions = lazy(() => import("./image-options"))
-const ProjectDialog = lazy(() => import("@/components/layout/project-dialog"))
+const ImageOptions = lazyPart(() => import("./image-options"))
+const ProjectDialog = lazyPart(() => import("@/components/layout/project-dialog"))
 
 const modes = {
   web_search: { icon: GlobeIcon, title: "搜索网页" },
@@ -19,10 +20,13 @@ const modes = {
 
 export function ModeItems() {
   const t = useT()
-  const { work, code, unified, selected, choose, running } = useTaskMode()
-  if (unified) return code && <DropdownMenuCheckboxItem checked={selected === "code"} disabled={running}
+  const { work, code, unified, selected, choose, running, issue } = useTaskMode()
+  // 已在用的模式要能退出，不能用的模式说明原因。
+  const blocked = (mode: string) => running || !!issue && selected !== mode
+  const reason = issue && <span className="text-muted-foreground text-xs">{t(issue)}</span>
+  if (unified) return code && <DropdownMenuCheckboxItem checked={selected === "code"} disabled={blocked("code")}
     className="min-h-9 gap-2.5 rounded-lg pl-3" closeOnClick onCheckedChange={on => choose(on ? "code" : undefined)}>
-    <CodeXmlIcon />{t("编程")}
+    <CodeXmlIcon />{t("编程")}{reason}
   </DropdownMenuCheckboxItem>
   if (!work && !code) return null
   return <DropdownMenuGroup>
@@ -31,14 +35,15 @@ export function ModeItems() {
       <DropdownMenuRadioItem value="chat" disabled={running} closeOnClick className="min-h-9 gap-2.5 rounded-lg pl-3">
         <MessageSquareIcon />{t("聊天")}
       </DropdownMenuRadioItem>
-      {work && <DropdownMenuRadioItem value="work" disabled={running} closeOnClick className="min-h-9 gap-2.5 rounded-lg pl-3">
+      {work && <DropdownMenuRadioItem value="work" disabled={blocked("work")} closeOnClick className="min-h-9 gap-2.5 rounded-lg pl-3">
         <BriefcaseBusinessIcon />{t("工作")}
       </DropdownMenuRadioItem>}
-      {code && <DropdownMenuRadioItem value="code" disabled={running} closeOnClick className="min-h-9 gap-2.5 rounded-lg pl-3">
+      {code && <DropdownMenuRadioItem value="code" disabled={blocked("code")} closeOnClick className="min-h-9 gap-2.5 rounded-lg pl-3">
         <CodeXmlIcon />{t("编程")}
       </DropdownMenuRadioItem>}
     </DropdownMenuRadioGroup>
-    {running && <DropdownMenuLabel className="px-3">{t("请先停止当前回复再切换模式。")}</DropdownMenuLabel>}
+    {(running || issue) && <DropdownMenuLabel className="px-3">
+      {t(running ? "请先停止当前回复再切换模式。" : issue!)}</DropdownMenuLabel>}
   </DropdownMenuGroup>
 }
 
@@ -64,10 +69,13 @@ export function ToolItems() {
         <DropdownMenuLabel className="px-3">{t("本次必用")}{once.length > 1 && t(" · 可多选")}</DropdownMenuLabel>
         {once.map(key => {
           const { icon: Icon, title } = modes[key]
+          // 深度研究本来就要联网，不必再选一次。退出研究后恢复原来的选择。
+          const included = research && key === "web_search"
           const selected = required.includes(key)
           return (
-            <DropdownMenuItem key={key} onClick={() => choose(key, !selected)}>
-              <Icon />{t(title)}{selected && <CheckIcon className="ml-auto" />}
+            <DropdownMenuItem key={key} disabled={included} onClick={() => choose(key, !selected)}>
+              <Icon />{t(title)}{included ? <span className="text-muted-foreground text-xs">{t("深度研究已包含")}</span>
+                : selected && <CheckIcon className="ml-auto" />}
             </DropdownMenuItem>
           )
         })}
@@ -86,7 +94,8 @@ export function ComposerMode() {
   const mode = useTaskMode()
   const [agents] = useFeature("agents")
   const selected = image.active || mode.automatic ? undefined : mode.selected
-  if (!required.length && !current && !selected && !mode.research && !image.active) return null
+  const badges = mode.research ? required.filter(key => key !== "web_search") : required
+  if (!badges.length && !current && !selected && !mode.research && !image.active) return null
   return (
     <div className="flex flex-wrap items-center gap-2 px-2 py-1 text-sm">
       {current && <button type="button" className="bg-muted flex max-w-full items-center gap-1 rounded-full px-3 py-1"
@@ -106,7 +115,7 @@ export function ComposerMode() {
         {selected === "code" ? <><CodeXmlIcon className="size-4" />{t("编程")}</> :
           <><BriefcaseBusinessIcon className="size-4" />{t("工作")}</>}<XIcon className="size-3.5" />
       </button>}
-      {required.map(key => {
+      {badges.map(key => {
         const { icon: Icon, title } = modes[key]
         return <button key={key} type="button" aria-label={t("关闭{tool}", { tool: t(title) })} onClick={() => choose(key, false)}
           title={t("本次必用{tool}，点击取消", { tool: t(title) })}

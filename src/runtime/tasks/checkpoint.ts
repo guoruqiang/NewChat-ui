@@ -40,6 +40,8 @@ export class Checkpoint {
   private writing?: Promise<void>
   private dirty = false
   private closed = false
+  private stored = false
+  private delay = 350
   private lastEvent = -1
   private imageRequests = 0
   private lastAgents = ""
@@ -63,7 +65,7 @@ export class Checkpoint {
       this.lastEvent = state.events.length
       this.lastAgents = agents
       this.save()
-    } else if (!this.timer) this.timer = setTimeout(this.flush, 350)
+    } else if (!this.timer) this.timer = setTimeout(this.flush, this.delay)
   }
 
   private save() {
@@ -90,6 +92,7 @@ export class Checkpoint {
           id: state.messageId, role: "assistant", createdAt: new Date(state.started),
           content, status, metadata: snapshot.metadata ?? { custom: {} },
         })
+        this.stored ||= saved
         // 首问的用户消息和第一轮模型请求并行启动，等历史适配器写完父消息。
         if (!saved && !state.ended && !this.timer && !this.closed) this.timer = setTimeout(this.flush, 200)
       } catch {
@@ -97,6 +100,19 @@ export class Checkpoint {
       }
     }
   }
+
+  // 每轮提交前等上一轮的工具结果写完，取回时才能接着往下合并。首问要等历史先写入提问，最多等几秒。
+  async settle() {
+    for (let i = 0; i < 20 && !this.closed; i++) {
+      this.save()
+      while (this.writing) await this.writing
+      if (this.stored || this.task.state.storageFailed) return
+      await new Promise(resolve => setTimeout(resolve, 150))
+    }
+  }
+
+  // 后端已接收，那里有完整内容。正文放慢写入，工具、审批和预算变化仍立即写入。
+  relax() { this.delay = 5000 }
 
   async finish() {
     this.save()

@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest"
+import { readFileSync } from "node:fs"
 import base from "./en"
 import moreEnglish from "./en-more"
 import { zhCN } from "./zh-CN"
@@ -20,6 +21,13 @@ it("英文词条完整、非空，参数名和出现次数与中文一致", () =
     expect(en[phrase].trim(), phrase).not.toBe("")
     expect(params(en[phrase]), phrase).toEqual(params(phrase))
   }
+})
+
+it("后端给出的说明逐句有英文", () => {
+  const source = ["error", "jobs", "api"].map(name => readFileSync("server/src/" + name + ".rs", "utf8")).join("\n")
+  const messages = [...source.matchAll(/(?:\d{3}, "\w+", |Failure::new\(Code::\w+, )"([^"]+)"/g)].map(match => match[1])
+  expect(messages.length).toBeGreaterThan(12)
+  for (const sentence of messages.flatMap(text => text.split(/(?<=。)/))) expect(en, sentence).toHaveProperty([sentence])
 })
 
 it("英文浏览器、无效偏好和缺失词条回退中文，参数不二次替换", async () => {

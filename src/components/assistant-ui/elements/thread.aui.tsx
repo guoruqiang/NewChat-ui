@@ -1,4 +1,4 @@
-import { useCollecting } from "@/lib/image-progress"
+import { stopCollecting, useAccepted, useCollecting, useReplyCollecting } from "@/lib/image-progress"
 import { useFolder } from "@/features/workspace-folder/entry"
 import { PageContext } from "@/features/pages/context"
 import { useT } from "@/i18n"
@@ -28,6 +28,7 @@ import {
   CopyIcon,
   Download,
   Mic,
+  MessageCircleQuestionMarkIcon,
   MoreHorizontal,
   PencilIcon,
   PlusIcon,
@@ -35,7 +36,8 @@ import {
   SquareIcon,
   Volume2,
 } from "lucide-react"
-import { lazy, Suspense, useContext, useRef, useState, type FC, type ReactNode } from "react"
+import { Suspense, useContext, useRef, useState, useSyncExternalStore, type FC, type ReactNode } from "react"
+import { lazyPart } from "@/lib/lazy"
 import { ContextConfirm } from "@/components/layout/context-confirm"
 import { useContextCheck } from "@/components/layout/use-context-check"
 import { ChatError, LoginExpired } from "@/components/layout/chat-error"
@@ -49,8 +51,11 @@ import { ComposerMenu } from "./composer-menu"
 import { ComposerMode } from "./chat-tools"
 import { ModelPicker } from "@/features/models/model-picker"
 import { useProjects } from "@/lib/projects"
-import { useFeature, useSendWhileRunning } from "@/lib/chat-options"
+import { siteFeature, useEffort, useFeature, useSendWhileRunning } from "@/lib/chat-options"
+import { askedFor, askFollowUps, subscribeAsked } from "@/lib/follow-ups"
+import { suggestFollowUps, textRun } from "@/runtime/model-adapter"
 import { parseSchedules, useSchedules } from "@/features/schedule/runner"
+import { viaBackend } from "@/lib/api/http"
 import { getSession } from "@/lib/api/session"
 import { activeTask } from "@/runtime/tasks/active"
 import { ComposerQuote, DirectiveText, MessageQuote, SelectionToolbar } from "./quote"
@@ -62,11 +67,11 @@ import { TooltipIconButton } from "./tooltip-icon-button"
 import { useSwitchInput } from "./thread-switch"
 import { useRunningTask, stopCurrentTask } from "./task-controls"
 
-const MemoryNotice = lazy(() => import("@/features/memory/notice"))
-const FollowUps = lazy(() => import("./follow-ups"))
-const FolderSelection = lazy(() => import("@/features/workspace-folder/selection"))
-const ComposerTriggers = lazy(() => import("./composer-trigger"))
-const MessageQueue = lazy(() => import("./message-queue"))
+const MemoryNotice = lazyPart(() => import("@/features/memory/notice"))
+const FollowUps = lazyPart(() => import("./follow-ups"))
+const FolderSelection = lazyPart(() => import("@/features/workspace-folder/selection"))
+const ComposerTriggers = lazyPart(() => import("./composer-trigger"))
+const MessageQueue = lazyPart(() => import("./message-queue"))
 
 type ThreadProps = { signedIn: boolean; expired?: boolean; temporary?: boolean }
 
@@ -149,6 +154,7 @@ function ThreadContent({ signedIn, expired, temporary }: ThreadProps) {
 function EmptyState({ signedIn, expired, temporary }: ThreadProps) {
   const t = useT()
   const { current } = useProjects()
+  const session = getSession()
   return (
     <>
       <h1 className="text-center text-2xl leading-7 font-normal text-[#0d0d0d] dark:text-[#ececec]">
@@ -156,6 +162,7 @@ function EmptyState({ signedIn, expired, temporary }: ThreadProps) {
       </h1>
       {temporary && <p className="text-muted-foreground text-center text-sm">
         {t("消息和附件仅在本页保留，退出或刷新后清除。提问仍会发送给所选服务。")}
+        {session && viaBackend(session) && t("生成的图片会在后端加密暂存，收到后删除，最长 1 小时。")}
       </p>}
       {!signedIn && <LoginExpired expired={expired} />}
     </>
@@ -308,7 +315,8 @@ function ComposerPrimaryAction({ signedIn, modelReady, beforeSend }: {
     onClick={() => stopCurrentTask(aui, task.id)}><div className="size-2.5 rounded-[2px] bg-current" /></button>
   if (running) {
     return (
-      <ComposerPrimitive.Cancel className={primaryAction} aria-label={t("停止生成")}>
+      <ComposerPrimitive.Cancel className={primaryAction} aria-label={t("停止生成")}
+        onClick={() => stopCollecting(aui.thread.getState().messages.at(-1)?.id)}>
         <div className="size-2.5 rounded-[2px] bg-current" />
       </ComposerPrimitive.Cancel>
     )
@@ -467,10 +475,26 @@ const EditComposer: FC = () => {
   )
 }
 
+// 只在需要用户知道时显示一行说明，正文出现后自动消失。
+function ReplyStatus() {
+  const t = useT()
+  const id = useAuiState(s => s.message.id)
+  const collecting = useReplyCollecting(id)
+  const accepted = useAccepted(id)
+  const answered = useAuiState(s => s.message.parts.some(p => p.type === "text" && !!p.text.trim()))
+  const task = useAuiState(s => s.message.parts.some(p => p.type === "data" && p.name === "task"))
+  const running = useAuiState(s => s.message.status?.type === "running")
+  if (!running || !collecting && (!accepted || answered)) return null
+  return <p role="status" className="text-muted-foreground mt-1 text-sm">
+    {t(collecting ? "正在取回原回答。" : task ? "本轮已在后台生成。关闭网页后，回来会接着做。" : "已在后台生成，可以关闭网页。")}
+  </p>
+}
+
 const AssistantMessage: FC<{ memory: boolean }> = ({ memory }) => (
   <MessagePrimitive.Root data-role="assistant" className="relative mx-auto flex w-full max-w-3xl flex-col">
     <div className="min-w-0 wrap-anywhere text-[#0d0d0d] dark:text-[#ececec]">
       <AssistantParts />
+      <ReplyStatus />
       <ChatError />
     </div>
     <div className="-ml-2 flex items-center pt-1">
@@ -485,12 +509,17 @@ const AssistantMessage: FC<{ memory: boolean }> = ({ memory }) => (
       <BranchPicker className="ml-1" />
     </div>
     {memory && <Suspense><MemoryNotice /></Suspense>}
-    <AuiIf condition={s => s.message.isLast && !s.thread.isRunning &&
-      s.thread.suggestions[0]?.custom?.messageId === s.message.id}>
-      <Suspense><FollowUps /></Suspense>
-    </AuiIf>
+    <Suggested />
   </MessagePrimitive.Root>
 )
+
+function Suggested() {
+  const metadata = useAuiState(s => s.message.metadata)
+  const asked = useSyncExternalStore(subscribeAsked, () => askedFor(metadata))
+  const show = useAuiState(s => s.message.isLast && !s.thread.isRunning &&
+    (!!asked || s.thread.suggestions[0]?.custom?.messageId === s.message.id))
+  return show && <Suspense><FollowUps /></Suspense>
+}
 
 function Regenerate() {
   const t = useT()
@@ -531,6 +560,18 @@ function AssistantMore() {
   const pages = useContext(PageContext)
   const messageId = useAuiState(s => s.message.id)
   const locked = useAuiState(s => s.threads.threadItems.find(item => item.id === s.threads.mainThreadId)?.custom?.locked)
+  const aui = useAui()
+  const { temporary } = useEffort()
+  // 自动追问默认关闭。没有开启时，可以只为这一条回答要一次。
+  const [automatic] = useFeature("suggestions")
+  const canSuggest = useAuiState(s => s.message.isLast && s.message.status?.type === "complete" && !s.thread.isRunning)
+  function suggest() {
+    const run = textRun(aui.modelContext.getState().modelName)
+    const { messages } = aui.thread.getState()
+    const threadId = temporary ? undefined : aui.threadListItem.getState().remoteId
+    if (run) void askFollowUps(aui.message.getState().metadata, () => suggestFollowUps({ ...run, threadId }, messages))
+  }
+  const item = "text-muted-foreground focus:bg-accent focus:text-accent-foreground flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-sm outline-none"
   return (
     <ActionBarMorePrimitive.Root>
       <ActionBarMorePrimitive.Trigger asChild>
@@ -552,13 +593,16 @@ function AssistantMore() {
         className="bg-popover text-popover-foreground data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=open]:animate-in data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=closed]:animate-out data-[side=bottom]:slide-in-from-top-2 z-50 min-w-40 overflow-hidden rounded-xl border p-1.5"
       >
         {pages && !locked && <ActionBarMorePrimitive.Item onSelect={() => pages.open(messageId)}
-          className="text-muted-foreground focus:bg-accent focus:text-accent-foreground flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-sm outline-none">
+          className={item}>
           <PlusIcon className="size-5" />{t("添加到页面")}
+        </ActionBarMorePrimitive.Item>}
+        {siteFeature("suggestions") && !automatic && canSuggest && <ActionBarMorePrimitive.Item onSelect={suggest} className={item}>
+          <MessageCircleQuestionMarkIcon className="size-5" />{t("推荐追问")}<span className="text-xs">{t("会调用一次模型，可能计费")}</span>
         </ActionBarMorePrimitive.Item>}
         <ActionBarMorePrimitive.Item
           disabled={!canExport}
           onSelect={exportMarkdown}
-          className="text-muted-foreground focus:bg-accent focus:text-accent-foreground flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-sm outline-none select-none"
+          className={cn(item, "select-none")}
         >
           <Download className="size-5" />
           {t("导出为 Markdown")}

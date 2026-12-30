@@ -232,7 +232,7 @@ test("模型能力设置按账号恢复，兼容接口保留本机工具并可�
   await dialog.getByRole("switch", { name: "推理与思考强度" }).click()
   await dialog.getByLabel("对话接口").selectOption("chat")
   await expect(dialog.getByRole("switch", { name: "联网搜索" })).toBeEnabled()
-  await expect(dialog.getByRole("switch", { name: "本机工具调用" })).toBeEnabled()
+  await expect(dialog.getByRole("switch", { name: /^工具调用/ })).toBeEnabled()
   const images = dialog.getByRole("switch", { name: "图像生成" })
   await expect(images).toBeEnabled()
   await expect(images).toBeChecked()

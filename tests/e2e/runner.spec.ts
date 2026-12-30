@@ -461,7 +461,7 @@ test.describe("编程结果只读续问", () => {
     await (await openComposerMenu(page)).getByRole("menuitem", { name: "对话设置" }).click()
     const settings = await selectCategory(page, "模型")
     await button(settings, "编辑模型 " + site.defaultModel).click()
-    await settings.getByRole("switch", { name: "本机工具调用" }).click()
+    await settings.getByRole("switch", { name: /^工具调用/ }).click()
     await button(settings, "保存模型").click()
     await button(settings, "关闭").click()
     await openFile(page, "historical.js")
@@ -713,7 +713,7 @@ for (const explicit of [true, false]) {
     await (await openComposerMenu(page)).getByRole("menuitem", { name: "对话设置" }).click()
     const settings = await selectCategory(page, "模型")
     await button(settings, "编辑模型 " + site.defaultModel).click()
-    await settings.getByRole("switch", { name: "本机工具调用" }).click()
+    await settings.getByRole("switch", { name: /^工具调用/ }).click()
     await button(settings, "保存模型").click()
     await button(settings, "关闭").click()
     api.reply = "仅文字续问"

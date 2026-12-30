@@ -1,11 +1,11 @@
 import { imageTools } from "@/lib/image-data"
-import { useRef, useState, useSyncExternalStore } from "react"
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react"
 import { useAui, useAuiState, type RunConfig } from "@assistant-ui/react"
 import { localLabel, useT } from "@/i18n"
 import { getSession } from "@/lib/api/session"
 import { authStore } from "@/features/auth/auth-store"
 import { taskMode, useFeature } from "@/lib/chat-options"
-import { activeTask } from "@/runtime/tasks/active"
+import { activeTask, canContinue, takeContinue } from "@/runtime/tasks/active"
 import { claimRecovery, keyMatches, rememberRecovery, resumable, saveError, scopeError } from "@/runtime/tasks/recovery"
 import type { TaskState } from "@/runtime/tasks/state"
 
@@ -52,6 +52,22 @@ export default function TaskRecovery({ task }: { task: TaskState }) {
       busy.current = false
     }
   }
+  // 离开期间那一轮的结果已经取回，接着做就是原任务本来的下一步，不必再问。用户已开始写别的就不打断。
+  const proceed = useEffectEvent(() => {
+    if (document.visibilityState === "hidden" || !canContinue(task.id) || !canResume || !matches || task.uncertain?.length) return
+    if (!aui.composer.getState().isEmpty) return
+    takeContinue(task.id)
+    void resume()
+  })
+  useEffect(() => {
+    const timer = setTimeout(() => proceed())
+    const visible = () => proceed()
+    document.addEventListener("visibilitychange", visible)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener("visibilitychange", visible)
+    }
+  }, [task, canResume, matches])
   if (task.readOnly) return <p className="text-muted-foreground text-xs">{t("这是导入的只读记录。")}</p>
   if (!canResume && !task.storageFailed) return null
   const button = "hover:bg-muted rounded-full border px-3 py-2 text-sm"

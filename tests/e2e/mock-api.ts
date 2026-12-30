@@ -1,8 +1,7 @@
-import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { readFileSync } from "node:fs"
 import { expect, test as base, type Page } from "@playwright/test"
 import { parseSite } from "../../src/config/site"
+import { startBackend } from "../../src/test/backend"
 import { testConfig } from "../../src/test/site"
 
 export const site = parseSite(testConfig, testConfig.apiBase)
@@ -51,41 +50,27 @@ export async function mockOAuth(page: Page, baseURL: string, idToken?: string, f
   })
 }
 
-// 使用容器自己的启动脚本生成公开配置和响应头，所有目录及变量均为当前测试独有。
+// 用真实的后端程序取得镜像使用的公开配置和响应头，网页文件仍由预览服务提供。
 export async function useContainerPolicy(page: Page, baseURL: string) {
-  const root = resolve("test-results")
-  mkdirSync(root, { recursive: true })
-  const cwd = mkdtempSync(join(root, "release-site-"))
-  try {
-    mkdirSync(join(cwd, "dist"))
-    mkdirSync(join(cwd, "web"))
-    writeFileSync(join(cwd, "dist/config.json"), JSON.stringify({ ...testConfig, features: { unified: false } }))
-    execFileSync(process.execPath, ["--experimental-strip-types", resolve("deploy/serve-config.mjs")], {
-      cwd, stdio: "pipe", env: { SystemRoot: process.env.SystemRoot, TEMP: cwd, TMP: cwd, TMPDIR: cwd },
-    })
-    const config = JSON.parse(readFileSync(join(cwd, "web/config.json"), "utf8"))
-    const serve = JSON.parse(readFileSync(join(cwd, "serve.json"), "utf8"))
-    const headers: { key: string; value: string }[] = serve.headers[0].headers
-    const policy = headers.find(h => h.key === "Content-Security-Policy")!.value
-    expect(config).toMatchObject(testConfig)
-    expect(policy).toContain("frame-src 'self';")
-    expect(policy).toContain("script-src 'self' 'wasm-unsafe-eval';")
-    expect(policy).toContain("connect-src 'self' " + new URL(site.apiBase).origin)
-    await page.route(baseURL + "/config.json", route => route.fulfill({ json: config }))
-    for (const relay of ["widget.html", "runner.html"]) {
-      const rule = serve.headers.find((entry: { source: string }) => entry.source === relay)
-      const relayHeaders = Object.fromEntries(rule.headers.map(({ key, value }: { key: string; value: string }) => [key.toLowerCase(), value]))
-      await page.route(baseURL + "/" + relay, async route => {
-        const response = await route.fetch({ maxRedirects: 0 })
-        await route.fulfill({ response, headers: { ...response.headers(), ...relayHeaders } })
-      })
-    }
-    await page.route(baseURL + "/", async route => {
+  const server = await startBackend(() => {}, { web: "dist", config: { ...testConfig, features: { unified: false } } })
+  const read = async (path: string) => {
+    const response = await server.fetch(path)
+    return { body: await response.text(), headers: Object.fromEntries(response.headers) }
+  }
+  const [index, config, widget, runner] = await Promise.all(["/", "/config.json", "/widget.html", "/runner.html"].map(read))
+    .finally(() => server.close())
+  const policy = index.headers["content-security-policy"]
+  expect(policy).toContain("frame-src 'self';")
+  expect(policy).toContain("script-src 'self' 'wasm-unsafe-eval';")
+  expect(policy).toContain("connect-src 'self' " + new URL(site.apiBase).origin)
+  expect(JSON.parse(config.body)).toMatchObject(testConfig)
+  await page.route(baseURL + "/config.json", route => route.fulfill({ json: { ...JSON.parse(config.body), backend: false } }))
+  for (const [path, { headers }] of [["/", index], ["/widget.html", widget], ["/runner.html", runner]] as const) {
+    await page.route(baseURL + path, async route => {
       const response = await route.fetch({ maxRedirects: 0 })
-      await route.fulfill({ response, headers: { ...response.headers(), "content-security-policy": policy } })
+      const own = Object.fromEntries(["content-security-policy", "x-dns-prefetch-control"].flatMap(name => headers[name] ? [[name, headers[name]]] : []))
+      await route.fulfill({ response, headers: { ...response.headers(), ...own } })
     })
-  } finally {
-    rmSync(cwd, { recursive: true, force: true })
   }
 }
 

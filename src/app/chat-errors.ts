@@ -1,7 +1,7 @@
 import { isAssistantError } from "@assistant-ui/core"
 import type { ChatModelAdapter, ChatModelRunResult, ThreadMessage } from "@assistant-ui/react"
 import { ApiError, VisionRequiredError, type ApiErrorKind } from "@/lib/types"
-import { redactApiKey, ReportedNetworkError, serverDetail } from "@/lib/api/errors"
+import { LostReply, redactApiKey, ReportedNetworkError, serverDetail } from "@/lib/api/errors"
 import { requiredTools } from "@/lib/chat-options"
 
 export const errorHints = {
@@ -20,11 +20,11 @@ export function userText(messages: readonly ThreadMessage[]) {
   return question?.content.map((part) => (part.type === "text" ? part.text : "")).join("") ?? ""
 }
 
-function asMessageError(error: unknown) {
+export function asMessageError(error: unknown) {
   if (error instanceof ApiError) {
     const { kind, status, serverMessage } = error
     const detail = redactApiKey(error.message).trim()
-    const hint = kind === "server" || error instanceof VisionRequiredError
+    const hint = kind === "server" || error instanceof LostReply || error instanceof VisionRequiredError
       ? detail !== serverMessage ? detail : ""
       : errorHints[kind]
     const upstream = serverDetail(error)
@@ -32,6 +32,9 @@ function asMessageError(error: unknown) {
       upstream && !hint.includes(upstream) ? hint + upstream : hint
     return { code: kind, message: message || errorHints[kind], ...(status ? { statusCode: status } : {}) }
   }
+  // 各浏览器对按需模块加载失败的说明不同。
+  if (error instanceof Error && /dynamically imported module|importing a module script/i.test(error.message))
+    return { code: "network" as const, message: "部分网页文件没有加载成功，网站可能已更新。请刷新网页后重试。" }
   const kind = error instanceof TypeError ? "network" : "server"
   return { code: kind, message: errorHints[kind] }
 }

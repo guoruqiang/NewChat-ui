@@ -11,8 +11,7 @@ const categories = [
   ["账户", "account", "linqing@example.test"],
   ["模型", "models", "默认模型"],
   ["对话", "chat", "思考强度"],
-  ["助手", "assistants", "论文润色"],
-  ["个性化", "personalization", "记忆"],
+  ["个性化", "personalization", "论文润色"],
   ["用量", "usage", "以 New API 控制台为准"],
   ["定时检查", "schedule", "仅在本页面打开时运行"],
   ["数据", "data", "项目数据"],
@@ -47,7 +46,7 @@ for (const width of [1280, 390]) {
   test.describe("设置与移动端 " + width, () => {
     test.use({ viewport: { width, height }, hasTouch: mobile })
     for (const dark of [false, true]) {
-      test((dark ? "深色" : "浅色") + "十个分类均能独立打开、滚动和关闭", async ({ page, api, baseURL }) => {
+      test((dark ? "深色" : "浅色") + "九个分类均能独立打开、滚动和关闭", async ({ page, api, baseURL }) => {
         await page.emulateMedia({ colorScheme: dark ? "dark" : "light" })
         const issuer = mockIssuer(new URL(oauthBase).origin, "browser-chat")
         const token = issuer.issue({ sub: "2086", preferred_username: "linqing", email: "linqing@example.test" })
@@ -491,7 +490,7 @@ test("切换到其他分类再返回，助手提示词和对话参数保留至�
   await selectCategory(page, "对话")
   await settings.getByRole("spinbutton").fill("3")
   await selectCategory(page, "通用")
-  await selectCategory(page, "助手")
+  await selectCategory(page, "个性化")
   await expect(field).toHaveValue(prompt)
   await selectCategory(page, "对话")
   await expect(settings.getByRole("spinbutton")).toHaveValue("3")

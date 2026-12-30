@@ -400,24 +400,31 @@ impl Jobs {
             let response = Response::builder().status(StatusCode::ACCEPTED).header("x-job-state", "pending");
             Ok(response.body(Body::empty()).expect("固定的响应头"))
         };
-        let (ended, status, kind) = loop {
+        let (total, status, kind) = loop {
             beat.borrow_and_update();
-            let (removed, ready, lost, ended, status, kind) =
-                job.look(|state| (state.removed, state.ready, state.after(from).is_none(), state.ended.is_some(), state.status, state.kind.clone()));
-            if removed || ended && lost {
+            let (removed, ready, ended, rest, status, kind) = job.look(|state| {
+                let rest = state.after(from.max(state.ready)).map(|rest| rest.len() as u64);
+                (state.removed, state.ready, state.ended.is_some(), rest, state.status, state.kind.clone())
+            });
+            if removed || ended && rest.is_none() {
                 return Err(Failure::of(Code::NotFound));
             }
             if ended || ready > from {
-                break (ended, status, kind);
+                break (rest.filter(|_| ended).map(|rest| ready.saturating_sub(from) + rest), status, kind);
             }
             tokio::select! {
                 _ = self.closing.cancelled() => return pending(),
                 changed = timeout_at(until, beat.changed()) => if !matches!(changed, Ok(Ok(()))) { return pending() },
             }
         };
+        let ended = total.is_some();
         let reader = Reader { jobs: self.clone(), cipher: Cipher::new(key, job.salt, job.id), job, beat, until, ended, at: from };
-        let response = Response::builder()
-            .header("x-job-state", if ended { "done" } else { "partial" })
+        let mut response = Response::builder().header("x-job-state", if ended { "done" } else { "partial" });
+        // 写明长度，代理中途截断时浏览器会报错并接着取，不会把半份当成完整结果。
+        if let Some(total) = total {
+            response = response.header(header::CONTENT_LENGTH, total);
+        }
+        let response = response
             .header("x-job-status", status)
             .header("x-job-type", kind)
             .header(header::CONTENT_TYPE, "application/octet-stream")

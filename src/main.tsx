@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client"
 import "./index.css"
 import { initLanguage, translate } from "./i18n"
 import App from "./app/App"
+import { Crash } from "./components/layout/crash"
 import { unregisterLegacyWorker } from "./app/legacy-worker"
 import { configureSite, site } from "./config/site"
 import { authStore, completeOAuth, isAuthorizingPreset, redirectToOAuth } from "./features/auth/auth-store"
@@ -10,6 +11,7 @@ import { handlePresetFrame, takeOAuthCallback } from "./features/auth/oauth"
 import { parseHash } from "./features/auth/parse-hash"
 
 const root = createRoot(document.getElementById("root")!)
+const app = <StrictMode><Crash><App /></Crash></StrictMode>
 const authorizing = () => <p role="status" className="grid min-h-dvh place-items-center">{translate("正在完成授权登录…")}</p>
 function start(hash: string, autoLogin = false) {
   const login = authStore.bootstrap(hash)
@@ -17,7 +19,7 @@ function start(hash: string, autoLogin = false) {
   void login.then(
     async (session) => {
       if (autoLogin && !session && await redirectToOAuth("replace")) return
-      if (!isAuthorizingPreset()) root.render(<StrictMode><App /></StrictMode>)
+      if (!isAuthorizingPreset()) root.render(app)
     },
     () => root.render(<p role="alert">{translate("无法读取登录信息，请检查浏览器的本机存储权限后刷新。")}</p>),
   )
@@ -49,7 +51,7 @@ async function init() {
   if (callback) {
     root.render(authorizing())
     await completeOAuth(callback)
-    root.render(<StrictMode><App /></StrictMode>)
+    root.render(app)
   } else {
     start(location.hash || hash, autoLogin && !!site.oauth)
   }

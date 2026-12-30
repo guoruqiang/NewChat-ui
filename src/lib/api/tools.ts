@@ -110,6 +110,10 @@ export interface TaskDriver {
   received(bytes: number): void
   clearIdleTimer(): void
   review(): Promise<boolean>
+  /** 请求已交给后端，不再用本页的计时判断断线。 */
+  hold?(): void
+  /** 取回后回放普通聊天时，按普通聊天的规则判断是否完整。 */
+  readonly lenient?: boolean
 }
 
 // 给用户和模型看的失败原因。带上状态码和服务端说明，方便对照渠道配置。服务端说明已在 errors.ts 里隐藏密钥。

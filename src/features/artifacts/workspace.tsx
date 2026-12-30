@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
+import { Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
+import { lazyPart } from "@/lib/lazy"
 import { TextMessagePartProvider, useAui, useAuiState } from "@assistant-ui/react"
 import { ChevronDownIcon } from "lucide-react"
 import { CanvasSplit, CanvasSplitBody, CanvasSplitDocument, CanvasSplitHeader } from "@/components/assistant-ui/elements/canvas-split"
@@ -18,10 +19,10 @@ import { selectRange, type Revision } from "./selection"
 import { codeCredential, downloadDraft } from "./download"
 import { refOf, versionOf, type Artifact, type ArtifactRef, type FileScope } from "./types"
 
-const Review = lazy(() => import("./code/review"))
-const HtmlPreview = lazy(() => import("./code/review").then(module => ({ default: module.Preview })))
-const OfficePreview = lazy(() => import("./office/preview"))
-const SheetPreview = lazy(() => import("./office/preview").then(module => ({ default: module.SheetPreview })))
+const Review = lazyPart(() => import("./code/review"))
+const HtmlPreview = lazyPart(() => import("./code/review").then(module => ({ default: module.Preview })))
+const OfficePreview = lazyPart(() => import("./office/preview"))
+const SheetPreview = lazyPart(() => import("./office/preview").then(module => ({ default: module.SheetPreview })))
 type Drafts = Map<string, { text: string; version: number }>
 type Props = { scope: FileScope; file: ArtifactRef; drafts: Drafts; preview?: boolean; close(): void }
 

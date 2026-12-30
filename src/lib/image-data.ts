@@ -7,7 +7,7 @@ export const imageLimits = { images: 8, imageRequests: 12, imageParallel: 3 } as
 export const imageTools = ["generate_image", "edit_image", "generate_images"]
 export const formats: ImageFormat[] = ["png", "jpeg", "webp", "svg", "gif"]
 
-// 备份只恢复生成参数。中继编号、遮罩、授权、原图字节不能由导入内容提供。
+// 备份只恢复生成参数。任务编号、遮罩、授权、原图字节不能由导入内容提供。
 export function imageMeta(value: unknown, key?: string): ImageMeta | undefined {
   if (!value || typeof value !== "object") return
   const data = value as Record<string, unknown>

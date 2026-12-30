@@ -42,12 +42,14 @@ const loopback = ["127.0.0.1", "::1", "::ffff:127.0.0.1"]
 export const devConfig: Plugin = {
   name: "dev-config",
   apply: (_, { command, mode, isPreview }) => command === "serve" && mode === "development" && !isPreview,
+  // npm run dev:full 启动后端时填写这个地址。单独运行 npm run dev 时浏览器直连。
+  config: () => process.env.DEV_BACKEND ? { server: { proxy: { "/backend": process.env.DEV_BACKEND } } } : undefined,
   configureServer(server) {
     const { root, publicDir, logger } = server.config
     const { overrides, apiKey } = readDevConfig(root)
     const config = readPublicConfig(path.join(publicDir, "config.json"), overrides)
     parseSite(config, "http://localhost")
-    const body = JSON.stringify(config)
+    const body = JSON.stringify({ ...config, backend: !!process.env.DEV_BACKEND })
 
     server.middlewares.use((req, res, next) => {
       const pathname = req.url?.split("?")[0]

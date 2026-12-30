@@ -1,10 +1,11 @@
 "use client";
 
-import { AuiIf, useAuiState, ThreadPrimitive } from "@assistant-ui/react";
+import { AuiIf, ThreadPrimitive, type ThreadSuggestion } from "@assistant-ui/react";
 import { useCallback, useEffect, useRef, useState, type FC } from "react";
 
-const FollowupSuggestionsRow: FC = () => {
-  const suggestions = useAuiState((s) => s.thread.suggestions);
+type Props = { suggestions: readonly ThreadSuggestion[] };
+
+const FollowupSuggestionsRow: FC<Props> = ({ suggestions }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const rtlRef = useRef<boolean | null>(null);
   const [fades, setFades] = useState({ left: false, right: false });
@@ -70,14 +71,14 @@ const FollowupSuggestionsRow: FC = () => {
   );
 };
 
-export const ThreadFollowupSuggestions: FC = () => (
+export const ThreadFollowupSuggestions: FC<Props> = ({ suggestions }) => (
   <AuiIf
     condition={(s) =>
       !s.thread.isEmpty &&
       !s.thread.isRunning &&
-      s.thread.suggestions.length > 0
+      suggestions.length > 0
     }
   >
-    <FollowupSuggestionsRow />
+    <FollowupSuggestionsRow suggestions={suggestions} />
   </AuiIf>
 );

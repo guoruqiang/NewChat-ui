@@ -30,6 +30,7 @@ export class Driver implements TaskDriver {
   private timer?: ReturnType<typeof setTimeout>
   private streamed = 0
   private inFlight = false
+  private held = false
   private offered = new Set<string>()
   private priorScope?: Set<string>
   private seen = new Map<string, { name: string; raw?: string | null; output?: string }>()
@@ -69,6 +70,10 @@ export class Driver implements TaskDriver {
       if (this.state.phase === "paused") this.hooks.changed()
     }
   }
+  hold() {
+    this.held = true
+    this.clearIdleTimer()
+  }
   received = (bytes: number) => {
     this.streamed += bytes
     if (this.streamed > limits.streamBytes) throw budgetError()
@@ -77,6 +82,7 @@ export class Driver implements TaskDriver {
       this.state.inFlight++
       this.inFlight = true
     }
+    if (this.held) return
     this.timer = setTimeout(() => this.timeout.abort(new ApiError("network", "请求长时间没有数据，已中断。")), limits.idleMs)
   }
   count(value: string) {
@@ -97,6 +103,7 @@ export class Driver implements TaskDriver {
 
   async before(round: number, input: object[], tools: ToolRun) {
     this.stopTimer()
+    this.held = false
     await this.hooks.check()
     this.signal.throwIfAborted()
     const state = this.state
@@ -154,6 +161,7 @@ export class Driver implements TaskDriver {
 
   async execute(batch: FunctionCall[], tools: ToolRun) {
     this.stopTimer()
+    this.held = false
     if (this.final || batch.length > limits.callsPerRound) throw budgetError()
     // 整批预检。跨工具或参数不一致的编号冲突在触发任何副作用之前停止。
     const calls = batch.map(original => {

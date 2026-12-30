@@ -44,7 +44,7 @@ for (const width of [1280, 390]) {
         await page.getByRole("button", { name: "Language, English" }).click()
         await page.screenshot({ path: `test-results/AM/${width}-${colorScheme}.png`, animations: "disabled" })
         await page.getByRole("menuitemradio", { name: "简体中文" }).click()
-        await selectCategory(page, "助手")
+        await selectCategory(page, "个性化")
         await expect(field).toHaveValue("保留提示词")
         await selectCategory(page, "通用")
         await switchEnglish()
@@ -119,17 +119,17 @@ for (const width of [1280, 390]) {
       expect(api.chats).toHaveLength(0)
       const select = await settings(page)
       const samples = { Account: "Sign-in status", Models: "Default model", Chat: "Reasoning effort",
-        Assistants: "Academic editor", Data: "Chat backup", About: "Version", General: "Language" }
+        Personalization: "Academic editor", Data: "Chat backup", About: "Version", General: "Language" }
       for (const [name, sample] of Object.entries(samples)) {
         const region = await select(name)
         await expect(region).toContainText(sample)
         await checkWidth(page)
         expect(await region.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
-        if (name === "Models" || name === "Assistants") {
+        if (name === "Models" || name === "Personalization") {
           await page.screenshot({ path: `test-results/AN/${name}-${width}-${colorScheme}.png`, animations: "disabled" })
         }
       }
-      const region = await select("Assistants")
+      const region = await select("Personalization")
       await region.getByRole("button", { name: "Academic editor" }).click()
       await region.getByRole("button", { name: "Save", exact: true }).click()
       if (width === 390) await page.keyboard.press("Escape")

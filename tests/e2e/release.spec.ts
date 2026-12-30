@@ -405,7 +405,7 @@ test("模型回传凭据不落入记忆、全文搜索、用量统计、备份�
   await page.addInitScript(base => localStorage.setItem("new-api-chat:" + base + ":apiKey", "sk-browser-test"), site.apiBase)
   await page.goto("/")
   await (await openComposerMenu(page)).getByRole("menuitem", { name: "对话设置" }).click()
-  const preferences = await selectCategory(page, "通用")
+  const preferences = await selectCategory(page, "个性化")
   await button(preferences, "记忆，停用").click()
   await page.getByRole("menuitemradio", { name: "开启" }).click()
   await button(preferences, "关闭").click()

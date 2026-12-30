@@ -17,6 +17,7 @@ type Hooks = {
   changed(): void
   allowed(name: string): boolean
   fatal(error: ApiError): void
+  reply(): ChatRequest["reply"]
 }
 
 const badId = "任务编号无效或超出分工上限。"
@@ -207,8 +208,9 @@ export class Scheduler {
         { type: "text", text }, ...m.images.map(url => ({ type: "image_url" as const, image_url: { url } })),
       ] : text })
     }
+    const reply = this.hooks.reply()
     const options: ChatRequest = {
-      protocol: request.protocol, model: request.model, temperature: request.temperature, effort: request.effort,
+      reply: reply && { ...reply, agentId: agent.id }, protocol: request.protocol, model: request.model, temperature: request.temperature, effort: request.effort,
       threadId: this.input.temporary ? undefined : this.input.threadId,
       signal, messages, searchId: crypto.randomUUID(), builtinSearch: request.builtinSearch,
       requiredTools: this.state.preset === "research" && web ? ["web_search"] : [],
