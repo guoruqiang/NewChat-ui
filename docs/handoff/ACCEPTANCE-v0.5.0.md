@@ -17,7 +17,7 @@
 | `npm run check` | 通过。后端 42 项，单元测试 1554 项 | 格式、Clippy、后端测试、类型、lint、单元测试、打包 |
 | 浏览器用例 | 639 / 639，一次通过 | Chrome 加载生产构建，后端是编译好的真实程序，只有 New API 是模拟的 |
 | iPhone 模拟器 | 15 / 15 | iOS 27.3 的 Safari，生产构建加真实后端 |
-| 镜像与升级 | 待运行，推送后由 GitHub Actions 检查 | GitHub Actions 上构建并运行，用 v0.4.0 的 Compose 文件和 `.env` 原样升级 |
+| 镜像与升级 | 通过，[运行记录](https://github.com/guoruqiang/NewChat-ui/actions/runs/52830915021) | GitHub Actions 上构建并运行，用 v0.4.0 的 Compose 文件和 `.env` 原样升级 |
 
 首屏 JS 压缩后中文 434,304 字节、英文 442,403 字节，上限 450,000。
 
@@ -118,7 +118,7 @@
 | V23 | 通过 | `runner.test.ts`、`entries.spec.ts` 的追问和进度、`schedule.spec.ts` |
 | V24、V25 | 通过 | 见 [CE](CE.md)。脚本的类型从 `application/javascript` 变成 `text/javascript`，对浏览器等价 |
 | V26 | 通过 | `forward.rs` 三项 |
-| V27、V28 | 待运行 | [检查脚本](../../scripts/check-image.mjs)和运行记录。挂载配置、同源地址、只有浏览器能访问的地址由 `config.rs`、`site.rs` 和 CE 的逐项比对覆盖，没有在镜像里逐一重跑 |
+| V27、V28 | 通过 | [检查脚本](../../scripts/check-image.mjs)和[运行记录](https://github.com/guoruqiang/NewChat-ui/actions/runs/52830915021)：原样升级、重建容器后取回、生成中重启、普通用户运行、日志无密钥、HTTPS 上游。挂载配置、同源地址、只有浏览器能访问的地址由 `config.rs`、`site.rs` 和 CE 的逐项比对覆盖，没有在镜像里逐一重跑 |
 
 ## 已知限制
 

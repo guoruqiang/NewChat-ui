@@ -351,7 +351,7 @@ CREATE TABLE chunks(
 | 同上，从提交到收到首段 | 中位数 2 毫秒，最慢的 1% 为 19 毫秒 |
 | 同上，CPU | 约占一个核心的三分之一 |
 
-**还没有验证的**：Linux 下的编译和运行、HTTPS 上游、转发、容量上限、反向代理、真实渠道。
+以上是原型的数据，正式版的结果和没有验证的项目见[验收报告](handoff/ACCEPTANCE-v0.5.0.md)。
 
 ## 4. CG 镜像与部署
 
@@ -388,7 +388,7 @@ CMD ["newchat-server"]
 - `/app/dist/config.json` 的位置不变，挂载了自定义配置的部署方不用改。
 - `newchat-server health` 请求本机的健康接口，镜像里不需要 `curl`。
 - 需要 `ca-certificates`，HTTPS 上游用系统证书。自签证书用 `SSL_CERT_FILE` 指定。
-- 本机没有 Docker，Docker Hub 当前也连不上，以上内容**未验证**。CG 用 GitHub Actions 的手动触发构建测试镜像，只构建并运行检查，不推送。
+- 本机没有 Docker。推送 `alpha` 时由 GitHub Actions 构建镜像并[检查运行和升级](../scripts/check-image.mjs)，不发布 ✅。
 
 ### Compose
 
