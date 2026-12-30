@@ -341,6 +341,44 @@ test("跨轮长请求只占原会话，后开的标签不吞顺延，旧标签�
   expect(api.chats).toHaveLength(2)
 })
 
+test("定时请求进行中，另一标签在同一会话手工提问，两边的问答都保留", async ({ page }) => {
+  await page.clock.install({ time: start })
+  await setup(page, 1280, "light", "")
+  await ask(page, title)
+  await waitForSavedReply(page, reply)
+  await button(await create(page), "保存").click()
+  const second = await page.context().newPage()
+  await second.goto("/")
+  await row(second).getByText(title).click()
+  await expect(second.locator("[data-role=assistant]")).toHaveCount(1)
+  const hold = latch()
+  const calls: string[] = []
+  await page.context().route(responses, async route => {
+    const question = JSON.parse(route.request().postData()!).input.at(-1).content
+    calls.push(question)
+    if (question === prompt) await hold.ready
+    await route.fulfill(turn("responses", question + "完成"))
+  })
+  await page.clock.fastForward(16 * minute)
+  await expect.poll(() => calls).toEqual([prompt])
+  // 后打开的标签在计时，先打开的标签还不知道有新的提问。
+  await expect(page.locator("[data-role=user]")).toHaveCount(1)
+  await ask(page, "手工提问")
+  await waitForSavedReply(page, "手工提问完成")
+  hold.release()
+  await waitForSavedReply(second, prompt + "完成")
+  // 两轮各成一个版本，重新打开后都能看到。
+  await second.reload()
+  await row(second).getByText(title).click()
+  const users = second.locator("[data-role=user]")
+  await expect(users).toHaveCount(2)
+  const later = await users.last().innerText()
+  await second.getByRole("button", { name: later.includes("手工提问") ? "上一个版本" : "下一个版本" }).last().click()
+  await expect(users.last()).toContainText(later.includes("手工提问") ? prompt : "手工提问")
+  await expect(second.locator("[data-role=assistant]").last()).toContainText((later.includes("手工提问") ? prompt : "手工提问") + "完成")
+  expect(calls).toEqual([prompt, "手工提问"])
+})
+
 test("配置和执行时间写入失败会提示且不请求，损坏记录保留原样", async ({ page, api }) => {
   await page.clock.install({ time: start })
   await setup(page, 1280, "light", "")

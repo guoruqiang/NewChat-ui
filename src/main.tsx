@@ -1,3 +1,4 @@
+import "./app/render-channel"
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 import "./index.css"
@@ -21,7 +22,9 @@ function start(hash: string, autoLogin = false) {
       if (autoLogin && !session && await redirectToOAuth("replace")) return
       if (!isAuthorizingPreset()) root.render(app)
     },
-    () => root.render(<p role="alert">{translate("无法读取登录信息，请检查浏览器的本机存储权限后刷新。")}</p>),
+    // 普通 HTTP 地址下，浏览器不提供登录和保存记录所需的接口。
+    () => root.render(<p role="alert">{translate(window.isSecureContext
+      ? "无法读取登录信息，请检查浏览器的本机存储权限后刷新。" : "请改用 HTTPS 地址打开本站，普通 HTTP 地址无法登录。")}</p>),
   )
 }
 

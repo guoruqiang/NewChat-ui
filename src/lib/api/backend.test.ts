@@ -90,6 +90,19 @@ test("读到一半断线多次，从断开的字节接着取，内容不重复�
   expect(backend.calls).toHaveLength(2)
 })
 
+test("代理把每次读取都攒完才放行时，内容不变，也不多请求上游", async () => {
+  backend.answer(call => say(call, ["一", "二", "三", "四"], 20))
+  const buffer = async (send: Send, path: string, init: RequestInit) => {
+    const response = await send(path, init)
+    return new Response(await response.arrayBuffer(), response)
+  }
+  const paths = through(...Array(20).fill(buffer))
+  const text = await (await requestJob(job())).text()
+  for (const part of ["一", "二", "三", "四"]) expect(text.split(part)).toHaveLength(2)
+  expect(paths.length).toBeLessThanOrEqual(4)
+  expect(backend.calls).toHaveLength(1)
+})
+
 test("回执丢失或代理报错时只按原编号查询，从不重发", async () => {
   for (const step of [
     async (send: Send, path: string, init: RequestInit) => { await send(path, init); throw new TypeError("Failed to fetch") },
@@ -113,6 +126,15 @@ test("提交时网络中断且后端没有这个编号，等一会儿再报告�
   expect(paths.filter(path => path.startsWith("PUT"))).toHaveLength(1)
   expect(paths.length).toBeGreaterThan(3)
   expect(backend.calls).toHaveLength(0)
+})
+
+test("已受理后代理临时拦下第一次读取时接着取，不当成内容已丢失", async () => {
+  for (const status of [200, 403, 404]) {
+    const failed = vi.fn()
+    through((send, path, init) => send(path, init), page(status))
+    expect(await (await requestJob(job(), { failed })).text()).toContain("，世界")
+    expect(failed).not.toHaveBeenCalled()
+  }
 })
 
 test("后端或代理明确没有受理时显示原因，不再查询", async () => {

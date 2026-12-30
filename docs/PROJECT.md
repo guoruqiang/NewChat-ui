@@ -4,7 +4,7 @@
 
 ## 1. 项目概述
 
-NewChat-ui 是一个独立的网页客户端，配合部署方的 New API 实例使用。它基于 assistant-ui，浏览器直接请求配置的 API，由 New API 控制台负责登录和令牌管理。Docker 默认只为生图和改图提供本站内存中继。站点通过 [config.json](../public/config.json) 配置，部署说明见 [DEPLOY.md](DEPLOY.md)。
+NewChat-ui 是一个独立的网页客户端，配合部署方的 New API 实例使用。它基于 assistant-ui，由 New API 控制台负责登录和令牌管理。Docker 镜像带一个用 Rust 写的轻后端，把请求转给配置的 New API，并加密暂存没取走的回答。没有后端的静态站点由浏览器直接请求。站点通过 [config.json](../public/config.json) 配置，部署说明见 [DEPLOY.md](DEPLOY.md)。
 
 ## 2. 功能范围
 
@@ -38,11 +38,11 @@ NewChat-ui 是一个独立的网页客户端，配合部署方的 New API 实例
 
 用户可在助手回复中选段追问，指定资料、发起深度研究，把回复整理成页面，也可在成果编辑稿内选段修改。右侧栏展示分工和来源，图表与交互小工具显示在助手回复中。对话支持本机全文搜索、置顶、归档、PIN 锁定和离线 HTML 分享。设置中可管理记忆、用量和定时检查。
 
-**不做**：知识库、插件和 MCP、云端同步、多服务商配置、角色市场。
+**不做**：知识库、插件和 MCP、多服务商配置、角色市场。云端记录和多设备同步计划放在 v0.6.0。
 
 ## 3. 架构
 
-用户可以直接打开本站，也可以从 New API 控制台的聊天预设进入。浏览器从站点提供的 `config.json` 读取接口地址。对话、模型列表和余额查询直连 New API。图片默认也可直连，Docker 启用本站中继后由它转发生图和改图。控制台和 API 可分别部署。
+用户可以直接打开本站，也可以从 New API 控制台的聊天预设进入。浏览器从站点提供的 `config.json` 读取接口地址。配置里的 `backend` 为 `true` 时，浏览器只访问本站：持久会话的对话和全部生图走 `/backend/jobs/`，断线后可取回。临时聊天、模型列表、用量和其他请求走 `/backend/api/`，只转发不保存。静态站点和用户自填的接口地址由浏览器直连。控制台和 API 可分别部署。后端的设计见[开发文档](DEV-v0.5.0.md)。
 
 ### 3.1 登录与密钥
 
@@ -76,7 +76,9 @@ New API 聊天预设使用本站地址加 `#key={key}&url={address}`。控制台
 | 兼容对话 | `POST /v1/chat/completions` | `stream: true`，SSE。正文在 `choices[0].delta.content`，思考过程在 `choices[0].delta.reasoning_content`。图片用 `image_url` 内容块 |
 | 生成图片 | `POST /v1/images/generations` | JSON，每请求一张。按需指定 `output_format`、`svg.model` 或 GIF 的 `frame_count` 与 `frame_duration_ms` |
 | 编辑图片 | `POST /v1/images/edits` | 表单。单张用 `image`，多张按主图优先顺序重复 `image[]`，框选附 PNG 遮罩。SVG 编写模型用 `svg[model]` |
-| 本站图片中继 | `HEAD /relay/ready`，`POST /relay/{id}/v1/images/…`，`GET /relay/{id}?from=字节位置`，`DELETE /relay/{id}` | 仅部署方开启且使用站点 API 时可用。探测不带密钥，提交与取回绑定原密钥。明确拒绝接收才回退直连 |
+| 本站后端：任务 | `PUT /backend/jobs/{编号}?kind=…`，`GET /backend/jobs/{编号}?from=字节位置`，`DELETE /backend/jobs/{编号}` | 一个编号只提交一次。提交、取回和删除都要用同一个密钥。回执丢失时只查询原编号，绝不重发。后端自己的回答带 `X-Job-State` |
+| 本站后端：转发 | `/backend/api/` 加上表中的路径 | 只放行用到的几个接口，不保存，关页即断开 |
+| 本站后端：状态 | `GET /backend/health` | 不带密钥。`upstream` 为 `ok` 表示已连上 New API |
 | 令牌用量 | `GET /api/usage/token/` | **结尾必须带斜杠**。若响应已包含用户余额 `data.user_quota.total_available`，直接使用。令牌额度取 `data.total_available`，若 `data.unlimited_quota` 为 `true` 则显示「无额度限制」。频率限制见 §8 |
 
 默认请求两张中间预览帧。SVG、GIF、已关闭预览或本次登录已经确认不支持流式的模型使用非流式参数。按响应类型解析 JSON 或 SSE，只有最终图可入库。流式请求收到 HTTP 400 或 422 后，预算允许时去掉两项流式参数再试一次，成功后记住该模型。上游返回图片网址时不附带 API 密钥下载。
@@ -136,7 +138,8 @@ New API 聊天预设使用本站地址加 `#key={key}&url={address}`。控制台
 | 文件解析 | pdfjs-dist、mammoth | 按需加载 |
 | 压缩与静态预览 | JSZip、parse5 | 3.10.2、8.1.1，按需加载 |
 | 测试 | Vitest + jsdom + Testing Library；端到端用 Playwright | Vitest 5.1 |
-| 部署 | Nginx 静态站点或现有 Docker 镜像 | 静态站点直连，Docker 可启用仅转发图片的中继 |
+| 后端 | Rust、axum、tokio、sqlx（SQLite）、reqwest | 在 `server/`，需要 Rust 1.94 以上 |
+| 部署 | Docker 镜像或 Nginx 静态站点 | 镜像里只有后端程序和网页，没有 Node。静态站点由浏览器直连 |
 
 要求 Node.js `>=22.13`。依赖版本写死。
 
@@ -198,7 +201,8 @@ New API 聊天预设使用本站地址加 `#key={key}&url={address}`。控制台
 | 登录与密钥（§3.1） | 小 |
 | 模型列表、余额、错误归类（§3.2） | 小 |
 | 图像工具与图片操作 | 接口声明、编号和参数校验、三路并发、用量、SVG 清理、选区画布和本地转存。复用 assistant-ui Image、按钮行及既有菜单、选择框、弹出框 |
-| 中继与取回 | `scripts/image-relay.ts` 只接两个图像路径。`image-jobs.ts` 管理浏览器记录与锁，`image-history.ts` 按原消息编号合并 |
+| 后端 | `server/`：网页和公开配置、任务与续取、加密存储、转发、重启恢复 |
+| 提交与取回 | `src/lib/api/backend.ts` 提交和续取。`reply-jobs.ts`、`image-jobs.ts` 管理本机的待取记录与锁。`recovery.ts` 在账号层统一取回。`reply-history.ts`、`image-history.ts` 按原消息编号合并 |
 | Word 提取文字、图片压缩 | 小 |
 | 账户菜单和余额查询 | 小 |
 | 助手预设与对话设置 | 小 |
@@ -362,8 +366,8 @@ export interface ChatSettings {
 
 ## 8. 安全与数据
 
-- API 密钥只保存在浏览器 localStorage，发送到会话绑定的 `apiBase`。唯一例外是启用本站图片中继时，生图和改图可经中继转发到部署方配置的 New API。自定义根地址直连。切换接口地址时要求用户重新填写 API 密钥。不写进日志，不进 URL 查询参数，不上报。
-- 中继不写用户数据到日志或磁盘。浏览器确认保存后删除结果，完成后最长保留 1 小时。浏览器仅在持久会话保存待取编号、归属、生成参数和必要的选区坐标，不重复保存原图或遮罩。用量和取到的结果在同一事务中落库。未收到提交回执时只查原编号，不盲目直连重画。刷新后取回需要本机存储、原密钥和 Web Locks。重新打开页面时自动回到最近一个仍可取图的对话。用户已开始操作、对话已锁定或归档、提交超过 70 分钟，或其他标签页正在处理时不切换。
+- API 密钥只保存在浏览器 localStorage，只用于会话绑定的 `apiBase`。有后端时，请求经本站后端转给部署方配置的 New API，后端不落盘、不记日志。自定义根地址直连。切换接口地址时要求用户重新填写 API 密钥。不写进日志，不进 URL 查询参数，不上报。
+- 后端只把回答加密暂存在 SQLite，密钥由用户的 API 密钥推导，不落盘。浏览器确认保存后立即删除，生成结束后最长保留 1 小时。浏览器仅在持久会话保存待取编号、归属、生成参数和必要的选区坐标，不保存提问副本、原图或遮罩。用量和取到的结果在同一事务中落库。没收到提交回执时只查原编号，不重发。取回需要本机存储、原密钥和 Web Locks。重新打开页面时自动回到最近一个还有内容待取的对话。用户已开始操作、对话已锁定或归档、提交超过 90 分钟，或其他标签页正在处理时不切换。
 - 中间预览图、签名下载地址和直接操作授权不进入历史和备份。对生成或导入的 SVG 过滤脚本、事件、外部引用和动态内容，再按静态图片处理。手动触发重新生成时只读取可验证的参数和当前分支原图。
 - OAuth 访问令牌仅在当前页内存中使用，只发往授权时指定的 `oauthBase`。浏览器不保存 ID 令牌或刷新令牌。展示资料暂存在 sessionStorage，刷新时校验本机账号、授权地址和客户端 ID，退出、密钥失效和手动重新登录时清除。
 - 页面不加载任何第三方脚本、字体或统计。
@@ -447,7 +451,7 @@ export interface ChatSettings {
 
 ## 11. 部署
 
-见[部署指南](DEPLOY.md)。发布完整 `dist/`，包括 `widget.html`、`runner.html` 和 `pyodide/`。入口与公开配置及时更新，带哈希的资源可长期缓存。Docker 与自建静态站点均需为两个沙箱分别配置 CSP。开发服务器通过 `scripts/dev-config.ts` 读取 `config.yml`，将本机测试用的 `apiKey` 与公开设置分开。`.env` 仅供 Docker Compose 使用，容器通过 `scripts/public-env.ts` 读取公开变量。两者共用 `scripts/public-config.ts` 合并并检查公开配置。变更 API 根地址时需要重新登录，原服务的令牌与历史不会自动迁移。
+见[部署指南](DEPLOY.md)。发布完整 `dist/`，包括 `widget.html`、`runner.html` 和 `pyodide/`。入口与公开配置及时更新，带哈希的资源可长期缓存。Docker 与自建静态站点均需为两个沙箱分别配置 CSP。开发服务器通过 `scripts/dev-config.ts` 读取 `config.yml`，将本机测试用的 `apiKey` 与公开设置分开。`.env` 仅供 Docker Compose 使用，容器由后端读取公开变量，变量与字段的对照表是 `server/public-env.json`。`server/tests/config-cases.json` 同时约束后端和 `scripts/public-config.ts`，保证两边规则一致。变更 API 根地址时需要重新登录，原服务的令牌与历史不会自动迁移。
 
 ## 12. 风险
 

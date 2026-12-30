@@ -6,7 +6,7 @@
     "react/only-export-components": ["warn", { "allowConstantExport": true }],
     "no-restricted-properties": ["error",
       { "object": "URL", "property": "canParse", "message": "iOS 16 不支持，请用 @/lib/compat 的 parseUrl。" },
-      { "object": "AbortSignal", "property": "any", "message": "Safari 17.4 以下不支持，请用 @/lib/compat 的 anySignal。" }
+      { "object": "AbortSignal", "property": "any", "message": "Safari 17.4 以下不支持，新版会提前回收，请用 @/lib/compat 的 anySignal。" }
     ]
   },
   "overrides": [

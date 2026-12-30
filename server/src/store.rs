@@ -146,7 +146,8 @@ impl Store {
         rows.iter()
             .map(|row| {
                 let written = row.try_get::<i64, _>("written")? as u64;
-                let size = row.try_get::<Option<i64>, _>("size")?.unwrap_or(row.try_get("complete")?) as u64;
+                // 磁盘写满时，结尾可能没有写进来。
+                let size = (row.try_get::<Option<i64>, _>("size")?.unwrap_or(row.try_get("complete")?) as u64).min(written);
                 Ok(Saved {
                     id: Uuid::from_slice(row.try_get("uuid")?).map_err(|_| decode("uuid"))?,
                     owner: row.try_get::<&[u8], _>("owner")?.try_into().map_err(|_| decode("owner"))?,
@@ -218,17 +219,18 @@ impl Store {
             let right = to.saturating_sub(start).min(part.len() as u64) as usize;
             part.slice(left..right.max(left))
         };
-        {
+        let stored = {
             let inner = log.inner.lock().unwrap();
             if from >= inner.stored {
                 return Some(inner.tail.iter().map(|(start, part)| clip(*start, part.clone())).filter(|part| !part.is_empty()).collect());
             }
-        }
+            inner.stored
+        };
         let rows = sqlx::query(
             "SELECT start, data FROM chunks WHERE job = ?1 AND start < ?3
                AND start >= (SELECT max(start) FROM chunks WHERE job = ?1 AND start <= ?2) ORDER BY start LIMIT 16",
         );
-        let rows = rows.bind(log.row).bind(from as i64).bind(to as i64).fetch_all(&self.reads).await.ok()?;
+        let rows = rows.bind(log.row).bind(from as i64).bind(to.min(stored) as i64).fetch_all(&self.reads).await.ok()?;
         rows.iter()
             .map(|row| {
                 let start = row.try_get::<i64, _>(0).ok()? as u64;
@@ -340,7 +342,8 @@ async fn apply(db: &mut SqliteConnection, op: Op, batch: &mut Batch) -> sqlx::Re
         Op::Head { log, status, kind } if !gone(&log) => {
             sqlx::query("UPDATE jobs SET status = ?, type = ? WHERE id = ?").bind(status).bind(kind).bind(log.row).execute(db).await?;
         }
-        Op::Append { log, start, size, whole, data } if !gone(&log) => {
+        // 前面缺了一段，后面的就不再写，免得接在一起变成错位的内容。
+        Op::Append { log, start, size, whole, data } if !gone(&log) && !log.lost.is_cancelled() => {
             batch.stored.push((log.clone(), start + size as u64));
             let query = sqlx::query("INSERT INTO chunks(job, start, whole, data) VALUES(?, ?, ?, ?)");
             query.bind(log.row).bind(start as i64).bind(whole).bind(data).execute(db).await?;

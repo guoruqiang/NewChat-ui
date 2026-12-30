@@ -5,7 +5,7 @@ import { exportConversations, importConversations } from "@/features/export/back
 import { chatStore, clearChatStorage, createChatStorage, prefixFor } from "@/lib/storage"
 import { login } from "@/test/chat"
 import { add, call, collectTask, deferred, mockTurns, taskInput, turn } from "@/test/tasks"
-import { interruptedContent } from "./checkpoint"
+import { Checkpoint, interruptedContent } from "./checkpoint"
 import { busyError, claimRecovery, keyMatches, resumable, restoreState, scopeError, scopeOf, signatureOf } from "./recovery"
 import { initialState, type TaskState } from "./state"
 
@@ -36,6 +36,44 @@ function feed() {
     JSON.stringify(delta ? { type: "response.output_text.delta", delta } : { type: "response.completed" }) + "\n\n"))
   return { started: started.promise, stream, send }
 }
+
+test("后端受理后正文放慢写入，约 1 MiB 的会话 4 秒内 10 段最多写一次，工具变化仍立即写入", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+  const { input, key, read } = await persistent()
+  const old = { ...input.messages[0], id: "old", content: [{ type: "text", text: "旧".repeat(1 << 20) }] }
+  await set(key, JSON.stringify({ headId: "question", messages: [{ parentId: null, message: old }, { parentId: "old", message: input.messages[0] }] }), chatStore)
+  const put = vi.spyOn(IDBObjectStore.prototype, "put")
+  let answer = ""
+  const state: TaskState = { ...initialState(input), scope: "测试" }
+  const checkpoint = new Checkpoint({ state, stop() {}, warnStorage() {},
+    snapshot: () => ({ content: [{ type: "data", name: "task", data: state }, { type: "text", text: answer }] }) } as never)
+  try {
+    const writes = async () => { await vi.advanceTimersByTimeAsync(50); return put.mock.calls.length }
+    checkpoint.update()
+    await vi.waitFor(async () => expect(await read()).toContain(state.id))
+    for (const relaxed of [false, true]) {
+      if (relaxed) checkpoint.relax()
+      await vi.advanceTimersByTimeAsync(5000)
+      const before = await writes()
+      for (let i = 0; i < 10; i++) {
+        answer += "段"
+        checkpoint.update()
+        await vi.advanceTimersByTimeAsync(400)
+        await vi.waitFor(async () => { if (!relaxed) expect(await read()).toContain(answer) })
+      }
+      const count = await writes() - before
+      if (relaxed) expect(count).toBeLessThanOrEqual(1)
+      else expect(count).toBe(10)
+    }
+    state.events.push({ kind: "call", at: Date.now() } as never)
+    checkpoint.update()
+    await vi.waitFor(async () => expect(await read()).toContain("段".repeat(20)))
+  } finally {
+    await checkpoint.finish()
+    put.mockRestore()
+    vi.useRealTimers()
+  }
+})
 
 test("冻结、进入后台和连续分片保存部分内容，恢复连接后在原位置正常完成", async () => {
   const { input, read } = await persistent()

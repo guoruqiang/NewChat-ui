@@ -34,6 +34,8 @@ pub struct Limits {
     /// 单次查询最多多久。短于常见代理的 60 秒超时。
     pub wait: Duration,
     pub connect: Duration,
+    /// 上传停住多久后放弃。手机换网络时，服务器收不到断开的通知。
+    pub stall: Duration,
     /// 上游一直没有数据时，多久后停止等待。
     pub idle: Duration,
     /// 一次生成的总时限。
@@ -59,6 +61,7 @@ impl Default for Limits {
         Limits {
             wait: Duration::from_secs(25),
             connect: Duration::from_secs(10),
+            stall: Duration::from_secs(30),
             idle: Duration::from_secs(10 * 60),
             total: Duration::from_secs(30 * 60),
             keep: Duration::from_secs(60 * 60),
@@ -73,12 +76,18 @@ impl Default for Limits {
     }
 }
 
-/// 容器的内存上限。没有限制或不在容器里时当作足够大。
+/// 容器的内存上限和整机内存里较小的。都读不到时当作足够大。
 fn container_memory() -> u64 {
-    ["/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"]
+    let limit = ["/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"]
         .iter()
         .find_map(|path| std::fs::read_to_string(path).ok()?.trim().parse().ok())
-        .unwrap_or(u64::MAX)
+        .unwrap_or(u64::MAX);
+    limit.min(std::fs::read_to_string("/proc/meminfo").ok().and_then(|text| total_memory(&text)).unwrap_or(u64::MAX))
+}
+
+fn total_memory(meminfo: &str) -> Option<u64> {
+    let line = meminfo.lines().find_map(|line| line.strip_prefix("MemTotal:"))?;
+    Some(line.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()? * 1024)
 }
 
 type Owner = [u8; 32];
@@ -149,6 +158,8 @@ pub struct Jobs {
     all: Mutex<HashMap<Uuid, Arc<Job>>>,
     uploading: Arc<AtomicU64>,
     stored: AtomicU64,
+    /// 磁盘写满时没能删掉的内容，定时重试。
+    leftover: Mutex<Vec<Arc<Log>>>,
     running: TaskTracker,
     /// 不再接收新任务。
     draining: CancellationToken,
@@ -196,6 +207,7 @@ impl Jobs {
             all: Mutex::new(all),
             uploading: Arc::default(),
             stored: AtomicU64::new(stored),
+            leftover: Mutex::default(),
             running: TaskTracker::new(),
             draining: CancellationToken::new(),
             closing: CancellationToken::new(),
@@ -229,8 +241,23 @@ impl Jobs {
         Ok(Some(job))
     }
 
+    /// 名额满时先清掉密钥无效的任务。它们没有回答可丢，否则随便编几个密钥就能占满全站。
+    async fn make_room(&self) {
+        let rejected: Vec<_> = {
+            let all = self.all.lock().unwrap();
+            if all.len() < self.limits.jobs {
+                return;
+            }
+            all.values().filter(|job| job.look(|s| s.ended.is_some() && matches!(s.status, 401 | 403))).cloned().collect()
+        };
+        for job in rejected {
+            self.discard(&job).await;
+        }
+    }
+
     pub async fn submit(self: &Arc<Self>, submit: Submit) -> Result<(), Failure> {
         let Submit { id, path, key, headers, body } = submit;
+        self.make_room().await;
         let job = match self.reserve(id, &key) {
             Ok(Some(job)) => job,
             Ok(None) => return Ok(()),
@@ -272,7 +299,10 @@ impl Jobs {
         let mut held = Held(self.uploading.clone(), 0);
         let mut out = Vec::new();
         let mut body = body.into_data_stream();
-        while let Some(part) = body.next().await {
+        loop {
+            let part = timeout(self.limits.stall, body.next()).await;
+            let part = part.map_err(|_| Failure::new(Code::BadRequest, "上传中断，请求没有发出。请检查网络后重试。"))?;
+            let Some(part) = part else { return Ok((out.into(), held)) };
             let part = part.map_err(|_| Failure::of(Code::BadRequest))?;
             let fits = held.grow(part.len() as u64, self.limits.memory);
             if fits && held.1 <= self.limits.body {
@@ -284,7 +314,6 @@ impl Jobs {
             drain(Body::from_stream(body), self.limits.body * 2).await;
             return Err(Failure::of(code));
         }
-        Ok((out.into(), held))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -441,10 +470,12 @@ impl Jobs {
     async fn discard(&self, job: &Arc<Job>) -> bool {
         job.stop.cancel();
         self.forget(job);
-        match job.log() {
-            Some(log) => self.store.remove(&log).await,
-            None => true,
+        let Some(log) = job.log() else { return true };
+        let removed = self.store.remove(&log).await;
+        if !removed {
+            self.leftover.lock().unwrap().push(log);
         }
+        removed
     }
 
     fn forget(&self, job: &Arc<Job>) {
@@ -458,13 +489,19 @@ impl Jobs {
         }
     }
 
-    /// 定时删除过期任务。
+    /// 定时删除过期任务，并重试上次没删掉的。
     pub async fn sweep(&self) {
         loop {
             let limit = now() - self.limits.keep.as_millis() as i64;
             let old: Vec<_> = self.all.lock().unwrap().values().filter(|job| job.look(|s| s.ended.is_some_and(|at| at <= limit))).cloned().collect();
             for job in old {
                 self.discard(&job).await;
+            }
+            let left = std::mem::take(&mut *self.leftover.lock().unwrap());
+            for log in left {
+                if !self.store.remove(&log).await {
+                    self.leftover.lock().unwrap().push(log);
+                }
             }
             tokio::time::sleep(self.limits.sweep).await;
         }
@@ -607,7 +644,13 @@ async fn drain(body: Body, limit: u64) {
 
 #[cfg(test)]
 mod tests {
-    use super::boundary;
+    use super::{boundary, total_memory};
+
+    #[test]
+    fn 从系统信息读出整机内存() {
+        assert_eq!(total_memory("MemTotal:        1015064 kB\nMemFree:  1 kB\n"), Some(1_015_064 * 1024));
+        assert_eq!(total_memory("MemFree:  1 kB"), None);
+    }
 
     #[test]
     fn 事件以空行结束_两种换行都认() {

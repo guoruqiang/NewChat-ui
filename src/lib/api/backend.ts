@@ -118,8 +118,8 @@ export async function collectJob(id: string, apiKey: string, signal: AbortSignal
       close()
       if (state === "pending") return "pending"
       if (state === "none") return "none"
-      // 代理没有把地址转给后端时，会回答网页或 404。从没受理过就按查不到处理，否则当作暂时连不上。
-      if (!state && response.status < 500 && !told) return "none"
+      // 代理没有把地址转给后端时，会回答网页或 404。不确定受理过就按查不到处理，否则当作暂时连不上。
+      if (!state && response.status < 500 && !told && !options.sure) return "none"
       throw new ApiError("network", "后端暂时不可用。", response.status)
     } catch (error) {
       close()

@@ -7,6 +7,7 @@ import { viaBackend } from "@/lib/api/http"
 import { translate } from "@/i18n"
 import { useFeature } from "@/lib/chat-options"
 import { isCollecting } from "@/lib/image-progress"
+import { hideKeyboard } from "@/lib/keyboard"
 import { loadPart } from "@/lib/lazy"
 import { historyErrors, onHistoryRemoval } from "@/lib/storage"
 import { useBeginThreadSwitch } from "@/components/assistant-ui/elements/thread-switch"
@@ -106,12 +107,7 @@ export function ChatState({ thread, onExpired, account, temporary, viewingPage, 
   useEffect(() => {
     if (loading || !returned.current || returned.current !== threadId) return
     returned.current = undefined
-    if (!window.matchMedia("(pointer: coarse)").matches) return
-    const frame = requestAnimationFrame(() => {
-      const input = document.activeElement
-      if (!touched.current && input instanceof HTMLElement && input.matches("[data-chat-input]")) input.blur()
-    })
-    return () => cancelAnimationFrame(frame)
+    return hideKeyboard(() => touched.current)
   }, [loading, threadId])
   const session = useSyncExternalStore(authStore.subscribe, authStore.getSession)
   const [loaded, setLoaded] = useState(false)

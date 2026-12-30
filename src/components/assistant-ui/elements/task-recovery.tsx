@@ -5,6 +5,7 @@ import { localLabel, useT } from "@/i18n"
 import { getSession } from "@/lib/api/session"
 import { authStore } from "@/features/auth/auth-store"
 import { taskMode, useFeature } from "@/lib/chat-options"
+import { hideKeyboard } from "@/lib/keyboard"
 import { activeTask, canContinue, takeContinue } from "@/runtime/tasks/active"
 import { claimRecovery, keyMatches, rememberRecovery, resumable, saveError, scopeError } from "@/runtime/tasks/recovery"
 import type { TaskState } from "@/runtime/tasks/state"
@@ -55,9 +56,12 @@ export default function TaskRecovery({ task }: { task: TaskState }) {
   // 离开期间那一轮的结果已经取回，接着做就是原任务本来的下一步，不必再问。用户已开始写别的就不打断。
   const proceed = useEffectEvent(() => {
     if (document.visibilityState === "hidden" || !canContinue(task.id) || !canResume || !matches || task.uncertain?.length) return
-    if (!aui.composer.getState().isEmpty) return
+    // 消息里的 aui.composer 是这条消息的编辑框，主输入框要从会话取。
+    if (!aui.thread.composer().getState().isEmpty) return
     takeContinue(task.id)
-    void resume()
+    // 开始生成会让输入框获得焦点。用户没在输入时不弹出键盘。
+    const typing = document.activeElement?.matches("[data-chat-input]")
+    void resume().then(() => { if (!typing) hideKeyboard() })
   })
   useEffect(() => {
     const timer = setTimeout(() => proceed())

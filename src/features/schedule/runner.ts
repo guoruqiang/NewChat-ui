@@ -135,10 +135,15 @@ export function useScheduleRunner(account: string, threads: ThreadListRuntime) {
         if (signal.aborted) return done()
         leading = true
         const timer = window.setInterval(tick, 60_000)
-        signal.addEventListener("abort", () => { leading = false; window.clearInterval(timer); done() }, { once: true })
+        signal.addEventListener("abort", () => { leading = false; window.clearInterval(timer); done() })
         // 接手时离本页上次检查已满一分钟就立即检查。刚打开的标签先等一分钟，不打断用户操作。
         if (Date.now() - checked >= 60_000) tick()
-      })).catch(() => { if (!signal.aborted) lead(false) })
+      })).catch(error => {
+        if (signal.aborted) return
+        current.abort()
+        // 只有被其他标签接管时才重新排队。页面关闭时请求会立刻报错，再重试就是死循环，Safari 会卡住整个标签页。
+        if (error.name === "AbortError") lead(false)
+      })
     }
     const front = () => { if (attempt && !leading && document.visibilityState === "visible") lead(true) }
     document.addEventListener("visibilitychange", front)

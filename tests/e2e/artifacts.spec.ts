@@ -190,6 +190,8 @@ test("长对话中打开成果后返回原阅读位置，文件下载失败可�
   await waitForSavedReply(page, "前文段落\n\n".repeat(55))
   await ask(page, prompt)
   await waitForSavedReply(page, "后文段落\n\n".repeat(45))
+  // 回答存好后，屏幕上的文字还在逐步显示并自动滚到底部。显示完再量位置。
+  await expect(page.getByText("后文段落", { exact: true })).toHaveCount(45)
   const card = button(page, "打开 " + name)
   await card.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }))
   const viewport = page.locator(".chat-viewport")

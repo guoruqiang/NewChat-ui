@@ -73,6 +73,31 @@ test("前台合并写入，后台每段立即写入，关闭后不再写入", as
   }
 })
 
+test("后端受理后放慢存档，4 秒内 10 段正文不写入，切到后台也不逐段写", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+  const put = vi.spyOn(IDBObjectStore.prototype, "put")
+  try {
+    const { draft: saved, target } = await thread()
+    const draft = new ReplyDraft(target, 300)
+    draft.relax()
+    put.mockClear()
+    for (let i = 1; i <= 10; i++) {
+      hide(i > 5)
+      draft.update(text("段".repeat(i)), {})
+      await vi.advanceTimersByTimeAsync(400)
+    }
+    expect(put).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1000)
+    await vi.waitFor(async () => expect((await saved())?.message.content).toEqual(text("段".repeat(10))))
+    expect(put).toHaveBeenCalledOnce()
+    await draft.close()
+  } finally {
+    hide(false)
+    put.mockRestore()
+    vi.useRealTimers()
+  }
+})
+
 test("运行时写入最终结果后删除存档，合并后又被写回会话的存档仍以最新存档为准", async () => {
   const { merged, draft: saved, target, key } = await thread()
   const draft = new ReplyDraft(target, 60_000)

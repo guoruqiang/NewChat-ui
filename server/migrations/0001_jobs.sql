@@ -1,6 +1,6 @@
 -- 回答的短期暂存。只存密文和收发位置，不存提问、密钥和会话信息。
 CREATE TABLE jobs(
-  id INTEGER PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT, -- 不重复使用，晚到的删除不会误删别的任务
   uuid BLOB NOT NULL UNIQUE,
   owner BLOB NOT NULL,       -- API 密钥的 SHA-256，只用来核对
   salt BLOB NOT NULL,

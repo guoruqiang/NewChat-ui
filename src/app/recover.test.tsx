@@ -7,6 +7,7 @@ import { event, say, startBackend, type Backend, type Call } from "@/test/backen
 import { login } from "@/test/chat"
 import { installLocks } from "@/test/locks"
 import { testConfig } from "@/test/site"
+import { dropJob } from "@/lib/api/backend"
 import { pace } from "@/lib/recovery"
 import { listReplies, liveReplies } from "@/lib/reply-jobs"
 import { settledReplies } from "@/lib/storage"
@@ -34,7 +35,7 @@ function serve(answer: (call: Call) => unknown) {
   chats = []
   backend.answer(call => {
     const json = (value: object) => call.res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(value))
-    if (call.path === "/v1/models") return json({ data: [{ id: site.defaultModel, owned_by: "测试", supported_endpoint_types: ["openai"] }] })
+    if (call.path === "/v1/models") return json({ data: [site.defaultModel, "deepseek-chat"].map(id => ({ id, owned_by: "测试", supported_endpoint_types: ["openai"] })) })
     if (call.path === "/api/usage/token/") return json({ data: {} })
     chats.push(call)
     return answer(call)
@@ -147,6 +148,26 @@ test("工作任务的最终答复在离开期间写完，回来后直接完成�
   expect(chats).toHaveLength(2)
 })
 
+test("取回工作任务时可以停止，停下后可以继续提问，不自动接着做", async () => {
+  serve(call => {
+    call.res.writeHead(200, { "content-type": "text/event-stream" })
+    if (chats.length === 1) tool(call, "calculate", { a: 1, b: 2, operation: "add" }, "one")
+    else text(call, "核对到一半")
+  })
+  await work("核对四笔费用")
+  const user = await reopen()
+  await screen.findByText("正在取回原回答。")
+  const [, second] = chats
+  await user.click(await screen.findByRole("button", { name: "停止生成" }))
+  await waitFor(() => expect(second.closed).toBe(true))
+  await waitFor(() => expect(screen.queryByText("正在取回原回答。")).toBeNull())
+  await screen.findByText("核对到一半")
+  expect(chats).toHaveLength(2)
+  serve(call => say(call, ["新的答复"]))
+  await user.type(await screen.findByRole("textbox"), "换个问题{Enter}")
+  await screen.findByText("新的答复")
+})
+
 test("离开期间模型要求继续调用工具，回来后自动接着做，不必确认", async () => {
   serve(call => {
     call.res.writeHead(200, { "content-type": "text/event-stream" })
@@ -161,4 +182,27 @@ test("离开期间模型要求继续调用工具，回来后自动接着做，�
   expect(chats).toHaveLength(3)
   // 已完成的步骤带进下一轮，不重做。
   expect(chats[2].body).toContain("\\\"output\\\":\\\"3\\\"")
+})
+
+test.each(["输入框里有没发出的文字", "取不回那一轮的结果", "换了模型"])("%s时不自动接着做，由用户决定", async reason => {
+  serve(call => {
+    call.res.writeHead(200, { "content-type": "text/event-stream" })
+    if (chats.length === 1) tool(call, "calculate", { a: 1, b: 2, operation: "add" }, "one")
+  })
+  await work("核对三笔费用")
+  const { accountId, apiKey } = authStore.getSession()!
+  const lost = reason === "取不回那一轮的结果"
+  cleanup()
+  if (lost) await dropJob((await listReplies(accountId))[0].id, apiKey)
+  if (reason === "换了模型") localStorage.setItem("new-api-chat:" + accountId + ":model", "deepseek-chat")
+  const user = await reopen()
+  if (!lost) await screen.findByText("正在取回原回答。")
+  if (reason === "输入框里有没发出的文字") await user.type(await screen.findByRole("textbox"), "我想先问别的")
+  if (!lost) tool(chats[1], "calculate", { a: 3, b: 4, operation: "add" }, "two")
+  await waitFor(async () => expect(await listReplies(accountId)).toEqual([]))
+  if (reason === "换了模型") await screen.findByText("账号、密钥、模型、项目或分支已变化，无法继续原任务。")
+  else await screen.findByRole("button", { name: "从已保存步骤继续" })
+  await new Promise(done => setTimeout(done, 200))
+  expect(chats).toHaveLength(2)
+  if (reason === "输入框里有没发出的文字") expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("我想先问别的")
 })

@@ -4,7 +4,7 @@ services:
     restart: unless-stopped
     ports:
       - "${NEW_CHAT_PORT:-3000}:3000"
-    # Unfinished replies, encrypted and kept for up to one hour. Safe to delete.
+    # Unfinished replies, encrypted and kept for up to one hour. Stop the container before deleting.
     volumes:
       - new-chat-data:/data
 

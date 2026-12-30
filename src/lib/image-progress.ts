@@ -48,7 +48,7 @@ export function collectedIn(threadId: string) {
   return list.find(item => item.parts || item.text) ?? list[0]
 }
 export const isCollecting = (messageId?: string) => [...replies.values()].some(item => item.messageId === messageId)
-export function useReplyCollecting(messageId: string) {
+export function useReplyCollecting(messageId?: string) {
   return useSyncExternalStore(subscribeCollecting, () => isCollecting(messageId))
 }
 export function stopCollecting(messageId?: string) {

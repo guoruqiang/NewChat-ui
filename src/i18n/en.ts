@@ -80,6 +80,7 @@ export default {
   "正在加载设置…": "Loading settings…",
   "正在完成授权登录…": "Completing sign-in…",
   "无法读取登录信息，请检查浏览器的本机存储权限后刷新。": "Couldn’t read sign-in details. Check your browser’s storage permissions and refresh.",
+  "请改用 HTTPS 地址打开本站，普通 HTTP 地址无法登录。": "Open this site with its HTTPS address. Sign-in isn’t available over plain HTTP.",
   "无法加载站点配置，请检查 config.json 的内容和访问权限。": "Couldn’t load the site configuration. Check config.json and its access permissions.",
   "账户菜单": "Account menu",
   "登录状态": "Sign-in status",

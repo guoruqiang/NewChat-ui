@@ -71,3 +71,16 @@ async fn 上游的报错原样返回_连不上时说明原因() {
     assert_eq!((answer.status().as_u16(), head(&answer, "x-job-state")), (502, "none".into()));
     assert_eq!(value(answer).await["error"]["code"], "upstream_unreachable");
 }
+
+#[tokio::test]
+async fn 上游重定向时不跟随_密钥不会带到别处() {
+    let data = Folder::new();
+    let server = Server::start(&data, quick()).await;
+    let (other, elsewhere) = mock().await;
+    let plan = json!({ "status": 307, "location": other + "/v1/responses" });
+    let answer = server.http.post(format!("{}/backend/api/v1/responses", server.url)).bearer_auth(KEY).body(plan.to_string()).send().await.unwrap();
+    assert_eq!((answer.status().as_u16(), head(&answer, "location")), (307, String::new()));
+    let answer = server.collect(server.submit(plan).await, 0).await;
+    assert_eq!(answer.status, 307);
+    assert!(elsewhere.seen.lock().unwrap().is_empty());
+}

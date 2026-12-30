@@ -2,7 +2,7 @@ import type { ThreadAssistantMessagePart } from "@assistant-ui/react"
 import { onHistoryRemoval } from "@/lib/storage"
 import { taskCallPart } from "./agent-tools"
 import { saveProgress } from "./recovery"
-import { finishState, type TaskState } from "./state"
+import { childNotice, finishState, type TaskState } from "./state"
 import type { Task } from "./engine"
 
 export function interruptedContent(parts: readonly ThreadAssistantMessagePart[], current: TaskState) {
@@ -16,7 +16,7 @@ export function interruptedContent(parts: readonly ThreadAssistantMessagePart[],
       if (a.ended) continue
       a.ended = Date.now()
       a.phase = "interrupted"
-      a.error = "子任务已中断。"
+      a.error = childNotice
       for (const c of a.calls) if (!c.ended) {
         c.phase = "interrupted"
         c.ended = a.ended

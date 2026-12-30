@@ -25,6 +25,9 @@ import {
 } from "./state"
 import { anySignal } from "@/lib/compat"
 
+// 到达时限时，正在生成的一轮留在后端，之后照常取回，由用户决定是否继续。
+const timeUp = () => Object.assign(budgetError(), { detach: true })
+
 export class Task {
   readonly input: TaskInput
   readonly state: TaskState
@@ -78,7 +81,7 @@ export class Task {
     await this.interaction.ready()
     this.signal.throwIfAborted()
     if (getSession() !== this.input.session) throw new DOMException("会话已切换", "AbortError")
-    if (Date.now() - this.state.started >= limits.taskMs) throw budgetError()
+    if (Date.now() - this.state.started >= limits.taskMs) throw timeUp()
   }
 
   event(event: Omit<TaskEvent, "at">) {
@@ -123,7 +126,7 @@ export class Task {
     const unsubscribe = authStore.subscribe(() => {
       if (getSession() !== session) this.controller.abort(Object.assign(new DOMException("会话已切换", "AbortError"), { detach: true }))
     })
-    const deadline = setTimeout(() => this.controller.abort(budgetError()), limits.taskMs)
+    const deadline = setTimeout(() => this.controller.abort(timeUp()), limits.taskMs)
     const options = {
       ...request, signal: this.signal, enabledTools: state.enabled,
       imageBudget: state.imageBudget,
@@ -266,7 +269,7 @@ export class Task {
       }
       else {
         phase = error instanceof TypeError || error instanceof ApiError &&
-          (error.kind === "network" || error instanceof IncompleteResponse) ? "interrupted" : "failed"
+          (error.kind === "network" || error instanceof IncompleteResponse || "detach" in error) ? "interrupted" : "failed"
         failure = error
       }
     } finally {

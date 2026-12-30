@@ -95,6 +95,8 @@ export function publicSource(source: NonNullable<ChatDelta["source"]>, session: 
   return { url: source.url, title: clean(source.title, session) }
 }
 
+export const childNotice = "子任务已中断。"
+
 export function budgetError() {
   return new ApiError("server", "已达到任务上限，有步骤尚未完成。")
 }

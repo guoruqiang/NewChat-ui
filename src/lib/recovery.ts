@@ -1,20 +1,21 @@
-import type { ThreadAssistantMessage, ThreadMessage } from "@assistant-ui/react"
+import type { ThreadAssistantMessagePart, ThreadMessage } from "@assistant-ui/react"
 import { get } from "idb-keyval"
 import { report } from "@/features/attention/store"
 import { expireSession } from "@/features/auth/auth-store"
 import { ReplyContent } from "@/runtime/reply-content"
-import { canContinue, offerContinue } from "@/runtime/tasks/active"
-import type { TaskState } from "@/runtime/tasks/state"
+import { offerContinue, offeredAt } from "@/runtime/tasks/active"
+import { limits } from "@/runtime/tasks/state"
 import { collectJob, dropJob } from "./api/backend"
 import { LostReply } from "./api/errors"
 import { getSession } from "./api/session"
-import type { TaskDriver } from "./api/tools"
+import type { Post, TaskDriver } from "./api/tools"
 import { anySignal } from "./compat"
 import { lockName, listImages, recoverImage, type ImageJob } from "./image-jobs"
 import { announceMerge, recoveryEvents, showReply, viewers, type Collected } from "./image-progress"
-import { mergeReply, type Outcome } from "./reply-history"
+import { loadPart } from "./lazy"
+import { mergeReply, partOf, savedMessage, type Outcome } from "./reply-history"
 import { forgetReply, listReplies, liveReplies, ownerOf, replyKey, replyLock, type ReplyJob } from "./reply-jobs"
-import { chatStore, historyErrors, onHistoryRemoval, prefixFor, readMessages, settledReplies, unsaved } from "./storage"
+import { chatStore, historyErrors, onHistoryRemoval, prefixFor, settledReplies, unsaved } from "./storage"
 import { ApiError, type ChatDelta, type ChatRequest, type Session } from "./types"
 
 // 关闭网页或断线后，由账号层统一取回还没存进本机的文字和图片，没打开的会话也一样。
@@ -44,10 +45,10 @@ export async function pendingThreads(session: Session) {
   return [...new Set(list.filter(item => Date.now() - item.job.created < collectable && !busy.has(item.lock)).map(item => item.job.threadId))]
 }
 
-/** 这个会话还有没合并的回答，或刚取回、马上要接着做的任务。 */
+/** 这个会话还有没合并的回答，或刚取回、马上要接着做的任务。用户十分钟内没有打开会话的，不再等。 */
 export async function unfinishedIn(session: Session, threadId: string, last?: ThreadMessage) {
-  const task = last?.content.find(p => p.type === "data" && p.name === "task")
-  if (task?.type === "data" && canContinue((task.data as TaskState).id)) return true
+  const task = last?.role === "assistant" ? partOf(last) : undefined
+  if (task && Date.now() - offeredAt(task.id) < 10 * 60_000) return true
   return (await listItems(session)).some(({ job }) => job.threadId === threadId && Date.now() - job.created < collectable)
 }
 
@@ -56,10 +57,18 @@ class NeedsTools extends Error {
   constructor(names: string[]) { super("tools"); this.names = names }
 }
 
+type Parser = (options: ChatRequest, post: Post) => AsyncGenerator<ChatDelta>
+const parserOf = (protocol: ReplyJob["protocol"]) => loadPart(async (): Promise<Parser> => {
+  if (protocol !== "chat") return (await import("./api/responses")).streamResponses
+  const { streamChatCompletions } = await import("./api/chat-completions")
+  return (options, post) => streamChatCompletions(options, post, post)
+})
+const pictured = (parts?: readonly ThreadAssistantMessagePart[]) => !!parts?.some(part => part.type === "image")
+
 /** 用原来的协议解析器读取回的响应。遇到工具调用就停下，不执行，也不会再发请求。 */
-async function* replay(job: ReplyJob, response: Response, signal: AbortSignal): AsyncGenerator<ChatDelta> {
+function replay(parse: Parser, job: ReplyJob, response: Response, signal: AbortSignal, drawn: boolean): AsyncGenerator<ChatDelta> {
   const driver: TaskDriver = {
-    rounds: 2, final: false, lenient: !job.task,
+    rounds: 2, final: false, lenient: !job.task, drawn,
     before: async () => job.search ? { tools: [{ type: "web_search" }] } : {},
     execute: async calls => { throw new NeedsTools(calls.map(call => call.name ?? "")) },
     review: async () => false, hostedSearch: () => false,
@@ -72,10 +81,14 @@ async function* replay(job: ReplyJob, response: Response, signal: AbortSignal): 
     return response
   }
   const options: ChatRequest = { model: job.model, protocol: job.protocol, messages: [], signal, enabledTools: [], requiredTools: [], task: driver }
-  yield* job.protocol === "chat"
-    ? (await import("./api/chat-completions")).streamChatCompletions(options, post, post)
-    : (await import("./api/responses")).streamResponses(options, post)
+  return parse(options, post)
 }
+
+const aborted = (signal: AbortSignal) => new Promise<never>((_, reject) => {
+  const stop = () => reject(signal.reason)
+  if (signal.aborted) stop()
+  else signal.addEventListener("abort", stop, { once: true })
+})
 
 /** 取回一轮对话并合入历史。调用前须持有这条回答的锁。返回是否已处理完。 */
 async function recoverReply(session: Session, listed: ReplyJob, signal: AbortSignal, background: boolean) {
@@ -97,9 +110,15 @@ async function recoverReply(session: Session, listed: ReplyJob, signal: AbortSig
   let unreachable = false
   try {
     try {
+      // 解析器是单独的文件。没下载到时不动后端的内容，以后再取。
+      unreachable = true
+      const parse = await Promise.race([parserOf(job.protocol), aborted(active)])
+      unreachable = false
+      // 图片在之前几轮画好时，最后一轮可以没有文字。
+      const drawn = pictured(job.before?.extra) || !!job.task && !job.agentId && pictured((await savedMessage(accountId, job))?.content)
       const response = await collectJob(job.id, apiKey, active, { sure: true, background, failed: gone => { unreachable = !gone } })
       if (!response) throw new LostReply(lostReply)
-      for await (const delta of replay(job, response, active)) {
+      for await (const delta of replay(parse, job, response, active, drawn)) {
         if (delta.usage) outcome.usage = delta.usage
         if (delta.source) outcome.sources.push(delta.source)
         outcome.text += delta.text ?? ""
@@ -145,16 +164,13 @@ async function remind(session: Session, { threadId, messageId }: ImageJob | Repl
   if (session !== getSession()) return
   const left = (await listItems(session)).filter(item => item.job.threadId === threadId)
   if (left.length) return
-  const [raw] = await readMessages(accountId, [threadId])
-  const messages: { message: ThreadAssistantMessage }[] = raw ? JSON.parse(raw).messages : []
-  const message = messages.find(item => item.message.id === messageId)?.message
+  const message = await savedMessage(accountId, { threadId, messageId })
   if (!message || session !== getSession()) return report(accountId, threadId)
-  const task = message.content.find(p => p.type === "data" && p.name === "task")
   const { status } = message
-  const state = task?.type === "data" ? task.data as TaskState : undefined
+  const state = partOf(message)
   const waiting = state?.phase === "interrupted"
-  // 没有取回失败，也没有等用户回答的问题，回到会话时直接接着做。
-  if (waiting && !state.uncertain?.length && !(status.type === "incomplete" && status.reason === "error") &&
+  // 没有取回失败，没有等用户回答的问题，也没到时限，回到会话时直接接着做。
+  if (waiting && !state.uncertain?.length && (state.ended ?? 0) - state.started < limits.taskMs && !(status.type === "incomplete" && status.reason === "error") &&
       !state.calls.some(c => c.name === "request_user_input" && c.phase === "interrupted")) offerContinue(state.id)
   report(accountId, threadId, status.type === "incomplete" && status.reason === "cancelled" ? undefined
     : status.type === "incomplete" && status.reason === "error" ? "failed" : waiting ? "input" : "done", messageId)
@@ -187,11 +203,17 @@ export function startRecovery(session: Session, onPending?: (threads: string[]) 
         held = true
         const { threadId, parentId, messageId } = job
         const work = () => item.image ? recoverImage(session, item.image, signal, !main) : recoverReply(session, item.reply!, signal, !main)
+        let told = false
         report(session.accountId, threadId, "running")
-        done = await (item.reply?.task ? guarded(session, item.reply, work) : work())
-        if (done) await remind(session, job)
-        else report(session.accountId, threadId)
-        announceMerge({ threadId, parentId, messageId })
+        try {
+          done = await (item.reply?.task ? guarded(session, item.reply, work) : work())
+          if (done) await remind(session, job)
+          told = done
+        } finally {
+          // 写不进本机时也要让会话离开生成中的状态。
+          if (!told) report(session.accountId, threadId)
+          announceMerge({ threadId, parentId, messageId })
+        }
       })
     } catch { if (current()) unsaved() } finally { running.delete(lock) }
     if (!current()) return
@@ -205,7 +227,12 @@ export function startRecovery(session: Session, onPending?: (threads: string[]) 
     if (waiting.has(lock)) return
     waiting.add(lock)
     const { threadId, parentId, messageId, created } = job
-    const hide = reply && showReply(reply.id, { threadId, parentId, messageId, created, stop: () => { void forgetReply(session, reply, true) } })
+    // 对方可能已进入下一轮，停止时按当前的记录处理。
+    const stop = async () => {
+      const current = await get<ReplyJob>(replyKey(session.accountId, reply!), chatStore)
+      if (current) await forgetReply(session, current, true)
+    }
+    const hide = reply && showReply(reply.id, { threadId, parentId, messageId, created, stop: () => { void stop().catch(failed) } })
     try {
       await navigator.locks.request(lock, { signal }, () => {})
       // 对方释放锁后还要一点时间写进历史。
@@ -280,10 +307,7 @@ export function startRecovery(session: Session, onPending?: (threads: string[]) 
 
 /** 其他标签页正在恢复这个任务时不改检查点，留到以后。 */
 async function guarded(session: Session, job: ReplyJob, work: () => Promise<boolean>) {
-  const [raw] = await readMessages(session.accountId, [job.threadId])
-  const messages: { message: ThreadAssistantMessage }[] = raw ? JSON.parse(raw).messages : []
-  const task = messages.find(item => item.message.id === job.messageId)?.message.content.find(p => p.type === "data" && p.name === "task")
-  const id = task?.type === "data" && (task.data as TaskState).id
+  const id = partOf(await savedMessage(session.accountId, job))?.id
   if (!id) return work()
   return navigator.locks.request("nwafu:task:" + id, { mode: "shared", ifAvailable: true }, lock => lock ? work() : false)
 }

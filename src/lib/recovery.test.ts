@@ -5,16 +5,18 @@ import { configureSite } from "@/config/site"
 import { startAttention } from "@/features/attention/store"
 import { authStore } from "@/features/auth/auth-store"
 import { readUsage } from "@/features/usage/store"
-import type { TaskState } from "@/runtime/tasks/state"
+import { canContinue } from "@/runtime/tasks/active"
+import { limits, type TaskState } from "@/runtime/tasks/state"
 import { callTool, event, say, startBackend, type Backend, type Call } from "@/test/backend"
 import { login } from "@/test/chat"
 import { installLocks } from "@/test/locks"
 import { testConfig } from "@/test/site"
+import { collectTask, taskInput } from "@/test/tasks"
 import { timing } from "./api/backend"
 import { apiClient } from "./api/client"
 import type { ImageJob } from "./image-jobs"
 import { collectedIn, recoveryEvents, stopCollecting, viewers, type Merged } from "./image-progress"
-import { collectable, pace, pendingThreads, startRecovery } from "./recovery"
+import { collectable, pace, pendingThreads, startRecovery, unfinishedIn } from "./recovery"
 import { listReplies, liveReplies, type ReplyJob } from "./reply-jobs"
 import { chatStore, prefixFor, saveReplyDraft, settledReplies } from "./storage"
 import type { ChatRequest, Session } from "./types"
@@ -208,6 +210,31 @@ test("用户停止取回时中断上游，保留已收到的内容并标为已�
   expect(await usage()).toBe(1)
 })
 
+test("取回刚开始就停止时，不用较短的文字替换本机较长的存档", async () => {
+  const reply = (call: Call) => call.res.writeHead(200, { "content-type": "text/event-stream" })
+    .write(event({ type: "response.output_text.delta", delta: "开头" }))
+  await store()
+  backend.answer(reply)
+  await leave()
+  await saveReplyDraft(session.accountId, "thread", { parentId: "question", message: { id: "answer", role: "assistant",
+    content: [{ type: "text", text: "开头和已经看到的后文" }], status: { type: "incomplete" }, metadata: { custom: { replyDraft: true } } } })
+  start(session)
+  await vi.waitFor(() => expect(collectedIn("thread")?.parts).toEqual([{ type: "text", text: "开头" }]))
+  stopCollecting("answer")
+  await finished()
+  expect(await answer()).toMatchObject({ content: [{ type: "text", text: "开头和已经看到的后文" }], status: { reason: "cancelled" } })
+  stops.pop()!()
+
+  await checkpoint({}, [{ type: "text", text: "开头和已经看到的后文" }])
+  backend.answer(reply)
+  await leave(taskRequest())
+  start(session)
+  await vi.waitFor(() => expect(collectedIn("thread")?.text).toBe("开头"))
+  stopCollecting("answer")
+  await finished()
+  expect((await task()).message).toMatchObject({ content: [{ name: "task" }, { text: "开头和已经看到的后文" }], status: { reason: "cancelled" } })
+})
+
 test("一直连不上时保留记录，恢复网络后接着取", async () => {
   await store()
   backend.answer(call => say(call, ["回答"]))
@@ -228,6 +255,82 @@ test("一直连不上时保留记录，恢复网络后接着取", async () => {
   window.dispatchEvent(new Event("online"))
   await finished()
   expect((await answer())?.status.type).toBe("complete")
+})
+
+test("取回后写不进本机时不再显示为正在取回，腾出空间后接着合并，不重复请求", async () => {
+  await store()
+  backend.answer(call => say(call, ["回答"]))
+  await leave()
+  const { put } = IDBObjectStore.prototype
+  const full = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (this: IDBObjectStore, value, id) {
+    if (id === key()) throw new DOMException("full", "QuotaExceededError")
+    return put.call(this, value, id)
+  })
+  const merged = vi.fn()
+  recoveryEvents.addEventListener("merged", merged)
+  start(session)
+  await vi.waitFor(() => expect(merged).toHaveBeenCalledOnce())
+  expect(collectedIn("thread")).toBeUndefined()
+  expect(await records()).toHaveLength(1)
+  full.mockRestore()
+  window.dispatchEvent(new Event("online"))
+  await finished()
+  expect(await answer()).toMatchObject({ content: [{ text: "回答" }], status: { type: "complete" } })
+  expect(backend.calls).toHaveLength(1)
+  recoveryEvents.removeEventListener("merged", merged)
+})
+
+test.each(["responses", "chat"] as const)("%s 解析器文件没下载到时不动后端的内容，以后再取", async protocol => {
+  await store()
+  backend.answer(call => say(call, ["回答"]))
+  const { id } = await leave({ protocol })
+  const file = protocol === "chat" ? "./api/chat-completions" : "./api/responses"
+  vi.doMock(file, () => { throw new TypeError("Failed to fetch dynamically imported module") })
+  try {
+    start(session)
+    await vi.waitFor(() => expect(collectedIn("thread")).toBeDefined())
+    await vi.waitFor(() => expect(collectedIn("thread")).toBeUndefined(), { timeout: 4000 })
+    expect(await records()).toHaveLength(1)
+    expect(await exists(id)).toBe("done")
+    expect(await answer()).toBeUndefined()
+  } finally { vi.doUnmock(file) }
+  window.dispatchEvent(new Event("online"))
+  await finished()
+  expect((await answer())?.status.type).toBe("complete")
+})
+
+test("图片画好后最后一轮没有文字，取回时和在线一样算完成", async () => {
+  const picture = { type: "image", image: png, providerMetadata: { newchat: { job: "drawn" } } } as const
+  for (const protocol of ["responses", "chat"] as const) {
+    await store()
+    backend.answer(call => say(call, []))
+    await leave({ protocol, reply: { parentId: "question", messageId: "answer", prepare: async () => ({ reasoning: "", text: "", extra: [picture], sources: [] }) } })
+    start(session)
+    await finished()
+    expect(await answer()).toMatchObject({ content: [picture], status: { type: "complete", reason: "stop" } })
+    stops.pop()!()
+  }
+  await checkpoint({}, [picture])
+  backend.answer(call => say(call, []))
+  await leave(taskRequest())
+  start(session)
+  await finished()
+  expect(await task()).toMatchObject({ message: { status: { type: "complete" } }, state: { phase: "completed" } })
+})
+
+test("图片失败的原因先写入时，取回的文字不把它盖掉", async () => {
+  await store()
+  const open = gate(call => say(call, ["说明"]))
+  await leave()
+  const image: ImageJob = { id: "image", threadId: "thread", parentId: "question", messageId: "answer", keyId: session.accountId, created: Date.now(),
+    meta: { prompt: "云", model: "m" }, counted: true, activity: "HTTP 500 画图失败" }
+  await set(prefixFor(session.accountId) + "relay:thread:image", image, chatStore)
+  start(session)
+  const reason = { type: "data", name: "activity", data: "HTTP 500 画图失败" }
+  await vi.waitFor(async () => expect((await answer())?.content).toEqual([reason]))
+  open()
+  await finished()
+  expect(await answer()).toMatchObject({ content: [{ type: "text", text: "说明" }, reason], status: { type: "complete" } })
 })
 
 const thread = (id: string, live = false, main = false) => {
@@ -302,6 +405,18 @@ test("另一个标签页正在处理时只等待，对方结束后通知会话�
   recoveryEvents.removeEventListener("merged", merged)
 })
 
+test("另一个标签页已进入下一轮时，停止的是当前这一轮", async () => {
+  await store()
+  await plant({ id: "one" })
+  void navigator.locks.request("nwafu:reply:answer:main", () => new Promise(() => {}))
+  start(session)
+  await vi.waitFor(() => expect(collectedIn("thread")).toMatchObject({ messageId: "answer" }))
+  await plant({ id: "two" })
+  stopCollecting("answer")
+  await vi.waitFor(async () => expect(await records()).toEqual([]))
+  expect(await usage()).toBe(1)
+})
+
 test("自动返回只算仍取得到、没有被其他标签页占用的会话，图片和文字一起排序", async () => {
   const minutes = (n: number) => Date.now() - n * 60_000
   await plant({ threadId: "text", messageId: "one", created: minutes(5) })
@@ -357,6 +472,21 @@ test("步骤没做完或模型要求调用工具时保持中断，不再要求�
   }
 })
 
+test("等着接着做的任务只在十分钟内推迟定时检查", async () => {
+  await checkpoint({ steps: [{ id: "s", title: "核对", phase: "interrupted" }], id: "offered" })
+  backend.answer(call => callTool(call, "update_plan", {}))
+  await leave(taskRequest())
+  start(session)
+  await finished()
+  await vi.waitFor(() => expect(canContinue("offered")).toBe(true))
+  const { message } = await task()
+  expect(await unfinishedIn(session, "thread", message)).toBe(true)
+  const now = Date.now()
+  vi.spyOn(Date, "now").mockReturnValue(now + 11 * 60_000)
+  expect(await unfinishedIn(session, "thread", message)).toBe(false)
+  expect(canContinue("offered")).toBe(true)
+})
+
 test("取不回时保留检查点和待核对的模型请求，显示原因", async () => {
   await checkpoint({}, [{ type: "text", text: "开头" }])
   backend.answer(call => call.res.writeHead(500, { "content-type": "application/json" }).end("{\"error\":{\"message\":\"渠道故障\"}}"))
@@ -401,6 +531,59 @@ test("其他标签页正在恢复这个任务时不改检查点", async () => {
   window.dispatchEvent(new Event("online"))
   await finished()
   expect((await task()).state.phase).toBe("completed")
+})
+
+test.each(["答复", "调用工具"])("任务到达时限时保留正在进行的一轮，取回%s后不自动接着做", async last => {
+  const open = gate(call => last === "答复" ? say(call, ["报告完成"]) : callTool(call, "update_plan", {}))
+  const input = await taskInput()
+  session = input.session
+  await store()
+  const usual = limits.taskMs
+  limits.taskMs = 500
+  try {
+    const { state, error } = await collectTask({ ...input, persistent: true })
+    expect(error).toMatchObject({ message: "已达到任务上限，有步骤尚未完成。" })
+    expect(state).toMatchObject({ phase: "interrupted", uncertain: ["model"] })
+    expect(await records()).toHaveLength(1)
+    expect(backend.calls[0].closed).toBe(false)
+    liveReplies.clear()
+    open()
+    start(session)
+    await finished()
+    const { message, state: final } = await task()
+    expect(final.phase).toBe(last === "答复" ? "completed" : "interrupted")
+    expect(message.status).toEqual(last === "答复" ? { type: "complete", reason: "stop" } : { type: "incomplete", reason: "other" })
+    expect(canContinue(final.id)).toBe(false)
+    expect(backend.calls).toHaveLength(1)
+  } finally { limits.taskMs = usual }
+})
+
+test("任务到达时限时，正在进行的子任务也留在后端，取回后写回结论", async () => {
+  let open!: () => void
+  const ready = new Promise<void>(done => { open = done })
+  let rounds = 0
+  backend.answer(async call => {
+    if (!call.body.includes("wait_agent")) { await ready; return say(call, ["子任务的结论"]) }
+    if (++rounds === 1) return callTool(call, "spawn_agent", { task: "清点", source_ids: [], web: false }, "spawn")
+    return callTool(call, "wait_agent", { agent_ids: ["A1"], timeout_ms: 30_000 }, "wait")
+  })
+  const input = await taskInput()
+  session = input.session
+  await store()
+  const usual = limits.taskMs
+  limits.taskMs = 800
+  try {
+    const { state } = await collectTask({ ...input, persistent: true })
+    expect(state).toMatchObject({ phase: "interrupted", agents: [{ phase: "interrupted" }] })
+    await vi.waitFor(async () => expect(await records()).toMatchObject([{ agentId: "A1" }, {}]))
+    liveReplies.clear()
+    settledReplies.clear()
+    open()
+    start(session)
+    await finished()
+    expect((await task()).state).toMatchObject({ phase: "interrupted", agents: [{ phase: "completed", answer: "子任务的结论" }] })
+    expect(backend.calls).toHaveLength(3)
+  } finally { limits.taskMs = usual }
 })
 
 test("没打开的会话取回后按规则提醒", async () => {

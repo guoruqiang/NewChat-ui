@@ -3,7 +3,7 @@ import { button, exportAll } from "./artifact-fixtures"
 import { json, line, records, respond, test, type Server } from "./backend"
 import { openComposerMenu, selectCategory } from "./controls"
 import { home, loginLink, site, storage, test as direct, waitForSavedReply } from "./mock-api"
-import { ask, call, responses, setup, shot, turn } from "./task-fixtures"
+import { ask, call, responses, setup, shot, turn, useCompletions } from "./task-fixtures"
 
 const png = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAIAAACDRijCAAAAI0lEQVR4nGNMmHSGgRqAiSqmMIwaRAwYDWzCYDSMCIPBF0YAPQAB3pMZjrIAAAAASUVORK5CYII="
 
@@ -554,6 +554,107 @@ test("关闭标签页后写完，重新打开直接显示完整回答", async ({
   expect(server.chats).toHaveLength(1)
 })
 
+/** 只留用户看得到和会发给模型的内容。编号、时间和运行时自己的记账不比较。界面单独读取来源，与正文的先后无关。 */
+function visible({ message }: { message: { role: string; content: Part[]; status?: { type: string }; metadata: { custom: { [name: string]: unknown } } } }) {
+  const { mode, effort } = message.metadata.custom
+  return { role: message.role, status: message.status?.type, mode, effort, parts: message.content.filter(part => part.type !== "source").map(part => {
+    if (part.type !== "data") return { type: part.type, text: part.text, tool: part.toolName, args: part.args, result: part.result }
+    const { phase, requests, calls, steps, agents, uncertain, error } = part.data
+    return { phase, requests, steps, agents, uncertain, error, calls: calls.map(({ name, phase, args, result }) => ({ name, phase, args, result })) }
+  }), sources: message.content.filter(part => part.type === "source").map(({ url, title }) => ({ url, title })) }
+}
+type Task = { phase: string; requests: number; steps: unknown; agents: unknown; uncertain?: unknown; error?: unknown; calls: { [name: string]: unknown }[] }
+type Part = { type: string; text?: string; toolName?: string; args?: unknown; result?: unknown; url?: string; title?: string; data: Task }
+
+// 发布标准：同一段回答，全程开着和中途关掉网页，结果必须一样。
+for (const protocol of ["responses", "chat"] as const) for (const task of [false, true]) {
+  test(`全程开着与中途关掉网页，保存的问答、来源、用量和请求次数一致 ${protocol} ${task ? "工作任务" : "普通聊天"}`, async ({ context, server }) => {
+    const chat = protocol === "chat"
+    const link = { url: "https://example.org/price", title: "价目表" }
+    const text = (delta: string) => line(chat ? { choices: [{ delta: { content: delta } }] } : { type: "response.output_text.delta", delta })
+    const opening = line(chat ? { choices: [{ delta: { reasoning_content: "先核对价格。" } }] } : { type: "response.reasoning_summary_text.delta", delta: "先核对价格。" }) + text("一共")
+    const ending = text(" 25 元。") + (chat
+      ? line({ choices: [{ delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 30, completion_tokens: 12 } }) + "data: [DONE]\n\n"
+      : line({ type: "response.output_text.annotation.added", annotation: { type: "url_citation", start_index: 0, end_index: 2, ...link } }) +
+        line({ type: "response.completed", response: { usage: { input_tokens: 30, output_tokens: 12 } } }))
+    const results: object[] = []
+    for (const leave of [false, true]) {
+      const before = server.chats.length
+      const rounds = task ? 2 : 1
+      server.answers.chat = (target, count) => {
+        if (task && count === before + 1) return respond(target, [call("calculate", "sum", { operation: "add", a: 10, b: 15 })])
+        target.res.writeHead(200, { "content-type": "text/event-stream" }).write(opening)
+      }
+      let page = await context.newPage()
+      await setup(page, 1280, "light", "")
+      if (!leave && chat) await useCompletions(page)
+      if (task) await effort(page, "中")
+      await ask(page, prompt)
+      await expect(answers(page)).toHaveText("一共")
+      if (leave) await page.close()
+      server.chats.at(-1)!.res.end(ending)
+      if (leave) {
+        page = await context.newPage()
+        await page.goto("/")
+      }
+      await waitForSavedReply(page, "一共 25 元。")
+      await cleared(page, server)
+      expect(server.chats.length - before).toBe(rounds)
+      const [thread] = await storage(page, "threads")
+      const usage = (await storage(page, "usage")).filter((row: { threadId: string }) => row.threadId === thread.remoteId)
+      const { messages, headId } = await storage(page, "messages:" + thread.remoteId)
+      const ids = messages.map((item: { message: { id: string } }) => item.message.id)
+      results.push({
+        messages: messages.map(visible), order: messages.map((item: { parentId: string }) => ids.indexOf(item.parentId)), head: ids.indexOf(headId),
+        usage: usage.map(({ model, requests, input, output, reasoning }: { [name: string]: unknown }) => ({ model, requests, input, output, reasoning })),
+      })
+      await page.close()
+    }
+    expect(results[1]).toEqual(results[0])
+    expect(results[0]).toMatchObject({
+      messages: [{ role: "user" }, { role: "assistant", status: "complete", sources: chat ? [] : [link], parts: expect.arrayContaining([
+        expect.objectContaining({ type: "text", text: "一共 25 元。" }),
+        ...task ? [expect.objectContaining({ phase: "completed", requests: 2 }), expect.objectContaining({ tool: "calculate", result: "25" })]
+          : [expect.objectContaining({ type: "reasoning", text: "先核对价格。" })],
+      ]) }],
+      order: [-1, 0], head: 1, usage: [{ requests: task ? 2 : 1, input: 30, output: 12 }],
+    })
+  })
+}
+
+test("旧版 HTTP 下连接已占满时，停止仍在 1 秒内送达，其他对话都能写完", async ({ page, server }) => {
+  const streams = new Map<string, (typeof server.chats)[number]>()
+  server.answers.chat = target => {
+    const name = /对话[一二三]/.exec(JSON.stringify(JSON.parse(target.body).input.at(-1)))?.[0]
+    if (!name) return respond(target, [triplet])
+    streams.set(name, target)
+    target.res.writeHead(200, { "content-type": "text/event-stream" }).write(line({ type: "response.output_text.delta", delta: name + "开头，" }))
+  }
+  await setup(page, 1280, "light", "")
+  const fresh = () => page.getByRole("navigation", { name: "对话列表" }).getByRole("button", { name: "新对话" }).click()
+  await ask(page, "对话一")
+  await expect(answers(page)).toHaveText("对话一开头，")
+  await fresh()
+  await (await openComposerMenu(page)).getByRole("menuitemcheckbox", { name: "创建图像" }).click()
+  await ask(page, prompt)
+  // 一条对话加三张图，四个读取名额已经占满。
+  await expect.poll(() => server.images.length).toBe(3)
+  await fresh()
+  await ask(page, "对话二")
+  await expect.poll(() => streams.size).toBe(2)
+  await thread(page).click()
+  await stop(page).click()
+  await expect.poll(() => server.images.filter(image => image.closed).length, { timeout: 1000 }).toBe(3)
+  for (const name of ["对话一", "对话二"]) {
+    streams.get(name)!.res.end(line({ type: "response.output_text.delta", delta: name + "写完。" }) + line({ type: "response.completed" }))
+    await page.getByRole("navigation", { name: "对话列表" }).getByRole("button", { name }).click()
+    await expect(answers(page)).toHaveText(name + "开头，" + name + "写完。")
+  }
+  await cleared(page, server)
+  expect(streams.size).toBe(2)
+  expect(server.images).toHaveLength(3)
+})
+
 test("断网后恢复，从断开处接着显示，不重发", async ({ page, context, server }) => {
   const paths = await converse(page, server)
   write(server, "断网前，")
@@ -570,6 +671,33 @@ test("断网后恢复，从断开处接着显示，不重发", async ({ page, co
   await cleared(page, server)
   expect(paths.filter(path => path.startsWith("PUT "))).toHaveLength(1)
   expect(server.chats).toHaveLength(1)
+})
+
+test("iOS 在后台回收网络进程后，旧的消息通道失效，回答仍继续显示", async ({ page, server }) => {
+  // 模拟失效：此前建立的 MessageChannel 都不再送达，之后新建的正常。
+  await page.addInitScript(() => {
+    const send = MessagePort.prototype.postMessage
+    const ports = new Set<MessagePort>()
+    const lost = new Set<MessagePort>()
+    MessagePort.prototype.postMessage = function (this: MessagePort, ...args: [unknown]) {
+      ports.add(this)
+      if (!lost.has(this)) send.apply(this, args)
+    }
+    Object.assign(window, { loseChannels() { ports.forEach(port => lost.add(port)); return ports.size } })
+  })
+  await setup(page, 1280, "light", "")
+  await ask(page, prompt)
+  await expect.poll(() => server.chats.length).toBe(1)
+  start(server)
+  write(server, "失效前的内容。")
+  await expect(page.getByText("失效前的内容。")).toBeVisible()
+  expect(await page.evaluate(() => (window as unknown as { loseChannels(): number }).loseChannels())).toBeGreaterThan(0)
+  write(server, "失效后的内容。")
+  await expect(page.getByText("失效前的内容。失效后的内容。", { exact: true })).toBeVisible()
+  finish(server)
+  await waitForSavedReply(page, "失效前的内容。失效后的内容。")
+  await expect(stop(page)).toHaveCount(0)
+  expect(await page.evaluate(() => "setImmediate" in window)).toBe(false)
 })
 
 test("后端在生成中重启，保留已收到的内容并说明原因", async ({ page, server }) => {
@@ -658,22 +786,49 @@ test("工作任务关闭网页后写完最终答复，回来直接显示完成�
   expect(server.chats).toHaveLength(2)
 })
 
-test("工作任务离开期间模型要求调用工具，回来后自动接着做", async ({ page, server }) => {
-  server.answers.chat = (target, count) => {
-    if (count === 1) return respond(target, [call("calculate", "sum", { operation: "add", a: 10, b: 15 })])
-    if (count === 3) return respond(target, "两笔都已核对")
-  }
+test("取回工作任务时可以停止，保留已收到的内容，之后可以继续提问", async ({ page, server }) => {
+  server.answers.chat = (target, count) => count === 1 ? respond(target, [call("calculate", "sum", { operation: "add", a: 10, b: 15 })])
+    : count === 2 ? start(server) : respond(target, "新的答复")
   await setup(page, 1280, "light", "")
   await effort(page, "中")
   await ask(page, prompt)
   await expect.poll(() => server.chats.length).toBe(2)
+  write(server, "合计")
   await page.reload()
   await expect(collecting(page)).toBeVisible()
-  respond(server.chats[1], [call("calculate", "next", { operation: "add", a: 1, b: 2 })])
-  await waitForSavedReply(page, "两笔都已核对")
-  await expect(page.getByText("两笔都已核对", { exact: true })).toBeVisible()
+  await expect(answers(page)).toHaveText("合计")
+  await stop(page).click()
+  await expect.poll(() => server.chats[1].closed).toBe(true)
+  await expect(collecting(page)).toHaveCount(0)
+  await expect(answers(page)).toHaveText("合计")
   await cleared(page, server)
+  expect(server.chats).toHaveLength(2)
+  await ask(page, "换个问题")
+  await waitForSavedReply(page, "新的答复")
   expect(server.chats).toHaveLength(3)
+})
+
+for (const touch of [false, true]) test.describe("工作任务自动接着做", () => {
+  test.use({ hasTouch: touch, isMobile: touch })
+  test("工作任务离开期间模型要求调用工具，回来后自动接着做" + (touch ? "，触屏不弹出键盘" : ""), async ({ page, server }) => {
+    server.answers.chat = (target, count) => {
+      if (count === 1) return respond(target, [call("calculate", "sum", { operation: "add", a: 10, b: 15 })])
+      if (count === 3) return respond(target, "两笔都已核对")
+    }
+    await setup(page, 1280, "light", "")
+    await effort(page, "中")
+    await ask(page, prompt)
+    await expect.poll(() => server.chats.length).toBe(2)
+    await page.reload()
+    await expect(collecting(page)).toBeVisible()
+    respond(server.chats[1], [call("calculate", "next", { operation: "add", a: 1, b: 2 })])
+    await waitForSavedReply(page, "两笔都已核对")
+    await expect(page.getByText("两笔都已核对", { exact: true })).toBeVisible()
+    if (touch) await expect(page.locator("[data-chat-input]")).not.toBeFocused()
+    else await expect(page.locator("[data-chat-input]")).toBeFocused()
+    await cleared(page, server)
+    expect(server.chats).toHaveLength(3)
+  })
 })
 
 test("取回、刷新和切换版本不触发记忆、追问或摘要请求", async ({ page, server }) => {

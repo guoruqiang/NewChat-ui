@@ -14,11 +14,12 @@ export function activeTask(id: string, session: Session | null) {
 }
 
 // 离开期间的结果都已取回、可以直接接着做的任务。每个任务在本页只自动接续一次。
-const ready = new Set<string>()
+const ready = new Map<string, number>()
 const continued = new Set<string>()
 export function offerContinue(id: string) {
-  if (!continued.has(id)) ready.add(id)
+  if (!continued.has(id)) ready.set(id, Date.now())
 }
+export const offeredAt = (id: string) => ready.get(id) ?? 0
 export const canContinue = (id: string) => ready.has(id)
 export function takeContinue(id: string) {
   continued.add(id)

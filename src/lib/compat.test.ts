@@ -18,7 +18,7 @@ test("缺少 URL.canParse 时仍能解析链接并筛掉无效地址", async () 
   expect(publicSource({ url: "::", title: "无效" }, session)).toBeUndefined()
 })
 
-test("缺少 AbortSignal.any 时合并信号仍随任一来源中止并沿用原因", () => {
+test("合并信号随任一来源中止并沿用原因，不依赖 AbortSignal.any", () => {
   legacyBrowser()
   expect(AbortSignal.any).toBeUndefined()
   const first = new AbortController()
@@ -38,9 +38,11 @@ test("缺少 AbortSignal.any 时合并信号仍随任一来源中止并沿用原
   expect(early.reason).toBe("已中止")
 })
 
-test("支持 AbortSignal.any 时直接使用原生实现", () => {
+test("支持 AbortSignal.any 时也不用它，Safari 会提前回收合并信号", () => {
   const any = vi.spyOn(AbortSignal, "any")
   const controller = new AbortController()
-  anySignal([controller.signal])
-  expect(any).toHaveBeenCalledOnce()
+  const merged = anySignal([controller.signal])
+  controller.abort()
+  expect(merged.aborted).toBe(true)
+  expect(any).not.toHaveBeenCalled()
 })

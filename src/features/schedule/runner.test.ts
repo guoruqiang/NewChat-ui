@@ -129,6 +129,29 @@ test("计时的标签关闭后由排队的标签接手，切到前台的标签�
   remove()
 })
 
+test("页面关闭时锁请求立刻报错也不反复重试，回到前台后重新计时", async () => {
+  const { accountId } = await login("sk-unload")
+  saveSchedules(accountId, [{ ...sample, paused: true }])
+  const { locks, remove } = installLocks()
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] })
+  vi.setSystemTime(start)
+  const { unmount } = renderHook(() => useScheduleRunner(accountId, {} as ThreadListRuntime))
+  await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1))
+  const { request } = locks
+  let refused = 0
+  // 出错时在第 20 次停下，避免测试本身卡死。
+  locks.request = () => ++refused < 20 ? Promise.reject(new DOMException("页面已关闭", "InvalidStateError")) : new Promise(() => {})
+  await Promise.all([request("schedule-open:" + accountId + ":timer", { steal: true }, () => {}), vi.waitFor(() => expect(vi.getTimerCount()).toBe(0))])
+  await new Promise(done => setTimeout(done, 20))
+  expect(refused).toBe(1)
+  locks.request = request
+  document.dispatchEvent(new Event("visibilitychange"))
+  await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1))
+  unmount()
+  await vi.waitFor(() => expect(vi.getTimerCount()).toBe(0))
+  remove()
+})
+
 test("上一条回答还没取回时，到期的检查顺延", async () => {
   const session = await login("sk-pending")
   const storage = createChatStorage(session.accountId)

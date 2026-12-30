@@ -114,6 +114,8 @@ export interface TaskDriver {
   hold?(): void
   /** 取回后回放普通聊天时，按普通聊天的规则判断是否完整。 */
   readonly lenient?: boolean
+  /** 回放的这一轮之前已画好图片，没有文字也算完成。 */
+  readonly drawn?: boolean
 }
 
 // 给用户和模型看的失败原因。带上状态码和服务端说明，方便对照渠道配置。服务端说明已在 errors.ts 里隐藏密钥。
@@ -191,7 +193,7 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
   let fresh: object | undefined
   let previews = 0
   let drew = false
-  let hasImage = false
+  let hasImage = !!options.task?.drawn
 
   function source(link: NonNullable<ReturnType<typeof sourceLink>>) {
     if (seen.has(link.url)) return

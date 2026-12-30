@@ -84,7 +84,7 @@ impl Drop for Unfinished {
     }
 }
 
-/// 请求体 `{"status","type","wait","steps":[[毫秒, 文字, 重复次数], …],"end":"cut"|"hang"}` 决定怎么回答。
+/// 请求体 `{"status","type","wait","steps":[[毫秒, 文字, 重复次数], …],"end":"cut"|"hang"}` 决定怎么回答，"location" 是重定向的目标。
 async fn answer(State(mock): State<Arc<Mock>>, method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
     let plan: Value = serde_json::from_slice(&body).unwrap_or_default();
     let counted = headers.contains_key("authorization");
@@ -93,7 +93,11 @@ async fn answer(State(mock): State<Arc<Mock>>, method: Method, uri: Uri, headers
     let mut guard = Unfinished(mock, !counted);
     sleep(ms(plan["wait"].as_u64().unwrap_or(0))).await;
     let kind = plan["type"].as_str().unwrap_or(if plan["steps"].is_array() { "text/event-stream" } else { "application/json" });
-    let response = Response::builder().status(plan["status"].as_u64().unwrap_or(200) as u16).header("content-type", kind).header("retry-after", "7");
+    let mut response =
+        Response::builder().status(plan["status"].as_u64().unwrap_or(200) as u16).header("content-type", kind).header("retry-after", "7");
+    if let Some(to) = plan["location"].as_str() {
+        response = response.header("location", to);
+    }
     let steps = plan["steps"].as_array().cloned().unwrap_or_else(|| vec![json!([0, "{\"data\":[]}"])]);
     let stream = async_stream(move |out| async move {
         for step in steps {

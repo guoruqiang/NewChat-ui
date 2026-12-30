@@ -6,7 +6,7 @@ import type { ReplyContent } from "@/runtime/reply-content"
 import { lasting } from "@/runtime/reply-draft"
 import { interruptedContent } from "@/runtime/tasks/checkpoint"
 import { checkResult } from "@/runtime/tasks/finish"
-import { clean, finishState, publicError, publicSource, type TaskState } from "@/runtime/tasks/state"
+import { childNotice, clean, finishState, publicError, publicSource, type TaskState } from "@/runtime/tasks/state"
 import { imageTools } from "./image-data"
 import { isDraft, mergeMessage } from "./merge-history"
 import { listReplies, replyKey, replyPrefix, type ReplyJob } from "./reply-jobs"
@@ -28,10 +28,17 @@ type Result = "completed" | "failed" | "interrupted" | "stopped"
 
 export const unfinished = "关闭网页时工具还没执行完，回答没有做完。请重试。"
 const statusOf = (error: unknown) => ({ type: "incomplete", reason: "error", error: asMessageError(error) }) as const
-const partOf = (message: ThreadAssistantMessage | undefined) => {
+export const partOf = (message: ThreadAssistantMessage | undefined) => {
   const part = message?.content.find(p => p.type === "data" && p.name === "task")
   return part?.type === "data" ? part.data as TaskState : undefined
 }
+/** 本机保存的这条回答，包括生成中的存档。 */
+export async function savedMessage(account: string, { threadId, messageId }: { threadId: string; messageId: string }) {
+  const [raw] = await readMessages(account, [threadId])
+  const messages: { message: ThreadAssistantMessage }[] = raw ? JSON.parse(raw).messages : []
+  return messages.find(item => item.message.id === messageId)?.message
+}
+const textOf = (parts: readonly ThreadAssistantMessagePart[]) => parts.map(part => part.type === "text" ? part.text : "").join("")
 const jobId = (part: ThreadAssistantMessagePart) => part.type === "image" ? part.providerMetadata?.newchat?.job : undefined
 
 /** 核对记录没有换成别的一轮，然后计入用量并删除。与写入历史在同一个事务里，重复取回不会多计。 */
@@ -59,10 +66,16 @@ async function mergeChat(session: Session, job: ReplyJob, outcome: Outcome) {
       return
     }
     const replayed = lasting(outcome.content.parts)
-    // 完全取不到时，本机存档里可能还有之前收到的内容。
-    const content = (outcome.error || outcome.stopped) && !outcome.text && message ? [...message.content] : [...replayed]
+    // 没取完时，本机存档里可能有更多之前收到的内容。
+    const more = (outcome.error || outcome.stopped) && message &&
+      (!outcome.text || textOf(message.content).length > textOf(replayed).length)
+    const content = [...more ? message.content : replayed]
     const present = new Set(content.map(jobId))
-    for (const part of message?.content ?? []) if (jobId(part) && !present.has(jobId(part))) content.push(part)
+    const notes = new Set(content.flatMap(part => part.type === "data" && part.name === "activity" ? [part.data] : []))
+    // 另行取回的图片和它们失败的原因可能先写入。
+    for (const part of message?.content ?? []) {
+      if (part.type === "data" && part.name === "activity" ? !notes.has(part.data) : jobId(part) && !present.has(jobId(part))) content.push(part)
+    }
     if (!content.length && !failure && !outcome.stopped) return
     const { replyDraft: _, ...custom } = message?.metadata.custom ?? {}
     return {
@@ -76,7 +89,6 @@ async function mergeChat(session: Session, job: ReplyJob, outcome: Outcome) {
 
 // 没有副作用、恢复时重做也不花钱的调用，不必让用户核对。
 const harmless = new Set(["wait_agent", "update_plan", "calculate", "count_text", "list_files", "read_file"])
-const childNotice = "子任务已中断。"
 
 function mergeSources(list: { url: string; title: string }[], outcome: Outcome, session: Session) {
   const known = new Set(list.map(source => source.url))
@@ -116,8 +128,10 @@ async function nextTask(session: Session, job: ReplyJob, outcome: Outcome, messa
     if (outcome.text.trim()) {
       const text = { type: "text" as const, text: clean(outcome.text, session) }
       const index = content.findIndex(p => p.type === "text")
+      // 没取完时，检查点里可能有更多已收到的正文。
+      const more = (outcome.error || outcome.stopped) && textOf(content).startsWith(text.text)
       if (index < 0) content.push(text)
-      else content[index] = text
+      else if (!more) content[index] = text
     }
     const sources = content.flatMap(p => p.type === "source" && p.sourceType === "url" ? [{ url: p.url, title: p.title ?? "" }] : [])
     const known = sources.length
@@ -144,9 +158,7 @@ async function mergeTask(session: Session, job: ReplyJob, outcome: Outcome) {
   const { accountId } = session
   // 完成条件要另读成果，不能放在同一个事务里。先算好，写入时核对检查点没有变化，变了就重算。
   for (let i = 0; i < 5; i++) {
-    const [raw] = await readMessages(accountId, [job.threadId])
-    const messages: { message: ThreadAssistantMessage }[] = raw ? JSON.parse(raw).messages : []
-    const before = messages.find(item => item.message.id === job.messageId)?.message
+    const before = await savedMessage(accountId, job)
     const state = partOf(before)
     const editable = before && state && (!state.ended || state.phase === "interrupted") && !state.readOnly &&
       state.threadId === job.threadId && state.messageId === job.messageId
@@ -174,9 +186,7 @@ async function mergeTask(session: Session, job: ReplyJob, outcome: Outcome) {
 /** 把取回的一轮写进历史，同时计入用量并删除待取记录。记录已不在时返回空。 */
 export async function mergeReply(session: Session, job: ReplyJob, outcome: Outcome) {
   // 检查点没能写入时退回普通回答，至少保留正文。子任务的结论没有地方可放，只能放弃。
-  const [raw] = await readMessages(session.accountId, [job.threadId])
-  const messages: { message: ThreadAssistantMessage }[] = raw ? JSON.parse(raw).messages : []
-  const task = job.task && (job.agentId || partOf(messages.find(item => item.message.id === job.messageId)?.message))
+  const task = job.task && (job.agentId || partOf(await savedMessage(session.accountId, job)))
   const result = task ? await mergeTask(session, job, outcome) : await mergeChat(session, job, outcome)
   if (result) usageChanges.dispatchEvent(new Event(session.accountId))
   return result

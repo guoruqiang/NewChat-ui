@@ -1,4 +1,5 @@
 use super::*;
+use sqlx::Connection;
 use std::sync::atomic::Ordering::SeqCst;
 
 fn steps(count: usize, gap: u64) -> (Vec<Value>, String) {
@@ -340,4 +341,92 @@ async fn 两百路同时生成_互不影响() {
         task.await.unwrap();
     }
     assert_eq!((server.mock.count(), server.app.jobs.usage()), (200, (0, 0, 0)));
+}
+
+#[tokio::test]
+async fn 上传停住时让出编号和内存_不请求上游() {
+    let data = Folder::new();
+    let server = Server::start(&data, Limits { stall: ms(300), ..quick() }).await;
+    // 连接还在，但不再有数据，也收不到断开的通知。
+    let (feed, parts) = tokio::sync::mpsc::channel::<std::io::Result<Vec<u8>>>(8);
+    let body = Body::from_stream(futures_util::stream::unfold(parts, async |mut parts| parts.recv().await.map(|part| (part, parts))));
+    let id = Uuid::new_v4();
+    let slow = tokio::spawn(server.put(id, reqwest::Body::wrap_stream(body.into_data_stream())).send());
+    feed.send(Ok(vec![b'x'; 50_000])).await.unwrap();
+    until(|| server.app.jobs.usage().1 >= 50_000).await;
+    let answer = slow.await.unwrap().unwrap();
+    assert_eq!((answer.status().as_u16(), head(&answer, "x-job-state")), (400, "none".into()));
+    assert!(answer.text().await.unwrap().contains("请求没有发出"));
+    assert_eq!(server.app.jobs.usage(), (0, 0, 0));
+    assert_eq!(server.collect(id, 0).await.state, "none");
+    assert_eq!(server.mock.count(), 0);
+    drop(feed);
+}
+
+#[tokio::test]
+async fn 名额满时让出密钥无效的任务_正常的回答不受影响() {
+    let data = Folder::new();
+    let server = Server::start(&data, Limits { jobs: 3, ..quick() }).await;
+    let good = server.submit(json!({ "steps": [[0, event("好")]] })).await;
+    server.collect(good, 0).await;
+    for status in [401, 403] {
+        let id = server.submit(json!({ "status": status })).await;
+        assert_eq!(server.collect(id, 0).await.status, status, "名额没满时照常可取");
+    }
+    server.submit(json!({})).await;
+    server.submit(json!({})).await;
+    assert_eq!(server.put(Uuid::new_v4(), "{}").send().await.unwrap().status(), 503);
+    assert_eq!(server.collect(good, 0).await.text(), event("好"));
+}
+
+/// 占住数据库的写入锁，让后端的写入失败。SQLite 等 5 秒后报错。
+async fn block(data: &Folder) -> sqlx::SqliteConnection {
+    let file = data.0.join("data/newchat.db");
+    let mut db = sqlx::SqliteConnection::connect(file.to_str().unwrap()).await.unwrap();
+    sqlx::query("BEGIN IMMEDIATE").execute(&mut db).await.unwrap();
+    db
+}
+
+#[tokio::test]
+async fn 写盘失败时不会接错位置_重启后保留前面完整的部分() {
+    let data = Folder::new();
+    let limits = || Limits { idle: ms(20_000), total: ms(20_000), ..quick() };
+    let server = Server::start(&data, limits()).await;
+    let id = server.submit(json!({ "steps": [[0, event("一")], [600, event("二")], [400, event("三")]], "end": "hang" })).await;
+    sleep(ms(300)).await;
+    let db = block(&data).await;
+    sleep(ms(7000)).await;
+    db.close().await.unwrap();
+    let text = server.collect(id, 0).await.text();
+    assert!(text.starts_with(&(event("一") + &event("二") + &event("三"))), "{text}");
+    assert!(text.contains("\"storage_full\"") || text.contains("\"storage_lost\""), "{text}");
+    sleep(ms(200)).await;
+    let mock = server.mock.clone();
+    server.stop().await;
+
+    let server = Server::with(&data, limits(), "http://127.0.0.1:1".into(), mock).await;
+    let text = server.collect(id, 0).await.text();
+    assert!(text.starts_with(&event("一")) && !text.contains("三") && text.contains("error"), "{text}");
+    assert_eq!(server.mock.count(), 1);
+}
+
+#[tokio::test]
+async fn 删除没写进磁盘时_恢复后自动补删() {
+    let data = Folder::new();
+    let server = Server::start(&data, quick()).await;
+    let id = server.submit(json!({ "steps": [[0, event("要删的")]] })).await;
+    server.collect(id, 0).await;
+    sleep(ms(200)).await;
+    let mut db = block(&data).await;
+    assert_eq!(server.delete(id).send().await.unwrap().status(), 507);
+    assert_eq!(server.collect(id, 0).await.state, "none");
+    sqlx::query("COMMIT").execute(&mut db).await.unwrap();
+    for _ in 0..100 {
+        let left: i64 = sqlx::query_scalar("SELECT (SELECT count(*) FROM jobs) + (SELECT count(*) FROM chunks)").fetch_one(&mut db).await.unwrap();
+        if left == 0 {
+            return;
+        }
+        sleep(ms(20)).await;
+    }
+    panic!("内容还留在磁盘上");
 }

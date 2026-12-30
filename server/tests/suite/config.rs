@@ -102,6 +102,8 @@ fn 上游地址的来源() {
     for bad in ["new-api:3000", "ftp://a", "http://u:p@a", "http://a/?b=1"] {
         assert!(up(api(), &[("API_UPSTREAM", bad)]).unwrap_err().contains("API_UPSTREAM"), "{bad}");
     }
+    // 旧变量填错时忽略并提示，不能让原来能启动的站点停住。
+    assert_eq!(up(api(), &[("RELAY_UPSTREAM", "new-api:3000")]), Ok((Some("https://api.test/new".into()), 1)));
     let settings = load(api(), &[]).unwrap().settings;
     assert!(!settings.contains_key("imageRelay") && !settings.contains_key("backend"));
 }

@@ -46,6 +46,8 @@ export default {
   "后端正忙，请求没有发出，请稍后重试。": "The backend is busy. Nothing was sent. Try again later.",
   "正在处理的请求太多，请稍后重试。": "Too many requests are in progress. Try again later.",
   "后端正在重启，请稍后重试。": "The backend is restarting. Try again later.",
+  "上传中断，请求没有发出。": "The upload was interrupted. Nothing was sent.",
+  "请检查网络后重试。": "Check your network and try again.",
   "后端磁盘空间不足，请求没有发出。": "The backend is out of disk space. Nothing was sent.",
   "请联系管理员。": "Contact your administrator.",
   "后端没有连上 New API，请求没有发出。": "The backend could not reach New API. Nothing was sent.",

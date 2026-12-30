@@ -58,8 +58,13 @@ impl Config {
         if filled("CHAT_IMAGE_RELAY").is_some() {
             warnings.push("CHAT_IMAGE_RELAY 不再使用，可以删除。对话和生图都由后端处理。");
         }
-        let upstream = match (address(&filled, "API_UPSTREAM")?, address(&filled, "RELAY_UPSTREAM")?) {
-            (Some(url), _) | (None, Some(url)) => Some(url),
+        // 旧版关掉中继时不检查 RELAY_UPSTREAM，填错了也能启动，升级后同样不能因此停住。
+        let legacy = address(&filled, "RELAY_UPSTREAM").unwrap_or_else(|_| {
+            warnings.push("RELAY_UPSTREAM 的格式不对，已忽略。请改用 API_UPSTREAM，填写完整的 HTTP(S) 地址。");
+            None
+        });
+        let upstream = match address(&filled, "API_UPSTREAM")?.or(legacy) {
+            Some(url) => Some(url),
             _ if origin(&site.api_base) != LOCAL => Some(site.api_base.clone()),
             _ => {
                 warnings.push("后端不知道 New API 的地址，聊天由浏览器直连。apiBase 是同源路径时，请用 API_UPSTREAM 填写容器能访问的地址。");
