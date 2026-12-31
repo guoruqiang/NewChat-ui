@@ -2,7 +2,7 @@
 
 ## 做了什么
 
-- 用 iPhone 模拟器、真实后端和模拟的 New API 走完主要流程，并分别独立复查了后端和浏览器两端的代码。查出的问题全部修复，每个都先写出会失败的用例，见下面三张表。
+- 用 iPhone 模拟器、真实后端和模拟的 New API 走完主要流程，并分别独立复查了后端和浏览器两端的代码。查出的问题全部修复，每个都先写出会失败的用例，见下面四张表。
 - 处理历次交接留下的问题，结果写在[开发文档](../DEV-v0.5.0.md#遗留问题)。
 - 补齐验收用例：开着与关页的逐项对照、自动接着做的三种反例、存档放慢、代理缓冲、连接占满时停止、上游重定向、定时请求与手工提问并发。
 - 更新部署指南、项目书、中英文说明和第三方许可证，版本号改为 0.5.0。
@@ -43,6 +43,13 @@
 | 没人打开的会话里有任务等着接着做，会一直挡住定时检查 | 最多推迟十分钟 |
 | 用普通 HTTP 地址打开时，只提示检查存储权限 | 改为提示使用 HTTPS |
 
+### 真实渠道
+
+| 问题 | 处理 |
+|---|---|
+| 上游自己画好图，放在 `image_generation_call` 里返回，页面没有读取，只显示一张坏图 | `responses.ts` 读取图片、进度和失败原因，去掉正文里打不开的占位。续答时只告诉模型已经画过，不发回图片。工作任务取回时一并合入 |
+| 模型不加代码块，直接给出整段 SVG 或网页代码，回答显示成空白 | `markdown-text.tsx` 按代码块显示，不渲染 |
+
 ## 拿了哪些现成的，自己写了哪些
 
 - 现成的：React 调度器本来就会优先使用 `setImmediate`，所以不需要改 React 或 assistant-ui。
@@ -59,12 +66,15 @@
 ## 没做完或有疑问的地方
 
 - 取回的回答合并进历史时，如果同一会话的另一条消息恰好在同几毫秒内写入，后写的可能盖掉前者。v0.4.0 的图片合并也是这样，没有实际遇到，也没有改。
+- `composer.spec.ts`「无原件备份的文字、扫描和图片可引用」在机器同时跑多组测试时失败过一次，少按到一次方向键。单独重跑 4 次、之后完整跑一遍都通过，没有改。
 - 另一个标签页被系统挂起时，本页会一直显示正在取回，可以点停止。
-- 真实模型、实体手机和真实反向代理未验证，见[验收报告](ACCEPTANCE-v0.5.0.md#未验证)。
+- 上游自己画的图没有生成参数，图片菜单里不能按原参数重画，可以用文字要求修改。
+- 用对话补全接口时，上游会丢掉自己画的图，本站收不到。
+- 实体手机和真实反向代理未验证，见[验收报告](ACCEPTANCE-v0.5.0.md#未验证)。
 
 ## 动了独占路径以外的哪些文件
 
-`src/main.tsx`（首行加载 `render-channel`）、`src/app/chat-state.tsx`（改用 `hideKeyboard`）、`src/features/schedule/runner.ts`、`src/components/assistant-ui/elements/task-recovery.tsx`。`src/lib/compat.ts`、`src/lib/api/tools.ts`、`src/runtime/tasks/{engine,scheduler,checkpoint,state,active}.ts`。都是修复上面的问题。
+`src/main.tsx`（首行加载 `render-channel`）、`src/app/chat-state.tsx`（改用 `hideKeyboard`）、`src/features/schedule/runner.ts`、`src/components/assistant-ui/elements/task-recovery.tsx`。`src/lib/compat.ts`、`src/lib/api/tools.ts`、`src/runtime/tasks/{engine,scheduler,checkpoint,state,active}.ts`。`src/lib/api/responses.ts`、`src/lib/reply-history.ts`、`src/components/assistant-ui/elements/markdown-text.tsx`。都是修复上面的问题。
 
 ## 怎么验证
 

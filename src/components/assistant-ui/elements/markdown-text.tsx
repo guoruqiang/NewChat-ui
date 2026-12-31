@@ -14,7 +14,7 @@ import {
   useIsMarkdownCodeBlock,
 } from "@assistant-ui/react-markdown"
 import remarkGfm from "remark-gfm"
-import { createContext, lazy, Suspense, useEffect, type FC, memo, useContext, useMemo, useState } from "react"
+import { createContext, lazy, Suspense, useEffect, type FC, memo, useCallback, useContext, useMemo, useState } from "react"
 import { useAuiState, type TextMessagePartProps } from "@assistant-ui/react"
 import { CheckIcon, CopyIcon, ImageIcon } from "lucide-react"
 
@@ -128,8 +128,20 @@ function useMathPlugins() {
   return hasMath ? plugins : undefined
 }
 
+// 模型有时不加代码块，直接给出整段 SVG 或网页代码。原始 HTML 不渲染，按代码显示，避免留下空白。
+function fenceMarkup(text: string) {
+  const start = /^<(svg|html|!doctype html)\b/im.exec(text)
+  if (!start || (text.slice(0, start.index).match(/^ {0,3}(?:`{3,}|~{3,})/gm)?.length ?? 0) % 2) return text
+  const svg = start[1].toLowerCase() === "svg"
+  const close = svg ? "</svg>" : "</html>"
+  const found = text.toLowerCase().indexOf(close, start.index)
+  const end = found < 0 ? text.length : found + close.length
+  return text.slice(0, start.index) + "\n~~~~" + (svg ? "svg" : "html") + "\n" + text.slice(start.index, end) + "\n~~~~\n" + text.slice(end)
+}
+
 const MarkdownTextImpl: FC<MarkdownTextProps> = ({ components, componentsByLanguage, imageOrigins, interactive: complete = false }) => {
   const math = useMathPlugins()
+  const preprocess = useCallback((text: string) => math ? math.preprocess(fenceMarkup(text)) : fenceMarkup(text), [math])
   const interactive = useAuiState(s => {
     const part = s.optional.part
     return complete && part?.type === "text" && /html-widget|(?:`{3,}|~{3,})\s*(?:python|javascript|js)\b/i.test(part.text)
@@ -151,7 +163,7 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({ components, componentsByLangu
       <MarkdownTextPrimitive
         remarkPlugins={math ? [remarkGfm, ...math.remarkPlugins] : [remarkGfm]}
         rehypePlugins={math?.rehypePlugins}
-        preprocess={math?.preprocess}
+        preprocess={preprocess}
         skipHtml
         className="aui-md min-w-0"
         components={markdownComponents}

@@ -66,6 +66,22 @@ test("原始脚本、事件属性和脚本链接不进入页面，外部图片�
   expect(marker).not.toHaveBeenCalled()
 })
 
+test("模型不加代码块直接给出 SVG 或网页代码时，按代码显示，不留空白", async () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">\n\n  <path d="M0 0"/>\n</svg>'
+  const page = "<!DOCTYPE html>\n<html><body>\n\n" + svg + "\n<p>正文</p></body></html>"
+  for (const [text, code] of [[svg, svg], ["画好了：\n\n" + svg + "\n\n要改颜色吗", svg], [page, page], [svg.slice(0, 80), svg.slice(0, 80)]]) {
+    const { container, unmount } = render(<Reply text={text} />)
+    await waitFor(() => expect(container.querySelector("pre")?.textContent?.trim()).toBe(code.trim()))
+    expect(container.querySelector("path[d='M0 0']")).toBeNull()
+    if (text.includes("要改")) expect(container.textContent).toMatch(/画好了：.*要改颜色吗/s)
+    unmount()
+  }
+  // 已经在代码块里的不动。
+  const { container } = render(<Reply text={"```xml\n" + svg + "\n```\n\n完"} />)
+  await waitFor(() => expect(container.querySelector("pre")?.textContent?.trim()).toBe(svg))
+  expect(container.textContent).not.toContain("```")
+})
+
 test("代码高亮保留缩进，未知语言回退为可复制的原文", async () => {
   const user = userEvent.setup()
   const { container } = render(

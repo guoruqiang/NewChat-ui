@@ -136,3 +136,61 @@ test("显式改用兼容接口后才使用聊天补全格式，保留停止与�
   })
   expect(fetchMock).toHaveBeenCalledTimes(1)
 })
+
+const drawnPng = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAIAAACDRijCAAAAI0lEQVR4nGNMmHSGgRqAiSqmMIwaRAwYDWzCYDSMCIPBF0YAPQAB3pMZjrIAAAAASUVORK5CYII="
+const hostedItem = { type: "image_generation_call", id: "exec-1", status: "completed", result: drawnPng, revised_prompt: "银杏叶" }
+const hostedFrames = [
+  { type: "response.output_item.added", output_index: 0, item: { ...hostedItem, status: "in_progress", result: null } },
+  { type: "response.image_generation_call.in_progress", output_index: 0, item_id: "exec-1" },
+  { type: "response.image_generation_call.generating", output_index: 0, item_id: "exec-1" },
+  { type: "response.image_generation_call.completed", output_index: 0, item_id: "exec-1" },
+  { type: "response.output_item.done", output_index: 0, item: hostedItem },
+]
+const says = (...parts: string[]) => parts.map(delta => ({ type: "response.output_text.delta", output_index: 1, delta }))
+async function replies(frames: object[], values: Partial<ChatRequest> = {}) {
+  const chunks = []
+  for await (const chunk of streamResponses({ ...question(), ...values }, async () => new Response(sse(frames)))) chunks.push(chunk)
+  return chunks
+}
+
+test("渠道自己画好的图只显示一次，去掉正文里打不开的占位", async () => {
+  const picture = [{ drawing: true }, { drawing: false, image: "data:image/png;base64," + drawnPng }]
+  const message = (text: string) => ({ type: "message", content: [{ type: "output_text", text }] })
+  expect(await replies([...hostedFrames, ...says("", "![银杏", "叶](atta", "chment)", "画好了!", "还要改吗"),
+    completed(hostedItem, message("![银杏叶](attachment)画好了!还要改吗"))]))
+    .toEqual([...picture, { text: "画好了" }, { text: "!还要改吗" }])
+  // 只有占位时，图片就是完整的回答。
+  for (const values of [{}, { requiredTools: ["image_generation"] as const }]) {
+    expect(await replies([...hostedFrames, ...says("![白底插画](generated image)"),
+      completed(hostedItem, message("![白底插画](generated image)"))], values)).toEqual(picture)
+  }
+  // 结尾没收全的内容照原样放出，网上的图片不去掉。
+  expect(await replies([...hostedFrames, ...says("看 ![图](https://example.test/a.png) 和", "![半"), completed(hostedItem)]))
+    .toEqual([...picture, { text: "看 ![图](https://example.test/a.png) 和" }, { text: "![半" }])
+  // 只在完成帧里给出图片。
+  expect(await replies([completed(hostedItem, message("![图](attachment)好了"))])).toEqual([picture[1], { text: "好了" }])
+  // 没有图片时不改正文。
+  expect(await replies([...says("![图](attachment)"), completed()])).toEqual([{ text: "![图](attachment)" }])
+})
+
+test("渠道自己画图失败时显示原因，图片损坏时说明", async () => {
+  const failed = { type: "image_generation_call", id: "exec-1", status: "failed", error: { code: "moderation", message: "内容不合规" } }
+  expect(await replies([hostedFrames[0], { type: "response.output_item.done", output_index: 0, item: failed }, ...says("没有画成"), completed(failed)]))
+    .toEqual([{ drawing: true }, { drawing: false, activity: "图像生成不可用：内容不合规" }, { text: "没有画成" }])
+  expect(await replies([completed({ ...hostedItem, result: "AAAA" }, final)]))
+    .toEqual([{ drawing: false, activity: "图像生成不可用：图像格式无效。" }, { text: "结果是 20" }])
+})
+
+test("画图后还要调用工具时，续答只说明已经画过，不发回图片", async () => {
+  const bodies: string[] = []
+  const post = async (body: object) => {
+    bodies.push(JSON.stringify(body))
+    return new Response(sse(bodies.length === 1 ? [...hostedFrames, completed(hostedItem, call)] : [completed(final)]))
+  }
+  const chunks = []
+  for await (const chunk of streamResponses(question(), post)) chunks.push(chunk)
+  expect(chunks).toMatchObject([{ drawing: true }, { drawing: false }, { activity: "计算器 · 20" }, { text: "结果是 20" }])
+  expect(JSON.parse(bodies[1]).input.slice(1)).toMatchObject([
+    { role: "assistant", content: "［已生成图片，用户已看到］" }, { type: "function_call" }, { type: "function_call_output" }])
+  expect(bodies[1]).not.toContain(drawnPng)
+})

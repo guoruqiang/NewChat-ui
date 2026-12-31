@@ -554,6 +554,11 @@ export function createToolRun(options: ChatRequest, postSearch?: Post, images?: 
       pending.delete("web_search")
       fallback = undefined
     },
+    /** 渠道自己画好了图。必用的画图即已完成，没有文字也算有回答。 */
+    drawn() {
+      hasImage = true
+      pending.delete("image_generation")
+    },
     get hasImage() { return hasImage },
     get tryingFallback() { return !!fallback },
     get pendingAfterSearch() { return requiredHosted && !pending.has("web_search") && (pending.size > 0 || options.task?.research === true) },

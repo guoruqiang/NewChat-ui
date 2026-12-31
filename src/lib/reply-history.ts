@@ -137,6 +137,9 @@ async function nextTask(session: Session, job: ReplyJob, outcome: Outcome, messa
     const known = sources.length
     mergeSources(sources, outcome, session)
     for (const link of sources.slice(known)) content.push({ type: "source", sourceType: "url", id: link.url, ...link })
+    // 渠道自己画的图只在这一轮的回答里，检查点可能已经存过同一张。
+    const images = new Set(content.map(p => p.type === "image" ? p.image : undefined))
+    for (const part of outcome.content.parts) if (part.type === "image" && !images.has(part.image)) content.push(part)
     status = outcome.error ? statusOf(outcome.error) : { type: "incomplete", reason: outcome.stopped ? "cancelled" : "other" }
     if (outcome.stopped) state.phase = "cancelled"
     if (!outcome.error && !outcome.tools && !outcome.stopped && concluded(state) &&

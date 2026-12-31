@@ -458,6 +458,35 @@ test("工作任务取回最终答复且条件都满足时标为完成", async ()
   expect(state.events.filter(e => e.kind === "end")).toHaveLength(1)
 })
 
+test("渠道自己画的图随回答取回，普通聊天和工作任务都只留一张", async () => {
+  const item = { type: "image_generation_call", id: "exec-1", status: "completed", result: png.split(",")[1] }
+  const reply = (call: Call) => {
+    call.res.writeHead(200, { "content-type": "text/event-stream" })
+    call.res.end(event({ type: "response.output_item.done", output_index: 0, item }) +
+      event({ type: "response.output_text.delta", delta: "![图](attachment)" }) + event({ type: "response.completed", response: { output: [item] } }))
+  }
+  await store()
+  backend.answer(reply)
+  await leave()
+  start(session)
+  await finished()
+  expect(await answer()).toMatchObject({ content: [{ type: "image", image: png }], status: { type: "complete" } })
+  stops.pop()!()
+  // 检查点里有没有这张图，结果都一样。
+  for (const saved of [[], [{ type: "image" as const, image: png }]]) {
+    await checkpoint({}, saved)
+    backend.answer(reply)
+    await leave(taskRequest())
+    start(session)
+    await finished()
+    const { message, state } = await task()
+    expect(message).toMatchObject({ status: { type: "complete" }, content: [{ name: "task" }, { type: "image", image: png }] })
+    expect(message.content).toHaveLength(2)
+    expect(state).toMatchObject({ phase: "completed" })
+    stops.pop()!()
+  }
+})
+
 test("步骤没做完或模型要求调用工具时保持中断，不再要求核对模型请求", async () => {
   for (const reply of [(call: Call) => say(call, ["先说结论"]), (call: Call) => callTool(call, "update_plan", {})]) {
     await checkpoint({ steps: [{ id: "s", title: "核对", phase: "interrupted" }], uncertain: ["model", "wait_agent", "run_code"] })

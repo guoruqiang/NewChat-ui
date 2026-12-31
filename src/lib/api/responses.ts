@@ -1,7 +1,7 @@
 import { parseUsage } from "@/features/usage/store"
 import { IncompleteResponse } from "./errors"
 import { ApiError, type ChatDelta, type ChatRequest } from "@/lib/types"
-import type { ImageEndpoints } from "./images"
+import { localImage, type ImageEndpoints } from "./images"
 import { apiError, emptyResultError, isAbortError, isCallFailure, isFailure, limitError, networkError, readJson, ReportedNetworkError, responseError, toolError, type FailureFields } from "./errors"
 import { sourceLink } from "./search"
 import { readEvents } from "./sse"
@@ -16,6 +16,8 @@ type Item = FailureFields & {
   call_id?: string
   content?: { text?: string; refusal?: string; annotations?: unknown[] }[]
   summary?: { text?: string }[]
+  /** 渠道自己画的图，base64。 */
+  result?: string | null
 }
 type Event = FailureFields & {
   type?: string
@@ -359,6 +361,50 @@ function trackSearch(tools: ReturnType<typeof createToolRun>) {
   return { isSearchEvent, defer, record, citations, confirmed, error, finish, evidence, replay, failed }
 }
 
+// 有的渠道自带画图。模型不调用本站的工具，直接返回图片，正文里只留一个打不开的占位。
+function trackImages(tools: ReturnType<typeof createToolRun>) {
+  const seen = new Set<string>()
+  let drawing = false
+  let held = ""
+
+  function* show(item?: Item): Generator<ChatDelta> {
+    if (item?.type !== "image_generation_call") return
+    const { result } = item
+    if (typeof result === "string" && result) {
+      if (seen.has(result)) return
+      seen.add(result)
+      drawing = false
+      try {
+        const image = localImage(result)
+        tools.drawn()
+        yield { drawing: false, image }
+      } catch (error) {
+        yield { drawing: false, activity: "图像生成不可用：" + (error as Error).message }
+      }
+    } else if (isCallFailure(item)) {
+      const activity = "图像生成不可用：" + (toolError(200, item).serverMessage ?? "渠道未返回图像。")
+      if (seen.has(activity)) return
+      seen.add(activity)
+      drawing = false
+      yield { drawing: false, activity }
+    } else if (!drawing && item.status !== "completed") {
+      drawing = true
+      yield { drawing: true }
+    }
+  }
+
+  // 占位可能分几段到达，没收全时先留着，到结尾再放出。
+  function text(delta: string, end = false) {
+    if (!seen.size) return delta
+    held = (held + delta).replace(/!\[[^\]\n]*\]\((?!https?:|data:)[^)\n]*\)/g, "")
+    const open = end ? -1 : held.search(/!(\[[^\]\n]*(\](\([^)\n]*)?)?)?$/)
+    const ready = open < 0 ? held : held.slice(0, open)
+    held = held.slice(ready.length)
+    return ready
+  }
+  return { show, text, get drawing() { return drawing } }
+}
+
 export async function* streamResponses(options: ChatRequest, post: Post, search?: Post, images?: ImageEndpoints,
   finishUsage?: () => Promise<void> | undefined): AsyncGenerator<ChatDelta> {
   const tools = createToolRun(options, search, images)
@@ -381,6 +427,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
     let searching = false
     let res: Response | undefined
     const searchRound = trackSearch(tools)
+    const pictures = trackImages(tools)
     const params = task ? await task.before(round, base.input, tools) : tools.parameters(round)
     const body = { ...base, input: tools.replay(base.input), ...params }
     const offeredSearch = "tools" in body && Array.isArray(body.tools) && body.tools.some(tool => tool.type === "web_search")
@@ -439,8 +486,9 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
         }
         if (typeof event.delta === "string" && event.delta) {
           if (type === "response.output_text.delta" || type === "response.refusal.delta") {
-            text += event.delta
-            yield { text: event.delta }
+            const ready = pictures.text(event.delta)
+            text += ready
+            if (ready) yield { text: ready }
           }
           if (type === "response.reasoning_summary_text.delta" || type === "response.reasoning_text.delta") {
             reasoning = true
@@ -452,6 +500,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
         if (event.item?.type === "message") {
           for (const part of messageParts(event.item)) yield* searchRound.citations(part.annotations)
         }
+        if (event.type?.startsWith("response.output_item.")) yield* pictures.show(event.item)
         if (hosted && !searching && !text) {
           searching = true
           yield { searching: "网页" }
@@ -469,6 +518,11 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
             throw error ?? new ApiError("server", "对话响应格式有误。", res.status)
           }
           output = collected.finish(final)
+          for (const item of output) yield* pictures.show(item)
+          const rest = pictures.text("", true)
+          text += rest
+          if (rest) yield { text: rest }
+          if (pictures.drawing) yield { drawing: false }
           break
         }
       }
@@ -520,8 +574,9 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
       }
       if (item.type !== "message") continue
       for (const part of messageParts(item)) {
-        const content = part.text || part.refusal
-        if (missingText && typeof content === "string" && content) {
+        const raw = part.text || part.refusal
+        const content = typeof raw === "string" && pictures.text(raw, true)
+        if (missingText && content) {
           // 开头的空白可能已随分片发出，不能借此跳过只在完成消息中出现的正文。
           const remaining = text && answer === text && content.startsWith(text) ? content.slice(text.length) : content
           if (remaining) {
@@ -561,6 +616,8 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
         if (item.type === "function_call") base.input.push(replayCall(call))
         else if (!searchRound.failed(id, index)) base.input.push(call)
       } else if (item.type === "message" && !resume || item.type === "reasoning") base.input.push(item)
+      // 图片很大，不发回去。只让模型知道已经画过，避免接着做时又画一张。
+      else if (item.type === "image_generation_call" && item.result) base.input.push({ role: "assistant", content: "［已生成图片，用户已看到］" })
     }
     if (resume && hasAnswer) base.input.push(searchRound.replay(answer))
     for (const result of results) base.input.push({ type: "function_call_output", ...result })
