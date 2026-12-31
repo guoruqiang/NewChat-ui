@@ -6,6 +6,7 @@ import {
 } from "@assistant-ui/react"
 import { useT } from "@/i18n"
 import { useTaskMode, useTools } from "@/lib/chat-options"
+import { useCompact, useContextUsage } from "@/components/layout/use-context-check"
 import { getAccountId } from "@/lib/api/session"
 import { useProjects } from "@/lib/projects"
 import { addLibraryFile } from "@/features/attachments/adapter"
@@ -109,6 +110,8 @@ export default function ComposerTriggers({ composing, mention, loading, onLoadin
   }, [account, mention, projects, locked])
 
   const pages = useContext(PageContext)
+  const compact = useCompact()
+  const usage = useContextUsage()
   const commands: Unstable_SlashCommand[] = []
   if (canToggleCode) commands.push({ id: "code", description: t("编程"), execute: toggleCode })
   if (review && selected === "code" && !running) commands.push({ id: "review", description: t("审查改动"), execute: review })
@@ -116,6 +119,7 @@ export default function ComposerTriggers({ composing, mention, loading, onLoadin
   if (enabled.image_generation) commands.push({ id: "image", description: t("创建图像"), execute: () => choose("image_generation") })
   if (canResearch) commands.push({ id: "research", description: t("深度研究") + " · " + t(searchLabel), execute: toggleResearch })
   if (pages && !locked) commands.push({ id: "page", description: t("添加到页面"), execute: () => pages.open("") })
+  if (compact.ready()) commands.push({ id: "compact", description: t("压缩对话 · 已用 {percent}%", { percent: Math.round(usage.used / usage.limit * 100) }), execute: compact.start })
   const { adapter, action } = unstable_useSlashCommandAdapter({ commands, removeOnExecute: true })
 
   const items: TriggerItem[] = []

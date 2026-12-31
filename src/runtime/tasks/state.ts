@@ -35,6 +35,10 @@ export type TaskEvent = {
 }
 export type TaskInput = {
   reviewDiff?: boolean
+  /** 本轮采用的摘要和压缩说明。 */
+  compact?: import("../context").Compact; notice?: string
+  /** 历史超过这个字符数时压缩较早的步骤。 */
+  contextLimit?: number
   folder?: import("@/features/workspace-folder/folder").Folder
   preset?: Preset
   target?: ArtifactRef

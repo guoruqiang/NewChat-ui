@@ -39,7 +39,7 @@ import {
 import { Suspense, useContext, useRef, useState, useSyncExternalStore, type FC, type ReactNode } from "react"
 import { lazyPart } from "@/lib/lazy"
 import { ContextConfirm } from "@/components/layout/context-confirm"
-import { useContextCheck } from "@/components/layout/use-context-check"
+import { useCompact, useContextCheck } from "@/components/layout/use-context-check"
 import { ChatError, LoginExpired } from "@/components/layout/chat-error"
 import { useLogin } from "@/components/layout/login-context"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
@@ -174,6 +174,7 @@ function Composer({ signedIn, workspace, children }: { signedIn: boolean; worksp
   const aui = useAui()
   const check = useContextCheck("send")
   const enqueue = useContextCheck("queue")
+  const compact = useCompact()
   const [primary] = useSendWhileRunning()
   const history = unstable_useComposerInputHistory()
   const alternate = useRef(false)
@@ -195,6 +196,13 @@ function Composer({ signedIn, workspace, children }: { signedIn: boolean; worksp
   // 回车走表单，发送按钮直接调用 composer。原样重发失败的提问时，复用原消息与附件。
   function beforeSend(event: React.SyntheticEvent) {
     if (deferSubmit(event)) return
+    // 命令菜单按需加载。没等它出现就回车时，也不能把命令当成提问发出去。
+    if (signedIn && aui.composer.getState().text.trim() === "/compact") {
+      event.preventDefault()
+      if (!modelReady || !compact.ready()) return
+      aui.composer.setText("")
+      return compact.start()
+    }
     if (task) {
       event.preventDefault()
       if (task.ended) return
@@ -490,14 +498,16 @@ function ReplyStatus() {
   </p>
 }
 
-const AssistantMessage: FC<{ memory: boolean }> = ({ memory }) => (
-  <MessagePrimitive.Root data-role="assistant" className="relative mx-auto flex w-full max-w-3xl flex-col">
+const AssistantMessage: FC<{ memory: boolean }> = ({ memory }) => {
+  // 压缩记录只有一行说明，没有可复制或重新生成的内容。
+  const compact = useAuiState(s => s.message.metadata.custom.mode === "compact")
+  return <MessagePrimitive.Root data-role="assistant" className="relative mx-auto flex w-full max-w-3xl flex-col">
     <div className="min-w-0 wrap-anywhere text-[#0d0d0d] dark:text-[#ececec]">
       <AssistantParts />
       <ReplyStatus />
       <ChatError />
     </div>
-    <div className="-ml-2 flex items-center pt-1">
+    {!compact && <div className="-ml-2 flex items-center pt-1">
       <ActionBarPrimitive.Root hideWhenRunning className="flex items-center">
         <CopyButton />
         <AuiIf condition={(s) => s.thread.capabilities.speech}>
@@ -507,11 +517,11 @@ const AssistantMessage: FC<{ memory: boolean }> = ({ memory }) => (
         <AssistantMore />
       </ActionBarPrimitive.Root>
       <BranchPicker className="ml-1" />
-    </div>
-    {memory && <Suspense><MemoryNotice /></Suspense>}
+    </div>}
+    {memory && !compact && <Suspense><MemoryNotice /></Suspense>}
     <Suggested />
   </MessagePrimitive.Root>
-)
+}
 
 function Suggested() {
   const metadata = useAuiState(s => s.message.metadata)

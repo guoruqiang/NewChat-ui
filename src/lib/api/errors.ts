@@ -34,10 +34,11 @@ export function serverDetail({ status, serverMessage }: ApiError) {
   return [status && "HTTP " + status, serverMessage && redactApiKey(serverMessage)].filter(Boolean).join(" ");
 }
 
-const contextMessage = "Your input exceeds the context window of this model. Please adjust your input and try again.";
+// 只认各接口固定的英文说明：OpenAI 的 Responses 和对话补全、New API 的内容审核。
+const contextMessage = /Your input exceeds the context window of this model\.|This model's maximum context length is \d|The request is too long for content moderation/;
 function limitKind(code: string, message?: string) {
   if (code === "insufficient_user_quota" || code === "pre_consume_token_quota_failed") return "quota";
-  if (code === "context_length_exceeded" || message?.includes(contextMessage)) return "context";
+  if (code === "context_length_exceeded" || message && contextMessage.test(message)) return "context";
 }
 
 // 保留 <temperature> 等参数占位符。网页标签、闭合标签和包含属性的标签不能作为错误说明。

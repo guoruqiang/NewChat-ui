@@ -9,7 +9,7 @@ import { getSession } from "@/lib/api/session"
 import { featureEnabled, getImageModel, getImageOptions, modelEffort, requiredTools, runMode, taskMode, toolOptions, useImageMode, useCurrentModel, useEffort, useFeature, useMemories, useTaskMode } from "@/lib/chat-options"
 import { modelCatalog } from "@/lib/model-catalog"
 import { readProjects, useProjects, type Project } from "@/lib/projects"
-import { contextCharacters, contextHistory, contextSettings, draftMessage, queuedQuestions, rememberContext, sameDraft } from "@/runtime/context"
+import { compactPlan, contextCharacters, contextEstimate, contextHistory, contextSettings, draftMessage, latestCompact, queuedQuestions, rememberContext, sameDraft } from "@/runtime/context"
 import type { TaskState } from "@/runtime/tasks/state"
 
 export type ContextNotice = { count: number; limit: number; send(): void }
@@ -35,8 +35,26 @@ export function useContextUsage(instructions?: string) {
   return { used: contextCharacters(history, instructions), limit }
 }
 
+/** 手动压缩当前对话。没有可压缩的内容或正在生成时不能开始。 */
+export function useCompact() {
+  const aui = useAui()
+  const { selected, research } = useTaskMode()
+  const image = useImageMode()
+  const from = research || image.active ? "work" : selected
+  const limit = useCurrentModel()?.contextLimit ?? defaultContextLimit
+  function ready() {
+    const { messages, isRunning, isDisabled } = aui.thread.getState()
+    return !isRunning && !isDisabled && !!compactPlan(messages, limit, from)
+  }
+  function start() {
+    const parentId = aui.thread.getState().messages.at(-1)?.id
+    if (parentId && ready()) aui.thread.startRun({ parentId, runConfig: { custom: { mode: "compact", from } } })
+  }
+  return { ready, start }
+}
+
 // 在 assistant-ui 清空输入框、追加消息或切换分支之前检查。取消时无需回滚历史或附件。
-export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "retry" | "recent") {
+export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "retry" | "recent" | "compact") {
   const aui = useAui()
   const notify = useContext(ConfirmContext)
   const { effort, temporary } = useEffort()
@@ -63,10 +81,14 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
     const target = queue ? undefined : action !== "send" ? aui.message.getState() : restored && capabilities.reload ? last : undefined
     if (target && isPartialRevision(messages, target.index)) return
     const reload = target?.role === "assistant" ? target : undefined
+    if (reload?.metadata.custom.mode === "compact") {
+      const { mode, from } = reload.metadata.custom
+      return aui.thread.message({ id: reload.id }).reload({ runConfig: { custom: { mode, from } } })
+    }
     if (!direct && !(reload ? capabilities.reload : draft.canSend)) return
     // 输入框原样发送只借用原问题和附件，按当前可见的选择运行。
     const previous = action === "send" ? undefined : reload ?? (target && messages[target.index + 1])
-    const original = previous?.role === "assistant" ? previous.metadata.custom : undefined
+    const original = previous?.role === "assistant" && previous.metadata.custom.mode !== "compact" ? previous.metadata.custom : undefined
     const level = modelEffort(info, typeof original?.effort === "string" ? original.effort : effort)
     const code = (action === "send" || queue) && (output ? output.file && info?.tools !== false : draft.runConfig.custom?.code === true) && taskMode("code")
     const requested = code || (original?.mode
@@ -127,15 +149,18 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
     const recentOnly = action === "recent"
     const settings = contextSettings(recentOnly)
     const limit = info?.contextLimit ?? defaultContextLimit
-    const count = contextCharacters(contextHistory(history, settings, project, selected, memories), folder?.instructions)
+    // 压缩较早的对话后能放下就直接发送，由运行时先压缩。
+    const { count, rest } = contextEstimate(history, limit, settings, project, selected, memories,
+      { compact: latestCompact(history, original?.compact), instructions: folder?.instructions, keepAll: recentOnly })
 
-    const send = () => {
+    const send = (keepAll = recentOnly) => {
       if (!current()) return
       // 编辑器会继承主输入框的配置。编辑、重试和重新生成都不能拿走新草稿的必用工具。
       const source = action === "send" ? draft.runConfig.custom : reload?.metadata.custom
       const custom = direct ? {} : reload || action === "edit"
         ? { recentOnly, requiredTools: requiredTools(source) } : draft.runConfig.custom
-      const runConfig = { custom: { ...custom, ...image, preset, mode: selected, effort: level?.id } }
+      const runConfig = { custom: { ...custom, ...image, preset, mode: selected, effort: level?.id,
+        compact: action === "compact" || original?.compact, keepAll } }
       rememberContext(runConfig, { settings, project, model, folder, queued: queue ? { question, limit } : undefined })
       if (direct) {
         const { content, metadata, attachments } = direct
@@ -155,10 +180,10 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
         else composer.send()
       }
     }
-    if (count <= limit) send()
+    if (action === "compact" || rest <= limit) send()
     else notify({
       count, limit,
-      send,
+      send: () => send(true),
     })
   }
 }

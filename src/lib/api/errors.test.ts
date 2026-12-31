@@ -28,6 +28,9 @@ test("P5 原文或错误码能识别上下文超限，普通消息和重复请�
   expect(apiError({ code: "context_length_exceeded" }, 200).kind).toBe("context");
   expect(apiError({ code: "duplicate_request_blocked", message: "重复请求" }, 400).kind).toBe("server");
   expect(apiError({ error: { message: "unknown context" } }, 500).kind).toBe("server");
+  for (const detail of ["The request is too long for content moderation (code: moderation.too_long)",
+    "This model's maximum context length is 131072 tokens. However, you requested 150000 tokens."])
+    expect(apiError({ error: { code: "request_rejected", message: detail } }, 400)).toMatchObject({ kind: "context", serverMessage: detail });
 });
 
 test.each(["200", 200, "ok", "info", "success"])("限额说明附带代码 %j 时保留实际拒绝，排除成功或用量文字", code => {

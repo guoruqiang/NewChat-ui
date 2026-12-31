@@ -272,7 +272,7 @@ test.describe("站点关闭页面和定时检查", () => {
     await expect(page.getByRole("menuitem", { name: "添加到页面" })).toHaveCount(0)
     await page.keyboard.press("Escape")
     await input(page).fill("/")
-    await expect(page.getByRole("option")).toHaveCount(4)
+    await expect(page.getByRole("option")).toHaveCount(5)
     await expect(page.getByRole("option", { name: /page/ })).toHaveCount(0)
     await page.keyboard.press("Escape")
     await (await openComposerMenu(page)).getByRole("menuitem", { name: "对话设置" }).click()

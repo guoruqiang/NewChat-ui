@@ -12,7 +12,7 @@ import { agentTools, delegation, taskCallPart } from "./agent-tools"
 import { Scheduler } from "./scheduler"
 import { Checkpoint } from "./checkpoint"
 import { isFileTool, TaskFiles } from "./files"
-import { holdTask, recoveryPrompt, restoreState, scopeError, scopeOf } from "./recovery"
+import { compactPrompt, holdTask, recoveryPrompt, restoreState, scopeError, scopeOf } from "./recovery"
 import { register } from "./active"
 import { runCode, executeCode } from "./run-code"
 import { askUser, Interaction, questionScopes } from "./interaction"
@@ -24,6 +24,8 @@ import {
   type Phase, type TaskEvent, type TaskInput, type TaskState,
 } from "./state"
 import { anySignal } from "@/lib/compat"
+import { summarize, transcript, wireSize } from "../compact"
+import { summaryText } from "../context"
 
 // 到达时限时，正在生成的一轮留在后端，之后照常取回，由用户决定是否继续。
 const timeUp = () => Object.assign(budgetError(), { detach: true })
@@ -46,6 +48,7 @@ export class Task {
     this.agents = input.preset !== "image" && !input.revision && featureEnabled("agents")
     this.state = input.recovery ? restoreState(initialState(input), input.recovery) : initialState(input)
     if (input.recovery) this.extra.push(...input.recovery.content.filter(p => p.type === "image" || p.type === "source"))
+    if (input.notice) this.extra.push({ type: "data", name: "activity", data: input.notice })
     this.changed = changed
     this.signal = anySignal([input.request.signal, this.controller.signal])
     this.scheduler = new Scheduler(input, this.state, {
@@ -115,7 +118,7 @@ export class Task {
       ...this.state.calls.map(call => taskCallPart(call, this.state.agents)), ...this.extra,
     ]
     if (this.answer) content.push({ type: "text", text: clean(this.answer, this.input.session) })
-    const metadata = { custom: { mode: this.state.mode, preset: this.state.preset, imageTarget: this.state.targetId, imageModel: this.state.imageModel, imageOptions: this.state.imageOptions, effort: this.state.effort } }
+    const metadata = { custom: { mode: this.state.mode, preset: this.state.preset, imageTarget: this.state.targetId, imageModel: this.state.imageModel, imageOptions: this.state.imageOptions, effort: this.state.effort, compact: this.input.compact } }
     return this.state.phase === "cancelled"
       ? { content, metadata, status: { type: "incomplete", reason: "cancelled" } } : { content, metadata }
   }
@@ -158,6 +161,9 @@ export class Task {
       state.calls.some(c => c.name === "web_run" && c.phase === "completed") || state.agents.some(a => a.sources.length)
     let restricted: ReadonlySet<string> | undefined
     let retained: object[] | undefined
+    // 与 request.messages 逐条对应。裁剪和压缩会改变消息位置，按首轮的原对象辨认。
+    let original: object[] | undefined
+    let compactable = true
     const agents = this.agents ? agentTools : []
     const driver = new Driver(state, session, options, {
       get declarations() {
@@ -178,6 +184,7 @@ export class Task {
         this.event({ kind, callId: call.id, stepId: call.stepId })
       },
       openRound: (wire, priorScope) => {
+        original ??= wire.slice(1, request.messages.length + 1)
         // store:false 会逐轮重发历史。当范围缩到附件时，舍弃可能含项目原文的回放和旧工具结果。
         // 对两种协议都保留其已编码的本轮问题、用户助手设置、最近限制和确实完成的调用编号。
         // 撤销后可按原范围重新读取资料。再次限定时重新清理此后读入的内容。
@@ -192,10 +199,10 @@ export class Task {
         if (narrowed && (externalSources() || state.calls.some(c => c.name === "run_code"))) {
           // 第一次裁剪后消息位置已改变。再次限定时仍保留原先的设置与本轮问题。
           if (!retained) {
-            const current = wire[request.messages.length]
+            const current = original.at(-1)
             if (!current || request.messages.at(-1)?.role !== "user") throw new ApiError("server", scopeError)
             retained = request.messages.flatMap((m, i) =>
-              m.role === "system" && !(i === 0 && m.content === project?.instructions) ? [wire[i + 1]] : [])
+              m.role === "system" && !(i === 0 && m.content === project?.instructions) ? [original![i]] : [])
             retained.push(current)
           }
           const constraints = state.events.filter(e => e.kind === "supplement" || e.kind === "lift" || e.kind === "answer").map(e => e.text)
@@ -211,6 +218,26 @@ export class Task {
         if (this.answer) this.event({ kind: "note", text: clean(this.answer, session) })
         this.answer = ""
         this.event({ kind: "request" })
+      },
+      // 多轮工具结果会越积越多。设置、项目资料和本轮问题保留原文，其余换成摘要。
+      compact: async wire => {
+        const limit = this.input.contextLimit
+        if (!limit || !compactable || wireSize(wire) <= limit) return
+        const files = project && !project.review && project.files.length ? request.messages.findIndex(m => m.role !== "system") : -1
+        const kept = wire.filter((item, i) => !i || "role" in item && item.role === "system" ||
+          item === original?.at(-1) || files >= 0 && item === original?.[files])
+        const older = wire.filter(item => !kept.includes(item))
+        if (wireSize(older) < limit / 4) return
+        try {
+          const text = await summarize({ session, model: state.model, protocol: state.protocol, signal: this.signal,
+            threadId: this.input.temporary ? undefined : state.threadId }, transcript([original!.at(-1)!, ...older]))
+          wire.splice(0, wire.length, ...kept, { role: "user", content: summaryText(text) + "\n\n" + compactPrompt(state, restricted) })
+          this.event({ kind: "note", text: "历史较长，已压缩较早的步骤。" })
+        } catch (error) {
+          if (this.signal.aborted || error instanceof ApiError && error.kind === "auth") throw error
+          compactable = false
+          this.event({ kind: "note", text: "压缩没有成功，已按原文继续。" + publicError(error, session) })
+        }
       },
       review: async () => {
         await this.check()

@@ -14,6 +14,8 @@ type Hooks = {
   report(delta: ChatDelta): void
   changed(call?: Invocation): void
   openRound(input: object[], priorScope?: ReadonlySet<string>): void
+  /** 历史过长时原地换成摘要。 */
+  compact?(input: object[]): Promise<void>
   review(): Promise<boolean>
   instructions(): string[]
   allowed(name: string, priorScope?: ReadonlySet<string>): boolean
@@ -120,6 +122,8 @@ export class Driver implements TaskDriver {
     if (!this.child) this.state.finalRound = this.final
     this.updateScope()
     this.hooks.openRound(input, this.priorScope)
+    await this.hooks.compact?.(input)
+    this.signal.throwIfAborted()
     const additions = this.hooks.instructions()
     tools.blockSearch(!this.hooks.allowed("web_run"))
     if (this.final) additions.push("已接近任务上限。停止工具调用，汇总已核实的结果，逐项说明未完成内容。")

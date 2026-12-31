@@ -69,7 +69,7 @@ for (const width of [1280, 390]) {
     await start(page)
     const editor = await edit(page)
     const limit = editor.getByRole("spinbutton", { name: "上下文上限（字符）" })
-    await expect(limit).toHaveValue("120000")
+    await expect(limit).toHaveValue("200000")
     await limit.fill("0")
     await page.getByRole("button", { name: "保存模型" }).click()
     await expect(editor).toBeVisible()

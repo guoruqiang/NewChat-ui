@@ -47,6 +47,7 @@ function useTaskQueue(model: ChatModelAdapter, adapters: LocalRuntimeOptions["ad
   // runStart 只通知已开始；适配器收到本轮 runConfig，包含定时检查指定的模型。
   const adapter = useMemo<ChatModelAdapter>(() => ({
     run(options) {
+      if (options.runConfig.custom?.mode === "compact") return model.run(options)
       const selected = modelForRun(options)
       suggestion?.start(selected)
       const session = authStore.getSession()

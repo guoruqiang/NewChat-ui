@@ -165,7 +165,8 @@ export function ChatState({ thread, onExpired, account, temporary, viewingPage, 
         return
       }
       if (previous?.threadId !== threadId || previous.messageId !== last.id ||
-          last.status.type !== "incomplete" || last.status.reason !== "error" || collected === last.id) return
+          last.status.type !== "incomplete" || last.status.reason !== "error" || collected === last.id ||
+          last.metadata.custom.mode === "compact") return
       if (last.content.some(p => p.type === "data" && p.name === "task" &&
           (p.data as { phase?: string })?.phase === "interrupted")) return
       const text = userText(messages)

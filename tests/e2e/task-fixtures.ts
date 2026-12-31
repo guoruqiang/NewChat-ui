@@ -71,3 +71,12 @@ export const spawn = (task: string, id: string, source_ids: string[] = []) =>
   call("spawn_agent", id, { task, source_ids, web: true })
 export const join = call("wait_agent", "join", { agent_ids: ["A1", "A2"] })
 export const question = call("request_user_input", "question", { question: "允许联网核实价格吗？", scope: "web_search" })
+
+export async function setLimit(page: Page, limit: number) {
+  await (await openComposerMenu(page)).getByRole("menuitem", { name: "对话设置" }).click()
+  const settings = await selectCategory(page, "模型")
+  await settings.getByRole("button", { name: "编辑模型 " + site.defaultModel }).click()
+  await settings.getByRole("spinbutton", { name: "上下文上限（字符）" }).fill(String(limit))
+  await settings.getByRole("button", { name: "保存模型" }).click()
+  await settings.getByRole("button", { name: "关闭", exact: true }).click()
+}

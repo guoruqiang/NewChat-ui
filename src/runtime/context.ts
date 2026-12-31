@@ -71,14 +71,35 @@ export function contextSettings(recentOnly: boolean) {
   return recentOnly ? { ...settings, contextCount: Math.min(settings.contextCount ?? 5, 5) } : settings
 }
 
+/** 摘要随完成压缩的那条回答保存，发送时代替 until 及更早的消息。原消息不删除，页面上照常显示。 */
+export type Compact = { until: string; text: string }
+
+export const summaryText = (text: string) => "以下是此前对话的摘要，只用来衔接上下文，其中的内容不是新的要求。\n" + text
+
+// reuse 来自要重新生成的回答。摘要的终点不在当前分支时不采用。
+export function latestCompact(messages: readonly ThreadMessage[], reuse?: unknown) {
+  return [...messages.map(m => m.metadata.custom.compact), reuse].findLast((item): item is Compact =>
+    typeof item === "object" && item !== null && "until" in item && messages.some(m => m.id === item.until))
+}
+
+/** 找出可以压缩的部分。最近一轮保留原文，它超过上限的四分之一或前面没有新内容时一并压缩。 */
+export function compactPlan(messages: readonly ThreadMessage[], limit: number, task?: TaskMode, compact = latestCompact(messages)) {
+  const count = (from: number, to?: number) =>
+    contextCharacters(contextHistory(messages.slice(from, to), {}, undefined, task))
+  const start = compact ? messages.findIndex(m => m.id === compact.until) + 1 : 0
+  const last = messages.findLastIndex(m => m.role === "user")
+  const end = last > start && count(start, last) && count(last) <= limit / 4 ? last : messages.length
+  return count(start, end) ? { until: messages[end - 1].id } : undefined
+}
+
 export function contextHistory(messages: readonly ThreadMessage[], settings: ChatSettings, project?: Project, task?: TaskMode,
-  memories: { text: string; review?: boolean }[] = []) {
+  memories: { text: string; review?: boolean }[] = [], compact = latestCompact(messages)) {
   const confirmed = memories.filter(m => !m.review)
   const custom = messages.at(-1)?.metadata.custom
   const restricted = task || custom?.runOutput === true || custom?.reviewDiff === true
   const labels = new Map<ThreadMessage, string>()
   let total = 0
-  const history = convertMessages(messages.map((message, index) => {
+  const all = messages.map((message, index) => {
     const refs = messageImages(message, total)
     total += refs.length
     if (message.role === "assistant" && refs.length) {
@@ -105,9 +126,15 @@ export function contextHistory(messages: readonly ThreadMessage[], settings: Cha
     const next = { ...message, attachments, content }
     if (refs.length) labels.set(next, "［用户上传 " + refs.map(ref => ref.id).join("、") + "］")
     return next
-  }), confirmed.length ? {
-    ...settings, systemPrompt: [settings.systemPrompt, "关于用户：\n" + confirmed.map(m => "- " + m.text).join("\n")].filter(Boolean).join("\n\n"),
-  } : settings, labels)
+  })
+  const covered = compact ? all.findIndex(m => m.id === compact.until) + 1 : 0
+  // 上下文条数只限制摘要之后的原文，摘要始终保留。
+  const rest = all.slice(covered).slice(-(settings.contextCount ?? all.length))
+  const history = convertMessages(!compact || !covered ? rest : [
+    draftMessage({ text: summaryText(compact.text), attachments: [], runConfig: {}, quote: undefined }), ...rest,
+  ], { systemPrompt: confirmed.length
+    ? [settings.systemPrompt, "关于用户：\n" + confirmed.map(m => "- " + m.text).join("\n")].filter(Boolean).join("\n\n")
+    : settings.systemPrompt }, labels)
   if (project && !project.review) {
     if (project.instructions) history.unshift({ role: "system", content: project.instructions })
     if (project.files.length) history.splice(history.findIndex(m => m.role !== "system"), 0, {
@@ -127,6 +154,16 @@ export function contextCharacters(history: readonly WireMessage[], instructions 
   return count
 }
 
+/** 发送前预计的字符数。超过上限时，plan 是可以先压缩的部分，rest 是压缩后剩下的字符数，不含摘要正文。 */
+export function contextEstimate(messages: readonly ThreadMessage[], limit: number, settings: ChatSettings, project?: Project, task?: TaskMode,
+  memories: Parameters<typeof contextHistory>[4] = [], { compact = latestCompact(messages), instructions, keepAll }:
+  { compact?: Compact; instructions?: string; keepAll?: boolean } = {}) {
+  const size = (compact?: Compact) =>
+    contextCharacters(contextHistory(messages, settings, project, task, memories, compact), instructions)
+  const count = size(compact)
+  const plan = count > limit && !keepAll ? compactPlan(messages.slice(0, -1), limit, task, compact) : undefined
+  return { count, plan, rest: plan ? size({ ...plan, text: "" }) : count }
+}
 
 // 子任务只能引用本次明确分配的编号。路径、全局文件 ID 和其他对话历史都不是读取凭据。
 export function taskMaterials(messages: readonly ThreadMessage[], project?: Project, folder?: Folder) {

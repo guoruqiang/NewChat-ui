@@ -21,12 +21,13 @@ function load(key: string): CatalogModel[] {
   try {
     const models = JSON.parse(localStorage.getItem(key) ?? "null")
     if (Array.isArray(models) && models.every(validModel) && new Set(models.map(item => item.id)).size === models.length) {
-      // 旧缓存可能使用小写厂商名、渠道名或旧的图片默认值。保留用户逐项编辑过的厂商和能力。
+      // 旧缓存可能使用小写厂商名、渠道名、旧的图片默认值或上下文上限。保留用户逐项编辑过的厂商和能力。
       return (models as CatalogModel[]).map(model => ({
         ...model,
         ...modelParameters(model),
         vendor: model.edited || model.manual ? model.vendor : getModelInfo(model.id).vendor,
         vision: model.edited || model.manual ? model.vision : getModelInfo(model.id).vision,
+        ...!model.edited && !model.manual && { contextLimit: getModelInfo(model.id).contextLimit },
       }))
     }
   } catch { /* 缓存损坏或浏览器不允许读取时重新获取 */ }

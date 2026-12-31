@@ -4,7 +4,7 @@ import { historyErrors, onHistoryRemoval, saveReplyDraft, type ReplyDraftRecord 
 export type DraftTarget = { account: string; threadId: string; parentId: string; messageId: string }
 
 // 生成中、绘图中和搜索中的状态只在运行时有意义，不写进历史。
-const transient = new Set(["drawing", "searching"])
+const transient = new Set(["drawing", "searching", "compacting"])
 export const draftNotice = "回复未完成，已保留收到的内容。"
 export const lasting = (content: readonly ThreadAssistantMessagePart[]) =>
   content.filter(part => !(part.type === "data" && transient.has(part.name)))

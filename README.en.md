@@ -14,6 +14,7 @@ A web chat client for [New API](https://github.com/QuantumNous/new-api). Chats s
 - **Code**: write new code, or attach files and review changes one by one. Run Python and JavaScript in the browser.
 - **Organize**: projects, library, pages, full-text search, pinning, memory, and temporary chats.
 - **Sign in**: OAuth, a New API chat preset, or an API key.
+- **Long chats**: near the model's limit, earlier messages are compacted into a summary automatically. You can also type `/compact`. The original messages stay in place.
 - **Close the page safely**: the backend finishes receiving the current turn. Come back within an hour and it is filled in, without sending the request again.
 - Works on mobile, in dark mode, in Simplified Chinese and English. Interrupted replies keep the text already received.
 

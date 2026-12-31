@@ -19,10 +19,10 @@ import { readProjects } from "@/lib/projects"
 import { supportsImages } from "@/features/attachments/models"
 import { apiClient } from "@/lib/api/client"
 import { apiError, emptyResultError, isAbortError, isCallFailure, readJson, serverDetail } from "@/lib/api/errors"
-import { ApiError, type ChatRequest, type Session } from "@/lib/types"
+import { ApiError, type ChatRequest, type Session, type TaskMode } from "@/lib/types"
 import { rememberPreview } from "@/lib/api/image-preview"
 import type { TaskState } from "./tasks/state"
-import { contextHistory, contextSettings, reviewPrompt, takeContext } from "./context"
+import { compactPlan, contextEstimate, contextHistory, contextSettings, latestCompact, reviewPrompt, takeContext, type Compact } from "./context"
 import { ReplyContent } from "./reply-content"
 import { ReplyDraft } from "./reply-draft"
 
@@ -40,6 +40,8 @@ function recentText(messages: readonly ThreadMessage[], count = messages.length)
   }
   return input
 }
+
+const compactedNotice = "已压缩此前的对话，之后的回答以摘要为准。"
 
 export function modelForRun({ runConfig, context }: Pick<Parameters<ChatModelAdapter["run"]>[0], "runConfig" | "context">) {
   return runConfig.custom?.scheduled && typeof runConfig.custom.model === "string"
@@ -62,7 +64,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
     if (threadId) report(session.accountId, threadId, "running")
     const selected = session && modelCatalog(session).snapshot().models.find(m => m.id === model)
     const enabled = toolOptions(selected ?? undefined)
-    const { reasoningEfforts, sendTemperature } = modelParameters(selected ?? undefined)
+    const { contextLimit, reasoningEfforts, sendTemperature } = modelParameters(selected ?? undefined)
     const effort = typeof runConfig.custom?.effort === "string" ? runConfig.custom.effort : context.config?.reasoningEffort
     const required = requiredTools(runConfig.custom)
     const reviewDiff = messages.at(-1)?.metadata.custom.reviewDiff === true
@@ -76,6 +78,26 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
     try {
       if (!model) throw new ApiError("model", "请先选择可用模型。")
       if (snapshot && snapshot.model !== model) throw new ApiError("model", "模型已切换，请确认后重试。")
+      let compact = latestCompact(messages, runConfig.custom?.compact)
+      async function compress(until: string, task?: TaskMode): Promise<Compact> {
+        if (!session || !model) throw new ApiError("auth", "请先登录。")
+        const { summarize } = await import("./compact")
+        const older = messages.slice(0, messages.findIndex(m => m.id === until) + 1)
+        return { until, text: await summarize({ session, model, protocol: enabled.protocol, threadId: threadId || undefined, signal: abortSignal },
+          contextHistory(older, { contextCount: settings.contextCount }, undefined, task, [], compact)) }
+      }
+      const compacting = [{ type: "data" as const, name: "compacting", data: "" }]
+      // 用户要求压缩时没有新问题，只留下摘要和一行说明。
+      if (runConfig.custom?.mode === "compact") {
+        const task = taskMode(runConfig.custom.from)
+        const plan = compactPlan(messages, contextLimit, task)
+        yield { metadata: { custom: { mode: "compact", from: task } }, content: compacting }
+        if (!plan) throw new ApiError("server", "没有可以压缩的内容。")
+        compact = await compress(plan.until, task)
+        yield { metadata: { custom: { mode: "compact", compact } }, content: [{ type: "data", name: "activity", data: compactedNotice }] }
+        if (threadId) report(session!.accountId, threadId)
+        return
+      }
       if (required.some(tool => !enabled[tool])) throw new ApiError("server", "当前模型未启用该工具，请切换模型或关闭工具。")
       const grant = takeRevision(runConfig)
       const revision = grant?.revision
@@ -102,8 +124,36 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       if (session !== getSession() || abortSignal.aborted) return
       const scope = isolated ? messages.slice(-1) : messages
       const project = isolated || locked() ? undefined : saved
-      const history = contextHistory(scope, isolated ? {} : settings, project, selectedMode,
-        !locked() && featureEnabled("memory") ? memory : [])
+      const memories = !locked() && featureEnabled("memory") ? memory : []
+      const assemble = () => contextHistory(scope, isolated ? {} : settings, project, selectedMode, memories, compact)
+      let history = assemble()
+      let notice: string | undefined
+      // 用户在提醒后选择照样发送时不压缩。渠道已拒绝过长的请求时必须压缩。只按字数判断时，能省下的太少就不压缩，压缩失败也照原样发送。
+      const force = runConfig.custom?.compact === true
+      const { count, rest, plan } = isolated ? { count: 0, rest: 0 }
+        : force ? { count: 0, rest: 0, plan: compactPlan(messages.slice(0, -1), 0, selectedMode, compact) }
+        : contextEstimate(messages, contextLimit, settings, project, selectedMode, memories, { compact, keepAll: !!runConfig.custom?.keepAll })
+      const chosenEffort = enabled.reasoning && effort && reasoningEfforts.includes(effort) ? effort : undefined
+      // 与出错时写入的字段一致，重新打开后重试仍沿用原提问的必用工具和模式。
+      const custom: Record<string, unknown> = { mode: "chat", effort: chosenEffort, requiredTools: required, preset: runConfig.custom?.preset }
+      // 临时聊天没有 threadId，不写入本机。
+      const archive = threadId && unstable_parentId && unstable_assistantMessageId
+        ? { account: session.accountId, threadId, parentId: unstable_parentId, messageId: unstable_assistantMessageId } : undefined
+      if (plan && (force || count - rest > contextLimit / 10)) {
+        yield { content: compacting }
+        // 压缩期间关闭网页，回来后这条提问仍有说明和重试入口。
+        if (archive) draft = new ReplyDraft(archive)
+        draft?.update([{ type: "data", name: "activity", data: "回答前先压缩此前的对话。" }], { ...custom, mode: selectedMode ?? "chat" })
+        try {
+          compact = await compress(plan.until, selectedMode)
+          history = assemble()
+          notice = compactedNotice
+          yield { metadata: { custom: { compact } }, content: compacting }
+        } catch (error) {
+          if (force || abortSignal.aborted || error instanceof ApiError && error.kind === "auth") throw error
+          notice = "压缩没有成功，已按原文发送。" + (error instanceof ApiError ? serverDetail(error) || error.message : "")
+        }
+      }
       if (plainReview) history.unshift({ role: "system", content: reviewPrompt })
       if (!supportsImages(model) && history.some(({ content }) => Array.isArray(content))) {
         throw new VisionRequiredError()
@@ -118,9 +168,10 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       const imageTarget = recovery?.state.imageTarget ?? (target ? refs?.find(ref => ref.imageId === target)?.id : undefined)
       if (target && !imageTarget) throw new ApiError("server", "原图已不在当前对话分支，请重新选择。")
       const reply = new ReplyContent(session?.apiKey)
-      const chosenEffort = enabled.reasoning && effort && reasoningEfforts.includes(effort) ? effort : undefined
-      // 与出错时写入的字段一致，重新打开后重试仍沿用原提问的必用工具和模式。
-      const custom = { mode: "chat", effort: chosenEffort, requiredTools: required, preset: runConfig.custom?.preset }
+      if (notice) reply.note(notice)
+      // 对话里已有的摘要不重复保存。
+      if (messages.some(m => m.metadata.custom.compact === compact)) compact = undefined
+      custom.compact = compact
       const request: ChatRequest = {
         model,
         protocol: enabled.protocol,
@@ -153,19 +204,17 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       if (selectedMode && session) {
         if (taskIssue(selected ?? undefined)) throw new ApiError("server", "当前模型不支持任务工具，请切换模型或返回聊天。")
         const { runTask } = await import("./tasks/engine")
+        await draft?.close()
         yield* runTask({
           reviewDiff, folder: !reviewDiff && selectedMode === "code" ? snapshot?.folder : undefined,
-          mode: selectedMode, preset, ...grant, request, session, project, messages: scope, temporary: !projectId, persistent: !!getThreadId, recovery,
+          mode: selectedMode, preset, ...grant, compact, notice, contextLimit, request, session, project, messages: scope, temporary: !projectId, persistent: !!getThreadId, recovery,
           threadId: unstable_threadId || getThreadId?.() || messages[0]?.id || crypto.randomUUID(),
           messageId: unstable_assistantMessageId || crypto.randomUUID(),
         })
         return
       }
       const stream = apiClient.streamChat(request)
-      // 临时聊天没有 threadId，不写入本机。
-      if (threadId && unstable_parentId && unstable_assistantMessageId) {
-        draft = new ReplyDraft({ account: session.accountId, threadId, parentId: unstable_parentId, messageId: unstable_assistantMessageId })
-      }
+      if (archive) draft ??= new ReplyDraft(archive)
       for await (const delta of stream) {
         reply.add(delta)
         if (delta.previewUrl && session && unstable_assistantMessageId) {
@@ -173,7 +222,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
         }
         const content = reply.parts
         draft?.update(content, custom)
-        yield { metadata: { custom: { mode: "chat", effort: chosenEffort } }, content }
+        yield { metadata: { custom: { mode: "chat", effort: chosenEffort, compact } }, content }
       }
       if (threadId && !abortSignal.aborted) report(session.accountId, threadId, "done", unstable_assistantMessageId)
     } catch (error) {

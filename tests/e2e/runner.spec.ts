@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test"
 import { action, button, exportAll, openFile, panel, pick, restoreAll } from "./artifact-fixtures"
 import { site, test, useContainerPolicy, waitForSavedReply } from "./mock-api"
-import { ask, call, completions, responses, setup, shot, turn, useCompletions } from "./task-fixtures"
+import { ask, call, completions, responses, setLimit, setup, shot, turn, useCompletions } from "./task-fixtures"
 import { openComposerMenu, selectCategory } from "./controls"
 
 const block = (language: string, code: string) => "```" + language + "\n" + code + "\n```"
@@ -338,6 +338,7 @@ test("两路各保留 UTF-8 完整字符，复制与交给模型不传超限尾�
     value: { writeText: async (value: string) => { document.body.dataset.copied = value } },
   }))
   await setup(page, 1280, "light", "")
+  await setLimit(page, 120000)
   api.reply = block("js", 'console.log("a".repeat(65535) + "汉"); console.error("b".repeat(65532) + "🍐🍐")')
   await ask(page, "截断")
   await button(runners(page), "运行").click()
@@ -491,6 +492,7 @@ test.describe("编程结果只读续问", () => {
       await setup(page, large ? 1280 : 390, large ? "light" : "dark", "")
       if (large) {
         await useCompletions(page)
+        await setLimit(page, 120000)
         await page.getByRole("combobox", { name: /当前模型/ }).click()
         await page.getByRole("radio", { name: "中", exact: true }).click()
         await page.keyboard.press("Escape")

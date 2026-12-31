@@ -44,7 +44,7 @@ export default function TaskRecovery({ task }: { task: TaskState }) {
         recovery.release()
         throw new Error(scopeError)
       }
-      const runConfig: RunConfig = { custom: { mode: task.mode, resumeTask: true } }
+      const runConfig: RunConfig = { custom: { mode: task.mode, resumeTask: true, compact: message.metadata.custom.compact } }
       rememberRecovery(runConfig, recovery)
       aui.thread.startRun({ parentId: task.parentId, sourceId: task.messageId, runConfig })
       setConfirm(false)
