@@ -153,7 +153,7 @@ export async function* streamChatCompletions(options: ChatRequest, post: Post, s
       throw new IncompleteResponse("server", "工具调用未完整返回，请重试。", res.status)
     }
     if (task && !task.lenient && (!finish && !res.headers.get("content-type")?.includes("application/json") || interruption))
-      throw interruption ?? new ApiError("network", "对话未完整返回，请重试或检查模型的对话接口。", res.status)
+      throw interruption ?? new ApiError("network", "对话未完整返回，请重试。", res.status)
     const batch = inOutputOrder(calls)
     if (task && !calls.size && !task.final && await task.review()) {
       if (text) messages.push({ role: "assistant", content: text })

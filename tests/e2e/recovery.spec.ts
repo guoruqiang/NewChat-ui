@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test"
 import { selectCategory } from "./controls"
 import { home, mockOAuth, oauthBase, site, test, waitForSavedReply } from "./mock-api"
-import { ask, call, completions, latch, question, responses, selectMode, setup, shot, turn, useCompletions } from "./task-fixtures"
+import { ask, call, latch, question, responses, selectMode, setup, shot, turn } from "./task-fixtures"
 
 test.use({ features: { unified: false } })
 
@@ -42,26 +42,23 @@ async function record(page: Page) {
 }
 
 for (const width of [1280, 390]) for (const color of ["light", "dark"] as const) {
-  const protocol = color === "light" ? "responses" : "chat"
-  test("无结束事件保留片段，刷新确认后复用搜索结果 " + protocol + width, async ({ page }) => {
+  test("无结束事件保留片段，刷新确认后复用搜索结果 " + width + color, async ({ page }) => {
     const requests: string[] = []
     let searches = 0
     await page.route(search, route => {
       searches++
       return route.fulfill({ json: { output: "原始价格数据", results: [{ title: "公告", url: "https://example.test/price" }] } })
     })
-    await page.route(protocol === "responses" ? responses : completions, route => {
+    await page.route(responses, route => {
       requests.push(route.request().postData()!)
-      if (requests.length === 1) return route.fulfill(turn(protocol, [web("first")]))
+      if (requests.length === 1) return route.fulfill(turn([web("first")]))
       if (requests.length === 2) {
-        const data = protocol === "responses" ? { type: "response.output_text.delta", delta: "待核对的段落" }
-          : { choices: [{ delta: { content: "待核对的段落" } }] }
+        const data = { type: "response.output_text.delta", delta: "待核对的段落" }
         return route.fulfill({ contentType: "text/event-stream", body: "data: " + JSON.stringify(data) + "\n\n" })
       }
-      return route.fulfill(turn(protocol, requests.length === 3 ? [web("different")] : recovered))
+      return route.fulfill(turn(requests.length === 3 ? [web("different")] : recovered))
     })
     await setup(page, width, color)
-    if (protocol === "chat") await useCompletions(page)
     await ask(page, prompt)
     await expect(page.getByRole("button", { name: resume })).toBeVisible()
     await expect(page.getByText("待核对的段落", { exact: true })).toBeVisible()
@@ -92,10 +89,10 @@ test("等待时刷新不自动重发，两个标签页只有一个获准恢复",
   let count = 0
   let resumed = ""
   await context.route(responses, async route => {
-    if (!count++) return route.fulfill(turn("responses", [question]))
+    if (!count++) return route.fulfill(turn([question]))
     resumed = route.request().postData()!
     await hold.ready
-    return route.fulfill(turn("responses", recovered))
+    return route.fulfill(turn(recovered))
   })
   await setup(page)
   await ask(page, prompt)

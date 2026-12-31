@@ -2,6 +2,7 @@
   "siteName": "NewChat-ui",
   "apiBase": "",
   "allowApiBaseEdit": false,
+  "keyLogin": false,
   "loginUrl": "",
   "loginLabel": "",
   "oauthEnabled": false,

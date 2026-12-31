@@ -7,7 +7,7 @@ import { site } from "@/config/site"
 import { saveChatSettings } from "@/features/assistants/settings"
 import { modelCatalog } from "@/lib/model-catalog"
 import { login } from "@/test/chat"
-import { add, call, collectTask, mockTurns, taskInput, type Protocol } from "@/test/tasks"
+import { add, call, collectTask, mockTurns, taskInput } from "@/test/tasks"
 import { compactHistory } from "./compact"
 import { compactPlan, compactReader, contextEstimate, contextHistory, draftMessage, keepQuestions, latestCompact, type Compact } from "./context"
 import { modelAdapter } from "./model-adapter"
@@ -15,14 +15,14 @@ import { modelAdapter } from "./model-adapter"
 const round = (id: string, question: string, answer: string): ThreadMessageLike[] => [
   { id: "u" + id, role: "user", content: question }, { id: "a" + id, role: "assistant", content: answer },
 ]
-async function open(contextLimit: number, messages: ThreadMessageLike[], protocol: Protocol = "responses") {
+async function open(contextLimit: number, messages: ThreadMessageLike[], model = site.defaultModel) {
   const session = await login()
-  modelCatalog(session).save([{ ...getModelInfo(site.defaultModel), protocol, contextLimit, enabled: true, edited: true }])
+  modelCatalog(session).save([{ ...getModelInfo(model), contextLimit, enabled: true, edited: true }])
   const adapter = withChatErrors(modelAdapter, () => {})
   const { result } = renderHook(() => useLocalRuntime(adapter, { initialMessages: messages }))
   render(<AssistantRuntimeProvider runtime={result.current}><div /></AssistantRuntimeProvider>)
   act(() => {
-    result.current.registerModelContextProvider({ getModelContext: () => ({ config: { modelName: site.defaultModel } }) })
+    result.current.registerModelContextProvider({ getModelContext: () => ({ config: { modelName: model } }) })
   })
   const { thread } = result.current
   const settled = async (type: string) => {
@@ -197,17 +197,16 @@ test("压缩结果只给同一模型、同一密钥、同一分支和有效期�
   expect(compactPlan(messages, undefined, compact)).toEqual({ until: "a2" })
   expect(compactPlan(messages, undefined, { ...compact, until: "a2" })).toBeUndefined()
   expect(compactPlan([])).toBeUndefined()
-  expect(compactReader(chat.session, { ...getModelInfo(site.defaultModel), protocol: "chat" })).toBeUndefined()
   expect(compactReader(chat.session, getModelInfo("deepseek-chat"))).toBeUndefined()
 })
 
-test("不支持官方压缩的接口不发送压缩请求，超过上限时按原文发送", async () => {
-  const chat = await open(100, round("1", "甲".repeat(120), "收到"), "chat")
-  const bodies = mockTurns("chat", "回答")
+test("不支持官方压缩的模型不发送压缩请求，超过上限时按原文发送", async () => {
+  const chat = await open(100, round("1", "甲".repeat(120), "收到"), "deepseek-chat")
+  const bodies = mockTurns("responses", "回答")
   await chat.ask("新问题")
-  expect(JSON.parse(bodies[0]).messages).toEqual([user("甲".repeat(120)), reply("收到"), user("新问题")])
+  expect(JSON.parse(bodies[0]).input).toEqual([user("甲".repeat(120)), reply("收到"), user("新问题")])
   const failed = await chat.compact("incomplete")
-  expect(failed.status).toMatchObject({ error: { message: expect.stringContaining("只有使用 Responses 接口的 OpenAI 模型支持压缩。") } })
+  expect(failed.status).toMatchObject({ error: { message: expect.stringContaining("只有 OpenAI 模型支持压缩。") } })
   expect(bodies).toHaveLength(1)
 })
 
@@ -221,7 +220,7 @@ test("保留用户原话时连同图片，回答不保留，从新到旧放满�
 
 test("略微超过上限时整份压缩，超出很多或上游说太长时分段，后一段带上前一段的结果", async () => {
   const session = await login()
-  modelCatalog(session).save([{ ...getModelInfo(site.defaultModel), protocol: "responses", enabled: true }])
+  modelCatalog(session).save([{ ...getModelInfo(site.defaultModel), enabled: true }])
   const target = { model: site.defaultModel, signal: new AbortController().signal }
   const messages = ["一一", "二二", "三三"].map(content => ({ role: "user" as const, content }))
   const whole = mockTurns("responses", sealed("整份"))

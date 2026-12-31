@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test"
 import { test, waitForSavedReply } from "./mock-api"
 import { openComposerMenu, selectCategory } from "./controls"
-import { ask, call, completions, join, latch, messagesOf, responses, setup, shot, spawn, turn, useCompletions } from "./task-fixtures"
+import { ask, call, join, latch, messagesOf, responses, setup, shot, spawn, turn } from "./task-fixtures"
 import { button, download, writeFile } from "./artifact-fixtures"
 
 test.use({ features: { unified: false, autoOpen: false } })
@@ -33,7 +33,6 @@ for (const width of [1280, 390]) test.describe("联调矩阵 " + width, () => {
   test.use({ hasTouch: phone, viewport: { width, height: phone ? 844 : 800 } })
 
   for (const language of ["zh-CN", "en"] as const) for (const scheme of ["light", "dark"] as const) {
-    const protocol = scheme === "light" ? "responses" : "chat"
     const en = language === "en"
     const suffix = "-" + width + "-" + scheme
     const path = (name: string) => "AV/" + language + "/" + name + suffix
@@ -54,25 +53,24 @@ for (const width of [1280, 390]) test.describe("联调矩阵 " + width, () => {
       const plan = (end: boolean) => call("update_plan", end ? "checked" : "initial", { steps: [{
         id: "one", title, status: end ? "completed" : "in_progress", resultCallId: end ? "join" : "",
       }] })
-      await page.route(protocol === "responses" ? responses : completions, async route => {
+      await page.route(responses, async route => {
         const raw = route.request().postData()!
         const body = JSON.parse(raw)
         const input = messagesOf(body)
         if (input[0].content.includes("只读子智能体")) {
           workers.push(raw)
           await entry.ready
-          return route.fulfill(turn(protocol, input[1].content === one ? "16 mm" : "19 mm"))
+          return route.fulfill(turn(input[1].content === one ? "16 mm" : "19 mm"))
         }
         main.push(raw)
         if (main.length === 1) return route.fulfill({ status: 429, json: { error: { message: "channel limit sk-not-for-display" } } })
-        return route.fulfill(turn(protocol, [
+        return route.fulfill(turn([
           [plan(false), spawn(one, "first"), spawn(two, "second"), join],
           [plan(true), call("request_user_input", "allow", { question: confirm, scope: "write_file" })],
           [writeFile(name, "draft", doc)], done,
         ][main.length - 2]))
       })
       await setup(page, width, scheme, "")
-      if (protocol === "chat") await useCompletions(page)
       await languageMenu(page, language, path("language"))
       await expect(page.getByText(en ? "Where should we begin?" : "我们从哪里开始？", { exact: true })).toBeVisible()
       await expect(page.locator("[data-slot=run-activity], [data-slot=artifact-card]")).toHaveCount(0)

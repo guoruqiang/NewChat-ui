@@ -14,7 +14,6 @@ import { ThreadSwitchContext, type BeginThreadSwitch } from "@/components/assist
 import { CloneThreadShell } from "@/components/layout/clone-thread-shell"
 import { SettingsContext, type SettingsRequest } from "@/components/layout/settings-context"
 import { useBalance } from "@/features/account/use-balance"
-import { modelCatalog } from "@/lib/model-catalog"
 import { ModelPreference, useStoredModel } from "@/lib/model-preference"
 import { site } from "@/config/site"
 import { createAttachmentAdapter } from "@/features/attachments/adapter"
@@ -52,8 +51,7 @@ function useTaskQueue(model: ChatModelAdapter, adapters: LocalRuntimeOptions["ad
       suggestion?.start(selected)
       const session = authStore.getSession()
       if (memory && !temporary && selected && session && !aui.threadListItem.getState().custom?.locked) {
-        const chat = modelCatalog(session).snapshot().models.find(m => m.id === selected)?.protocol === "chat"
-        memoryRun.current = { session, model: selected, chat }
+        memoryRun.current = { session, model: selected }
       }
       return model.run(options)
     },

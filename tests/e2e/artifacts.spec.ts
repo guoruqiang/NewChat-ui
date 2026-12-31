@@ -19,7 +19,7 @@ for (const width of [1280, 390]) for (const color of ["light", "dark"] as const)
     const calls: string[] = []
     await page.route(responses, route => {
       calls.push(route.request().postData()!)
-      return route.fulfill(turn("responses", calls.length === 1 ? [writeFile(name, "draft", draft)] : completed))
+      return route.fulfill(turn(calls.length === 1 ? [writeFile(name, "draft", draft)] : completed))
     })
     await setup(page, width, color)
     await ask(page, prompt)
@@ -69,7 +69,7 @@ test("上传原件、指定版本修订、撤回、另存、刷新、资料库�
     const data = [[writeFile(name, "draft", draft)], completed,
       [call("read_file", "read-version", { file_id: id, version: 2 })],
       [call("write_file", "revise", { file_id: id, base_version: 2, content: revised })], "修订完成。"]
-    return route.fulfill(turn("responses", data[calls.length - 1]))
+    return route.fulfill(turn(data[calls.length - 1]))
   })
   await setup(page)
   await pick(page, [name, input])
@@ -130,14 +130,14 @@ test("模型响应较晚仍保留用户编辑和模型稿，提示核对两个�
   let id = ""
   await page.route(responses, async route => {
     count++
-    if (count === 1) return route.fulfill(turn("responses", [writeFile(name, "draft", draft)]))
+    if (count === 1) return route.fulfill(turn([writeFile(name, "draft", draft)]))
     if (count === 2) {
       const result = route.request().postDataJSON().input.find((p: { type: string }) => p.type === "function_call_output")
       id = JSON.parse(JSON.parse(result.output).output).file_id
       await wait.ready
-      return route.fulfill(turn("responses", [call("write_file", "new", { file_id: id, base_version: 1, content: revised })]))
+      return route.fulfill(turn([call("write_file", "new", { file_id: id, base_version: 1, content: revised })]))
     }
-    return route.fulfill(turn("responses", completed))
+    return route.fulfill(turn(completed))
   })
   await setup(page)
   await ask(page, prompt)
@@ -155,7 +155,7 @@ test("模型响应较晚仍保留用户编辑和模型稿，提示核对两个�
 
 test("关闭临时聊天后成果和修改不留在本机", async ({ page }) => {
   let count = 0
-  await page.route(responses, route => route.fulfill(turn("responses", count++ === 0 ? [writeFile(name, "temp", draft)] : completed)))
+  await page.route(responses, route => route.fulfill(turn(count++ === 0 ? [writeFile(name, "temp", draft)] : completed)))
   await setup(page, 1280, "light", "")
   await button(page, "临时聊天").click()
   await selectMode(page)
@@ -183,7 +183,7 @@ test("长对话中打开成果后返回原阅读位置，文件下载失败可�
   let calls = 0
   await page.route(responses, route => {
     const data = ["前文段落\n\n".repeat(55), [writeFile(name, "draft", draft)], "后文段落\n\n".repeat(45)]
-    return route.fulfill(turn("responses", data[calls++]))
+    return route.fulfill(turn(data[calls++]))
   })
   await setup(page)
   await ask(page, "开始")

@@ -116,14 +116,14 @@ test("待答、完成、失败、运行中分别分组，全部已读保留待�
     const raw = route.request().postData()!
     const input = JSON.parse(raw).input.at(-1)
     calls.push(raw)
-    if (input.content === "先询问我") return route.fulfill(turn("responses", [question]))
+    if (input.content === "先询问我") return route.fulfill(turn([question]))
     if (input.content === "查询价格") {
       await failed.ready
       return route.fulfill({ status: 429, json: { error: { message: "模拟限流 sk-hidden" } } })
     }
     if (input.content === "核对表格") await done.ready
     if (input.content === "整理资料") await pending.ready
-    return route.fulfill(turn("responses", input.content === "核对表格" ? "核对完毕" : "已收到决定"))
+    return route.fulfill(turn(input.content === "核对表格" ? "核对完毕" : "已收到决定"))
   })
   await setup(page, 1280, "dark", "")
   await work(page)
@@ -270,7 +270,7 @@ test("前台和临时聊天不发系统通知，后台完成只弹一次并可�
     const text = route.request().postDataJSON().input.at(-1).content
     calls.push(text)
     if (text === prompt) await hold.ready
-    return route.fulfill(turn("responses", text === prompt ? "原会话费用已核实" : text + "答复"))
+    return route.fulfill(turn(text === prompt ? "原会话费用已核实" : text + "答复"))
   })
   await page.goto(home)
   const settings = await general(page)
@@ -322,7 +322,7 @@ test("后台待答和失败各弹一次，答复后保留上游状态和重试�
   await page.route(responses, async route => {
     if (!calls++) {
       await hold.ready
-      return route.fulfill(turn("responses", [question]))
+      return route.fulfill(turn([question]))
     }
     return route.fulfill({ status: 429, json: { error: { message: "渠道忙 sk-hidden" } } })
   })
@@ -406,7 +406,7 @@ test("排队的下一问执行中保留首轮未读，打开并停止后不重�
   await page.route(responses, async route => {
     prompts.push(route.request().postDataJSON().input.at(-1).content)
     await (prompts.length === 1 ? first : second).ready
-    await route.fulfill(turn("responses", "核对完毕"))
+    await route.fulfill(turn("核对完毕"))
   })
   await page.goto(home)
   await work(page)
@@ -442,9 +442,9 @@ for (const state of ["忙碌", "草稿", "附件", "编辑问题", "成果稿"])
       prompts.push(prompt)
       await (prompt === "原会话" ? hold : temp).ready
       if (state === "成果稿" && prompt === "临时提问") {
-        return route.fulfill(turn("responses", [writeFile("报告.md", "create", "# 报告")]))
+        return route.fulfill(turn([writeFile("报告.md", "create", "# 报告")]))
       }
-      await route.fulfill(turn("responses", prompt === "create" ? "报告可用" : prompt + "完整答复"))
+      await route.fulfill(turn(prompt === "create" ? "报告可用" : prompt + "完整答复"))
     })
     await page.goto(home)
     const settings = await general(page)
@@ -640,10 +640,10 @@ for (const interrupted of [false, true]) test(interrupted ? "同一消息和中�
   "同一消息的旧任务检查点重新可见不能消除另一页的新结果", async ({ page, context }) => {
   let calls = 0
   await page.route(responses, route => {
-    if (!calls++) return route.fulfill(turn("responses", [question]))
+    if (!calls++) return route.fulfill(turn([question]))
     if (interrupted) return route.fulfill({ contentType: "text/event-stream",
       body: 'data: {"type":"response.output_text.delta","delta":"核对时断流"}\n\n' })
-    return route.fulfill(turn("responses", "已核对新结果"))
+    return route.fulfill(turn("已核对新结果"))
   })
   await page.goto(home)
   await work(page)

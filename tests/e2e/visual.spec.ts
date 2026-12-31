@@ -3,7 +3,7 @@ import { png } from "../../src/test/office"
 import { button, closeFile, edit, exportAll, pick, writeFile } from "./artifact-fixtures"
 import { openComposerMenu, selectCategory } from "./controls"
 import { embeddedChat, home, site, test, useContainerPolicy, waitForSavedReply } from "./mock-api"
-import { ask, calculate, call, completions, join, latch, messagesOf, responses, setup, shot, spawn, turn, useCompletions } from "./task-fixtures"
+import { ask, calculate, call, join, latch, messagesOf, responses, setup, shot, spawn, turn } from "./task-fixtures"
 
 const chart = JSON.stringify({ type: "bar", title: "Field trial", x: ["2024", "2025", "2026"],
   series: [{ name: "Wheat", data: [28, 44, 38] }, { name: "Corn", data: [52, 42, 59] }] })
@@ -162,9 +162,9 @@ const plan = (done: number) => call("update_plan", "plan-" + done, { steps: chap
 })) })
 const report = "# 研究报告\n## 气候\n气温 [1]\n## 产量\n产量 [2]\n\n[1] https://example.test/0\n[2] https://example.test/1"
 
-for (const protocol of ["responses", "chat"] as const) test.describe(protocol + " 研究", () => {
+for (const width of [1280, 390]) test.describe(width + " 研究", () => {
   test.use({ features: { autoOpen: false } })
-  const mobile = protocol === "chat"
+  const mobile = width === 390
   for (const split of [false, true]) test((split ? "跨轮" : "同轮") + "按章更新、主任务与两项分工检索、报告带来源，下一轮恢复", async ({ page }) => {
     const gate = latch()
     const main: string[] = []
@@ -184,7 +184,7 @@ for (const protocol of ["responses", "chat"] as const) test.describe(protocol + 
       queries.push(term)
       return route.fulfill({ json: { output: term + "资料", results: [{ title: term + "来源", url: "https://example.test/" + chapters.indexOf(term) }] } })
     })
-    await page.route(mobile ? completions : responses, async route => {
+    await page.route(responses, async route => {
       const raw = route.request().postData()!
       const items = messagesOf(JSON.parse(raw))
       if (items[0].content.includes("只读子智能体")) {
@@ -192,14 +192,13 @@ for (const protocol of ["responses", "chat"] as const) test.describe(protocol + 
         const first = !children.some(request => request.includes(title))
         children.push(raw)
         if (title === "产量" && first) await gate.ready
-        return route.fulfill(turn(protocol, first ? [search(title)] : title + "已核实"))
+        return route.fulfill(turn(first ? [search(title)] : title + "已核实"))
       }
       main.push(raw)
-      await route.fulfill(turn(protocol, turns.shift()!))
+      await route.fulfill(turn(turns.shift()!))
     })
-    await setup(page, mobile ? 390 : 1280, mobile ? "dark" : "light", "")
+    await setup(page, width, mobile ? "dark" : "light", "")
     if (mobile) {
-      await useCompletions(page)
       await button(page, "临时聊天").click()
       await page.locator("[data-chat-input]").fill("/research")
       await page.getByRole("option", { name: /深度研究.*分工检索/ }).click()
@@ -223,7 +222,7 @@ for (const protocol of ["responses", "chat"] as const) test.describe(protocol + 
     await activity.getByRole("button").first().click()
     const progress = activity.locator("[data-slot=research-report]")
     await expect(progress.locator("li")).toHaveText(["气候已完成", "产量执行中"])
-    if (!split) await shot(page, "BC/research-" + protocol)
+    if (!split) await shot(page, "BC/research-" + width)
     gate.release()
     await expect(page.getByText("已交付研究报告", { exact: true })).toBeVisible()
     await expect(activity).toContainText("已完成 2/2 章")
@@ -236,8 +235,8 @@ for (const protocol of ["responses", "chat"] as const) test.describe(protocol + 
     for (const raw of [main[0], ...chapters.map(title => children.find(raw => raw.includes(title))!)]) {
       const { tools, tool_choice, store } = JSON.parse(raw)
       expect(tools).toHaveLength(1)
-      expect((tools[0].function ?? tools[0]).name).toBe("web_run")
-      expect(tool_choice).toEqual(mobile ? { type: "function", function: { name: "web_run" } } : "required")
+      expect(tools[0].name).toBe("web_run")
+      expect(tool_choice).toBe("required")
       expect(store).toBe(false)
     }
     if (mobile) await button(page, "右侧栏").click()
@@ -245,7 +244,7 @@ for (const protocol of ["responses", "chat"] as const) test.describe(protocol + 
     await expect(side.getByRole("link")).toHaveCount(3)
     for (const [i, title] of chapters.entries()) await expect(side.getByRole("link", { name: new RegExp(title + "来源") }))
       .toHaveAttribute("href", "https://example.test/" + i)
-    if (!split) await shot(page, "BC/sources-" + protocol)
+    if (!split) await shot(page, "BC/sources-" + width)
     await button(side, "打开 研究报告.md").click()
     await expect(edit(page)).toHaveValue(report)
     await closeFile(page)
@@ -311,7 +310,7 @@ for (const mobile of [false, true]) test.describe(mobile ? "触屏" : "鼠标", 
     })
     await page.route(responses, route => {
       chatRequests.push(route.request().postData()!)
-      return route.fulfill(turn("responses", chatRequests.length === 1
+      return route.fulfill(turn(chatRequests.length === 1
         ? ["草地", "夕阳"].map((prompt, i) => call("generate_image", "generate" + i, { prompt, count: 2 })) : "两张图已生成"))
     })
     await setup(page, mobile ? 390 : 1280, mobile ? "dark" : "light", "")
@@ -451,7 +450,7 @@ test.describe("关闭分工和图表", () => {
     await page.route(responses, async route => {
       calls.push(route.request().postData()!)
       if (calls.length === 1) await gate.ready
-      await route.fulfill(turn("responses", turns.shift()!))
+      await route.fulfill(turn(turns.shift()!))
     })
     await setup(page, 1280, "light", "")
     const input = page.locator("[data-chat-input]")
@@ -513,7 +512,7 @@ test.describe("研究历史", () => {
     await page.route(responses, route => {
       calls.push(route.request().postData()!)
       if (calls.length === 1) return route.fulfill({ status: 503, json: { error: { message: "暂不可用" } } })
-      return route.fulfill(turn("responses", local && calls.length === 2 ? [calculate] : "再次发送成功"))
+      return route.fulfill(turn(local && calls.length === 2 ? [calculate] : "再次发送成功"))
     })
     await setup(page, 1280, "light", "")
     const input = page.locator("[data-chat-input]")
@@ -557,7 +556,7 @@ test.describe("研究历史", () => {
           { id: "s", title: "气候", status: "completed", resultCallId: "web-资料" },
         ] }), writeFile(result + ".md", "save", "# 气候\n气温 [1]\n[1] 出处 https://example.test/0")], result)
       }
-      return route.fulfill(turn("responses", turns.shift() ?? "普通回复"))
+      return route.fulfill(turn(turns.shift() ?? "普通回复"))
     })
     await setup(page, 1280, "light", "")
     const input = page.locator("[data-chat-input]")
@@ -606,7 +605,7 @@ test("英文研究未完成时按单章提示，不把缺失的引用标为成�
   await page.route(site.apiBase + "/v1/alpha/search", route => route.fulfill({ json: {
     output: "Evidence", results: [{ title: "Source", url: "https://example.test/0" }],
   } }))
-  await page.route(responses, route => route.fulfill(turn("responses", calls.shift()!)))
+  await page.route(responses, route => route.fulfill(turn(calls.shift()!)))
   await setup(page, 390, "light", "")
   await page.locator("[data-chat-input]").fill("/research")
   await page.getByRole("option", { name: /Deep research/ }).click()

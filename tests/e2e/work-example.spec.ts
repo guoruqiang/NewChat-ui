@@ -2,7 +2,7 @@ import { mkdir, writeFile as writeBytes } from "node:fs/promises"
 import { expect } from "@playwright/test"
 import JSZip from "jszip"
 import { test, waitForSavedReply } from "./mock-api"
-import { ask, call, completions, join, latch, messagesOf, responses, setup, shot, spawn, turn, useCompletions } from "./task-fixtures"
+import { ask, call, join, latch, messagesOf, responses, setup, shot, spawn, turn } from "./task-fixtures"
 import { action, button, closeFile, download, edit, history, openFile, panel, pick, writeFile } from "./artifact-fixtures"
 
 test.use({ features: { unified: false, autoOpen: false } })
@@ -37,9 +37,8 @@ const plan = (completed: number) => call("update_plan", "plan-" + completed, {
 })
 
 for (const width of [1280, 390]) for (const color of ["light", "dark"] as const) {
-  const protocol = color === "light" ? "responses" : "chat"
   const suffix = "-" + width + "-" + color
-  test("工作示例 · 附件分工、中途限制、修改下载和刷新 " + protocol + width, async ({ page }) => {
+  test("工作示例 · 附件分工、中途限制、修改下载和刷新 " + width + color, async ({ page }) => {
     const main: string[] = []
     const agents: string[] = []
     const resumed: string[] = []
@@ -50,7 +49,7 @@ for (const width of [1280, 390]) for (const color of ["light", "dark"] as const)
       [plan(2), writeFile("方案对比.csv", "table", table)],
       [plan(3)], done,
     ]
-    await page.route(protocol === "responses" ? responses : completions, async route => {
+    await page.route(responses, async route => {
       const raw = route.request().postData()!
       const body = JSON.parse(raw)
       const input = messagesOf(body)
@@ -58,17 +57,16 @@ for (const width of [1280, 390]) for (const color of ["light", "dark"] as const)
         if (!raw.includes(addition)) {
           agents.push(raw)
           await hold.ready
-          return route.fulfill(turn(protocol, "已提取必要信息。"))
+          return route.fulfill(turn("已提取必要信息。"))
         }
         resumed.push(raw)
-        return route.fulfill(turn(protocol, input[1].content === "整理田间材料"
+        return route.fulfill(turn(input[1].content === "整理田间材料"
           ? "田间调研记录三种方案，沟灌未列节水率。" : "滴灌 120 与 125 元冲突，微喷 150、沟灌 90 一致。缺少运费。"))
       }
       main.push(raw)
-      return route.fulfill(turn(protocol, replies[main.length - 1]))
+      return route.fulfill(turn(replies[main.length - 1]))
     })
     await setup(page, width, color)
-    if (protocol === "chat") await useCompletions(page)
     await pick(page, ["田间调研.txt", a], ["供应商报价.txt", b])
     await expect(page.getByText("供应商报价.txt").first()).toBeVisible()
     await ask(page, prompt)

@@ -14,16 +14,12 @@ export function plan(done = false) {
 
 export const calculate = call("calculate", "sum", { operation: "add", a: 10, b: 15 })
 
-export function turn(protocol: "responses" | "chat", value: string | ReturnType<typeof call>[]) {
-  if (protocol === "responses") return { json: { output: typeof value === "string"
+export function turn(value: string | ReturnType<typeof call>[]) {
+  return { json: { output: typeof value === "string"
     ? [{ type: "message", role: "assistant", content: [{ type: "output_text", text: value }] }] : value } }
-  const message = typeof value === "string" ? { content: value }
-    : { tool_calls: value.map(({ name, call_id, arguments: args }) => ({ id: call_id, type: "function", function: { name, arguments: args } })) }
-  return { json: { choices: [{ finish_reason: typeof value === "string" ? "stop" : "tool_calls", message }] } }
 }
 
 export const responses = site.apiBase + "/v1/responses"
-export const completions = site.apiBase + "/v1/chat/completions"
 
 export async function selectMode(page: Page, name = "工作") {
   const option = (await openComposerMenu(page)).getByRole("menuitemradio", { name, exact: true })
@@ -49,16 +45,6 @@ export async function ask(page: Page, prompt: string) {
 export async function shot(page: Page, path: string) {
   await checkWidth(page)
   await page.screenshot({ path: "test-results/" + path + ".png", animations: "disabled" })
-}
-
-
-export async function useCompletions(page: Page) {
-  await (await openComposerMenu(page)).getByRole("menuitem", { name: "对话设置" }).click()
-  const settings = await selectCategory(page, "模型")
-  await settings.getByRole("button", { name: "编辑模型 " + site.defaultModel }).click()
-  await settings.getByLabel("对话接口").selectOption("chat")
-  await settings.getByRole("button", { name: "保存模型" }).click()
-  await settings.getByRole("button", { name: "关闭", exact: true }).click()
 }
 
 export function latch() {

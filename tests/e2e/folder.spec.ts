@@ -1,39 +1,38 @@
 import { expect } from "@playwright/test"
 import { site, test, waitForSavedReply } from "./mock-api"
 import { openComposerMenu, selectCategory } from "./controls"
-import { ask, call, completions, responses, setup, shot, turn, useCompletions } from "./task-fixtures"
+import { ask, call, responses, setup, shot, turn } from "./task-fixtures"
 import { action, button, closeFile, directory, proposed, download, exportAll, openFile, panel, pick, restoreAll } from "./artifact-fixtures"
 
 const prompt = "请检查项目入口"
 const done = "已准备文件修改。"
 test.use({ features: { autoOpen: false } })
 
-for (const protocol of ["responses", "chat"] as const) {
-  test("打开目录、按编号读取、刷新授权、冲突和补丁 " + protocol, async ({ page, api }) => {
-    const mobile = protocol === "chat"
+for (const width of [1280, 390]) {
+  test("打开目录、按编号读取、刷新授权、冲突和补丁 " + width, async ({ page, api }) => {
+    const mobile = width === 390
     const calls: string[] = []
     const replies = [
       [call("list_files", "list", {}), call("read_file", "read", { file_id: "F1", version: 1 })],
       [proposed("F1", "after-a\n"), proposed("F2", "after-b"), proposed("F3", "after-c")], done, "下一问普通回答",
     ]
-    await page.route(mobile ? completions : responses, route => {
+    await page.route(responses, route => {
       calls.push(route.request().postData()!)
-      return route.fulfill(turn(protocol, replies[calls.length - 1]))
+      return route.fulfill(turn(replies[calls.length - 1]))
     })
     await directory(page)
-    await setup(page, mobile ? 390 : 1280, mobile ? "dark" : "light", "")
-    if (mobile) await useCompletions(page)
+    await setup(page, width, mobile ? "dark" : "light", "")
     const plain = await openComposerMenu(page)
     await expect(plain.getByText("打开文件夹")).toHaveCount(0)
     await plain.getByRole("menuitemcheckbox", { name: "编程" }).click()
     const menu = await openComposerMenu(page)
-    await shot(page, "BD/menu-" + protocol)
+    await shot(page, "BD/menu-" + width)
     expect(api.requests.some(path => /\/(folder|patch|review-dialog)-/.test(path))).toBe(false)
     await menu.getByRole("menuitem", { name: "打开文件夹" }).click()
     await expect(page.locator("summary")).toContainText("已读取 AGENTS.md")
     await expect(page.locator("summary")).toContainText("3 个文件")
     await page.locator("summary").click()
-    await shot(page, "BD/read-" + protocol)
+    await shot(page, "BD/read-" + width)
     expect(await page.evaluate(() => window.folderMock)).toMatchObject({
       reads: [".gitignore", "AGENTS.md", "src/a.ts", "src/b.ts", "src/c.ts"], picked: ["readwrite"], permissions: [], writes: [],
     })
@@ -80,7 +79,7 @@ for (const protocol of ["responses", "chat"] as const) {
       reads: ["src/a.ts", "src/a.ts", "src/b.ts"], permissions: ["readwrite", "readwrite"], writes: ["1/src/a.ts"],
       text: { "src/a.ts": "after-a\n", "src/b.ts": "outside", "src/c.ts": "before-c" },
     })
-    await shot(page, "BD/write-" + protocol)
+    await shot(page, "BD/write-" + width)
     await closeFile(page)
     if (!mobile) {
       const data = await exportAll(page)
@@ -121,7 +120,7 @@ test.describe("手动编程", () => {
     const calls: string[] = []
     await page.route(responses, route => {
       calls.push(route.request().postData()!)
-      return route.fulfill(turn("responses", [[call("list_files", "list", {})], [proposed("F1", "new\n")], done][calls.length - 1]))
+      return route.fulfill(turn([[call("list_files", "list", {})], [proposed("F1", "new\n")], done][calls.length - 1]))
     })
     await setup(page, 390, "light", "编程")
     await (await openComposerMenu(page)).getByText("打开文件夹").click()
@@ -148,7 +147,7 @@ for (const english of [true, false]) test(english ? "英文菜单上传差异，
   const calls: string[] = []
   await page.route(responses, route => {
     calls.push(route.request().postData()!)
-    return route.fulfill(turn("responses", calls.length === 1 ? "main.ts:1 — 空值问题 — 检查返回值" : "恢复后仍为只读审查"))
+    return route.fulfill(turn(calls.length === 1 ? "main.ts:1 — 空值问题 — 检查返回值" : "恢复后仍为只读审查"))
   })
   if (english) {
     await page.addInitScript(() => localStorage.setItem("new-api-chat:language", "en"))
@@ -208,7 +207,7 @@ test("退出编程后备份审查，恢复后用中强度重新生成仍只读�
   const calls: string[] = []
   await page.route(responses, route => {
     calls.push(route.request().postData()!)
-    return route.fulfill(turn("responses", ["初次审查", "中强度复核", "普通工作回答"][calls.length - 1]))
+    return route.fulfill(turn(["初次审查", "中强度复核", "普通工作回答"][calls.length - 1]))
   })
   await setup(page, 1280, "light", "")
   await (await openComposerMenu(page)).getByRole("menuitemcheckbox", { name: "编程" }).click()
@@ -250,7 +249,7 @@ test("临时聊天不保存授权、目录和副本，只允许已接受的本�
   const calls: string[] = []
   await page.route(responses, route => {
     calls.push(route.request().postData()!)
-    return route.fulfill(turn("responses", calls.length === 1 ? [proposed("F1", "临时附件修改"), proposed("F2", "临时目录修改")] : done))
+    return route.fulfill(turn(calls.length === 1 ? [proposed("F1", "临时附件修改"), proposed("F2", "临时目录修改")] : done))
   })
   await setup(page, 1280, "dark", "")
   await button(page, "临时聊天").click()
@@ -288,7 +287,7 @@ test("移除、切会话和重新选择同名目录不延续旧组的写回授�
   const turns = [[proposed("F1", "first")], done, "其他对话", [proposed("F1", "second")], "第二批已完成"]
   await page.route(responses, route => {
     calls.push(route.request().postData()!)
-    return route.fulfill(turn("responses", turns[calls.length - 1]))
+    return route.fulfill(turn(turns[calls.length - 1]))
   })
   await setup(page, 1280, "light", "")
   await (await openComposerMenu(page)).getByRole("menuitemcheckbox", { name: "编程" }).click()
@@ -361,7 +360,7 @@ test("根指令计入用量和预检，取消预警或误选补丁都不丢审�
   await directory(page)
   await page.route(responses, route => {
     calls.push(route.request().postData()!)
-    return route.fulfill(turn("responses", "审查成功"))
+    return route.fulfill(turn("审查成功"))
   })
   await setup(page, 1280, "light", "")
   await (await openComposerMenu(page)).getByText("对话设置").click()
@@ -449,7 +448,7 @@ test("大目录文件树可滚动，旧代码附件的密钥不会随补丁下�
   const calls: string[] = []
   await page.route(responses, route => {
     calls.push(route.request().postData()!)
-    return route.fulfill(turn("responses", calls.length === 1 ? [proposed("F1", "const api = 1\n")] : done))
+    return route.fulfill(turn(calls.length === 1 ? [proposed("F1", "const api = 1\n")] : done))
   })
   await setup(page, 1280, "dark", "")
   await (await openComposerMenu(page)).getByRole("menuitemcheckbox", { name: "编程" }).click()

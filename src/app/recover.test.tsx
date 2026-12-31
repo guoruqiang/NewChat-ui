@@ -49,7 +49,8 @@ async function ask(question: string) {
   render(<App />)
   await screen.findByRole("combobox")
   await user.type(await screen.findByRole("textbox"), question + "{Enter}")
-  await waitFor(() => expect(chats).toHaveLength(1))
+  // 第一次提问要现加载请求和存储模块，机器忙时会超过默认的 1 秒。
+  await waitFor(() => expect(chats).toHaveLength(1), { timeout: 5000 })
   return user
 }
 /** 关掉页面再打开。 */

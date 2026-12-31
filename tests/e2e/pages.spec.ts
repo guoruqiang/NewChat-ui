@@ -122,7 +122,7 @@ test("/page 取最近回答，只送选区，失败保留原文并显示脱敏�
     calls.push(route.request().postData()!)
     return route.fulfill(calls.length === 1 ? {
       status: 429, json: { error: { message: "额度不足 sk-browser-test" } },
-    } : turn("responses", "替换后"))
+    } : turn("替换后"))
   })
   const submit = button(page, "发送修改要求")
   await submit.click()
@@ -183,7 +183,7 @@ test("编辑页面时原会话完成也不打开成果，返回对话才清除�
   let calls = 0
   await page.route(responses, async route => {
     if (++calls === 2) await hold.ready
-    await route.fulfill(turn("responses", calls === 1 ? [writeFile("结果.md", "out", "# 整理结果")] : "任务完成了"))
+    await route.fulfill(turn(calls === 1 ? [writeFile("结果.md", "out", "# 整理结果")] : "任务完成了"))
   })
   await setup(page, 1280, "light", "")
   await page.getByRole("combobox").click()
@@ -228,7 +228,7 @@ test("改写可用关闭与 Esc 取消，另一标签的编辑优先于迟到改
   let calls = 0
   await page.route(responses, async route => {
     await holds[calls++].ready
-    await route.fulfill(turn("responses", "迟到的替换"))
+    await route.fulfill(turn("迟到的替换"))
   })
   for (const [index, hold] of holds.entries()) {
     await text.first().evaluate((node: HTMLTextAreaElement) => { node.focus(); node.setSelectionRange(2, 4) })

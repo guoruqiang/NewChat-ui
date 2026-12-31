@@ -11,9 +11,9 @@ export type Server = Awaited<ReturnType<typeof start>>
 export function json(call: Call, value: object, status = 200) {
   call.res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value))
 }
-/** 按请求的协议回答文字或工具调用。 */
+/** 回答文字或工具调用。 */
 export function respond(target: Call, value: string | ReturnType<typeof call>[]) {
-  json(target, turn(target.path === "/v1/responses" ? "responses" : "chat", value).json)
+  json(target, turn(value).json)
 }
 export const line = (value: object) => "data: " + JSON.stringify(value) + "\n\n"
 

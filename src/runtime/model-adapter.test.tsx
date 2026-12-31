@@ -9,7 +9,10 @@ import { ApiError } from "@/lib/types"
 import { getSession } from "@/lib/api/session"
 import { apiClient } from "@/lib/api/client"
 import { login, mockChat, sse } from "@/test/chat"
-import { createFollowUps, modelAdapter } from "./model-adapter"
+import { mockTurns, taskInput } from "@/test/tasks"
+import { rememberRecovery, scopeOf } from "./tasks/recovery"
+import { initialState } from "./tasks/state"
+import { createFollowUps, createModelAdapter, modelAdapter } from "./model-adapter"
 
 function renderThread(modelName: string, reasoningEffort?: string) {
   // 模拟界面线的异常边界，断言能捕获原始 ApiError。
@@ -98,32 +101,48 @@ const photo = {
   content: [{ type: "image" as const, image }],
 }
 
-test.each(["responses", "chat"] as const)("%s 仅按模型允许的温度和思考强度发送，保留零温度", async protocol => {
+test("仅按模型允许的温度和思考强度发送，保留零温度，旧版保存的接口选择不再生效", async () => {
   const session = await login()
   vi.spyOn(settings, "getChatSettings").mockReturnValue({ temperature: 0 })
-  const fetch = vi.fn<typeof globalThis.fetch>(async () => protocol === "responses"
-    ? Response.json({ output: [{ type: "message", content: [{ text: "回复" }] }] })
-    : Response.json({ choices: [{ message: { content: "回复" }, finish_reason: "stop" }] }))
+  const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+    Response.json({ output: [{ type: "message", content: [{ text: "回复" }] }] }))
   vi.stubGlobal("fetch", fetch)
   for (const [reasoning, reasoningEfforts, effort, sendTemperature, effective] of [
     [true, ["high"], "high", true, "high"], [true, ["medium"], "high", false, undefined],
     [true, [], "medium", false, undefined], [false, ["high"], "high", true, undefined],
     [true, ["high"], "auto", true, undefined],
   ] as const) {
-    modelCatalog(session).save([{
-      ...getModelInfo(site.defaultModel), enabled: true, protocol, reasoning, reasoningEfforts: [...reasoningEfforts], sendTemperature,
-    }])
+    modelCatalog(session).save([Object.assign({ protocol: "chat" }, getModelInfo(site.defaultModel), {
+      enabled: true, reasoning, reasoningEfforts: [...reasoningEfforts], sendTemperature,
+    })])
     const thread = renderThread(site.defaultModel, effort)
     act(() => { thread.append("测试") })
     await waitFor(() => expect(thread.getState().messages.at(-1)?.status?.type).toBe("complete"))
     const [url, init] = fetch.mock.calls.at(-1)!
-    expect(url).toBe(site.apiBase + (protocol === "responses" ? "/v1/responses" : "/v1/chat/completions"))
+    expect(url).toBe(site.apiBase + "/v1/responses")
     const body = JSON.parse(String(init?.body))
     if (sendTemperature) expect(body.temperature).toBe(0)
     else expect(body).not.toHaveProperty("temperature")
-    expect(body.reasoning).toEqual(protocol === "responses" && effective ? { effort: effective, summary: "auto" } : undefined)
-    expect(body.reasoning_effort).toBe(protocol === "chat" ? effective : undefined)
+    expect(body.reasoning).toEqual(effective && { effort: effective, summary: "auto" })
   }
+})
+
+test("旧版用聊天补全接口开始的任务按原接口接着做完", async () => {
+  const input = await taskInput("chat", { model: site.defaultModel })
+  modelCatalog(input.session).save([{ ...getModelInfo(site.defaultModel), enabled: true }])
+  const state = { ...initialState(input), phase: "interrupted" as const, scope: await scopeOf(input) }
+  const runConfig = { custom: { mode: "work", resumeTask: true } }
+  rememberRecovery(runConfig, { state, content: [], release() {} })
+  const bodies = mockTurns("chat", "接着做完")
+  const run = createModelAdapter(() => undefined, () => "thread").run({
+    messages: input.messages, runConfig, abortSignal: input.request.signal, context: { config: { modelName: site.defaultModel } },
+    unstable_assistantMessageId: "next", unstable_getMessage: () => input.messages[0] as never,
+  })
+  let last
+  if (Symbol.asyncIterator in run) for await (const result of run) last = result
+  expect(JSON.stringify(last)).toContain("接着做完")
+  expect(bodies).toHaveLength(1)
+  expect(JSON.parse(bodies[0])).toHaveProperty("messages")
 })
 
 test.each([1, 3, 20, undefined])("只保留最近几轮不扩大原设置 %s，搜索与对话共用本次条数", async contextCount => {

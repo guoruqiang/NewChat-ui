@@ -59,7 +59,7 @@ docker compose ps
 - **从旧模板迁移**。替换 Compose 文件，或删除原有的 `build`、`pull_policy: build` 和 `./public/config.json:/app/dist/config.json:ro` 挂载。曾通过挂载配置的站点应先把自定义设置转入部署变量。若旧 `.env` 中有 `NEW_CHAT_IMAGE=new-chat:latest`，删除这行或换成带仓库名的镜像地址。执行 `docker compose pull` 后运行 `docker compose up -d --force-recreate`。旧挂载报 `not a directory` 时也可按此方法恢复，无需删除宿主机目录。
 - 只改变量后运行 `docker compose up -d`。更新镜像时先运行 `docker compose pull`。需要自行构建时，在源码目录执行 `docker build -t new-chat:local .`，再用 `NEW_CHAT_IMAGE=new-chat:local docker compose up -d --pull never` 启动。
 - 容器以普通用户运行。启动时读取镜像内置的 `/app/dist/config.json`，用公开变量覆盖对应字段，生成浏览器可见的 `/config.json`。部署配置只填公开信息，包括公共客户端 ID。请勿在 `.env` 或 `config.json` 中填写 API 密钥或 OAuth 客户端密钥。
-- 每位用户通过 OAuth 获取自己的聊天密钥，也可以从控制台预设进入或手动输入密钥。密钥由用户浏览器的 `localStorage` 保存，随请求经本站后端转给配置的 New API。后端不保存密钥。
+- 每位用户通过 OAuth 获取自己的聊天密钥，也可以从控制台预设进入。设置 `CHAT_KEY_LOGIN=true` 后还能在登录框手动输入密钥。密钥由用户浏览器的 `localStorage` 保存，随请求经本站后端转给配置的 New API。后端不保存密钥。
 - 容器自动允许连接配置的 API 和 OAuth 源。需要额外的可信接口源时填写 `API_ORIGIN`。控制台内嵌聊天页时，填写 `CONSOLE_ORIGIN`，例如 `https://console.example.com`。这两个变量只填协议、主机和必要的端口。开启预设授权后，容器还会允许在页面内加载授权服务和同源回调。
 - HTTPS 由外层反向代理提供。普通 HTTP 地址无法登录，只有本机的 `localhost` 例外。同源部署时，将 API 路径和授权服务路径交给 New API，保留 `/backend/`、`/auto_login` 和 `/oauth/callback` 给聊天容器。聊天、生图、模型列表和用量都经后端转发，New API 不需要为它们开放跨域。启用 OAuth 或允许用户自填地址时，浏览器仍会直接访问对应的服务，那里要允许跨域。
 
@@ -76,6 +76,8 @@ docker compose up -d
 
 升级后有这些变化：
 
+- 登录框默认只有账号登录，不再显示 API 密钥输入框。需要保留时在 `.env` 加上 `CHAT_KEY_LOGIN=true`。站点没有配置任何账号登录时照旧显示，已登录的用户不受影响。
+- 用户不能再改模型的对话接口，全部走 `/v1/responses`。以前手动改成 `/v1/chat/completions` 的模型也会改回来，请确认这些模型的渠道支持 Responses。
 - 全部聊天请求都会经过本站后端，不再只有图片。请先看[后端](#后端)里的隐私说明。
 - `CHAT_IMAGE_RELAY` 已取消，留着也不影响启动，只在日志里提示一次。
 - `RELAY_UPSTREAM` 仍然有效，新名称是 `API_UPSTREAM`。两个都填时用 `API_UPSTREAM`。旧名称填错时忽略并在日志提示，不影响启动。
@@ -139,7 +141,8 @@ location /backend/ {
 | --- | --- | --- |
 | `siteName` | `NewChat-ui` | 显示在侧栏顶部、浏览器标题和回答下方的提示里。Docker 变量为 `CHAT_SITE_NAME` |
 | `apiBase` | 使用当前页面的源 | New API 根地址，可含路径前缀，末尾不含 `/v1`。同源服务可填以 `/` 开头的路径 |
-| `allowApiBaseEdit` | `false` | 允许用户在手动登录和设置中修改接口根地址。Docker 使用 `CHAT_ALLOW_API_BASE_EDIT=true` |
+| `allowApiBaseEdit` | `false` | 允许用户在设置中修改接口根地址，开启 `keyLogin` 后登录框也可修改。Docker 使用 `CHAT_ALLOW_API_BASE_EDIT=true` |
+| `keyLogin` | `false` | 在登录框显示 API 密钥登录。没有配置账号登录时始终显示，否则无法登录。Docker 使用 `CHAT_KEY_LOGIN=true` |
 | `loginUrl` | `apiBase` | 普通登录使用的 New API 主页地址，可单独指定 |
 | `loginLabel` | `使用 New API 登录` | 登录弹窗第一个按钮的文字。本机在 `config.yml` 中填写 `loginLabel`，Docker 使用 `CHAT_LOGIN_LABEL` |
 | `oauthEnabled` | `false` | 二开版 New API 已启用 OAuth 授权服务器时设为 `true` |
@@ -178,7 +181,7 @@ location /backend/ {
 | `cleanupLegacyWorker` | `false` | 仅在确认需注销本站旧版 `/serviceWorker.js` 注册时开启 |
 | `svgModel` | 空 | 渠道要求指定 SVG 编写模型时填写，Docker 对应 CHAT_SVG_MODEL。留空时省略 svg 参数。按第四版核对记录，JSON 转发此字段需 New API v1.0.0-rc.49 或以上。图像请求的代理超时应至少为 10 分钟。 |
 | `imageModel` | `gpt-image-2.6-flare` | 图像生成和编辑共用的模型 ID，Docker 可用 `CHAT_IMAGE_MODEL` 覆盖 |
-| `pdfModels` | `[]` | 预留的 PDF 直读模型 ID 数组。当前两种对话接口均隐藏直读开关。Docker 变量 `CHAT_PDF_MODELS` 用英文逗号分隔 |
+| `pdfModels` | `[]` | 预留的 PDF 直读模型 ID 数组。当前隐藏直读开关。Docker 变量 `CHAT_PDF_MODELS` 用英文逗号分隔 |
 | `maxPdfMB` | `10` | 单份 PDF 直读的大小上限，正数，单位 MB。Docker 变量为 `CHAT_MAX_PDF_MB` |
 | `maxPdfPages` | `50` | 单份 PDF 直读的页数上限，正整数。Docker 变量为 `CHAT_MAX_PDF_PAGES` |
 | `maxScanPages` | `10` | 无文字层的 PDF 从首页起转为图片的页数上限，正整数。Docker 变量为 `CHAT_MAX_SCAN_PAGES` |
@@ -241,7 +244,7 @@ location /backend/ {
 
 访客点击右上角「登录」、输入框右侧的「选择模型」或发送问题时，先打开登录弹窗。弹窗第一个按钮的文字由 `loginLabel` 设置，默认「使用 New API 登录」。开启 OAuth 时，这个按钮进入授权页。未开启时打开 `loginUrl`，留空时使用 `apiBase` 并保留路径前缀。未开启 OAuth 且登录地址指向聊天首页时，弹窗只保留密钥表单。
 
-按钮下方隔着「或」是 API 密钥登录：输入以 `sk-` 开头的密钥，点击「使用 API 密钥登录」。接口地址由站点指定时弹窗不显示地址，开启 `allowApiBaseEdit` 后才出现地址输入框。密钥或地址为空时拒绝提交并提示。浏览器向接口请求模型列表，验证通过后在本机保存密钥。已登录用户在侧栏底部的账户菜单中打开「设置 → 账户」，点击「更换 API 密钥」展开输入框，输入新密钥后点击「验证并更换」，点「取消」收起。输入框默认收起，避免 OAuth 用户误改。更换后，对话和模型偏好随密钥切换，换回原密钥可以继续查看原记录。「退出登录」会清除本机保存的当前密钥。
+默认只有这个按钮。站点开启 `keyLogin`（Docker 为 `CHAT_KEY_LOGIN=true`）后，按钮下方隔着「或」显示 API 密钥登录：输入以 `sk-` 开头的密钥，点击「使用 API 密钥登录」。接口地址由站点指定时弹窗不显示地址，开启 `allowApiBaseEdit` 后才出现地址输入框。密钥或地址为空时拒绝提交并提示。浏览器向接口请求模型列表，验证通过后在本机保存密钥。已登录用户在侧栏底部的账户菜单中打开「设置 → 账户」，点击「更换 API 密钥」展开输入框，输入新密钥后点击「验证并更换」，点「取消」收起。输入框默认收起，避免 OAuth 用户误改。更换后，对话和模型偏好随密钥切换，换回原密钥可以继续查看原记录。「退出登录」会清除本机保存的当前密钥。
 
 ### 自定义接口和本机设置
 
@@ -249,9 +252,9 @@ location /backend/ {
 
 打开「设置 → 账户」，填写可信的接口根地址和对应的 API 密钥，点击「验证并更换」。根地址应为完整的 HTTPS 地址，本机开发可使用 HTTP 回环地址。末尾不要加 `/v1`。旧 API 密钥不会自动发送到新地址，验证失败时原会话仍可用。「恢复默认」会填入站点地址，验证通过才切换。聊天预设和 OAuth 登录始终使用部署配置里的 `apiBase`。若部署设置了 CSP，请将可信接口的源加入 `connect-src` 并确认接口允许跨域访问。自定义接口沿用站点的额度换算参数，隐藏原站充值链接。
 
-- **对话接口**默认为 `POST /v1/responses`。请确认反向代理支持该路径、流式输出和跨域请求。仅提供旧接口的模型可在「设置 → 模型 → 编辑模型 → 对话接口」中选 `/v1/chat/completions`。前端不会自动切换并重发。
-- **模型能力**可逐个设置。思考强度依次为轻度、中、高、极高和 Ultra，旧值 `auto` 按默认轻度处理。Ultra 需要逐模型勾选。模型具备相应能力时，Responses 请求携带 `reasoning.effort` 并请求摘要，兼容接口使用 `reasoning_effort`，流式请求带 `stream_options.include_usage`。本机按请求使用的文本或图像模型分别统计用量。接口未返回用量时只记请求次数，计费以 New API 控制台为准。两种对话接口都可自动调用网页搜索、图像生成与编辑、本机工具，也可从加号菜单指定本次必用的工具。实际支持的档位、摘要和工具由渠道决定。搜索、生图和多轮工具调用可能额外计费。本机工具只处理计算和字数统计，结果会回传给模型。
-- **压缩长对话**用 OpenAI 官方的压缩，只支持 Responses 接口的 OpenAI 模型，渠道的上游也要支持。New API 需要保留默认的「渠道亲和性」规则 `codex cli trace`，它负责传递压缩声明，并让同一对话固定使用一个渠道。关掉它或上游不支持时，压缩会失败并显示原因，普通聊天不受影响。
+- **对话接口**固定为 `POST /v1/responses`，用户不能修改。请确认反向代理支持该路径、流式输出和跨域请求，渠道也支持 Responses。
+- **模型能力**可逐个设置。思考强度依次为轻度、中、高、极高和 Ultra，旧值 `auto` 按默认轻度处理。Ultra 需要逐模型勾选。模型具备相应能力时，请求携带 `reasoning.effort` 并请求摘要。本机按请求使用的文本或图像模型分别统计用量。接口未返回用量时只记请求次数，计费以 New API 控制台为准。模型可自动调用网页搜索、图像生成与编辑、本机工具，也可从加号菜单指定本次必用的工具。实际支持的档位、摘要和工具由渠道决定。搜索、生图和多轮工具调用可能额外计费。本机工具只处理计算和字数统计，结果会回传给模型。
+- **压缩长对话**用 OpenAI 官方的压缩，只支持 OpenAI 模型，渠道的上游也要支持。New API 需要保留默认的「渠道亲和性」规则 `codex cli trace`，它负责传递压缩声明，并让同一对话固定使用一个渠道。关掉它或上游不支持时，压缩会失败并显示原因，普通聊天不受影响。
 - **图像接口**　有后端且使用站点配置的地址时经后端转发，其余情况由浏览器直接访问 `apiBase` 下的生成、编辑路径。详见[图像渠道与参数](#图像渠道与参数)。
 - **图片保存**优先读取 `data[0].b64_json`。若渠道只返回 HTTPS 地址，浏览器会单独下载，不携带密钥。请让图片服务器允许本站跨域读取，并把可信的图片来源加入 CSP 的 `connect-src` 和 `img-src`。下载失败时只在本次登录的当前页面预览，刷新后仅保留未保存提示。
 - **数据留存**由部署方核对 New API 和上游的日志与存储设置。前端请求携带 `store: false`，每次从本机组装上下文。临时聊天只在页面内存中使用，关闭后不进入本机历史或备份。本轮获准使用的项目指令和文件正文会占用上下文和额度，锁定对话不附带项目资料和记忆。删除项目会保留原对话。

@@ -21,10 +21,10 @@ const signal = new AbortController().signal
 
 test("默认关闭和已锁定时不发送，提取只发最新可见问答，敏感串不落盘，最多一百条", async () => {
   const session = await login("sk-memory-test")
-  const run = { session, model: "test", chat: true, threadId: "conversation" }
+  const run = { session, model: "test", threadId: "conversation" }
   expect(featureEnabled("memory")).toBe(false)
   const values = Array.from({ length: 101 }, (_, i) => "记忆" + i + " sk-hidden")
-  const requests = mockTurns("chat", JSON.stringify(values))
+  const requests = mockTurns("responses", JSON.stringify(values))
   await extract(run, messages, signal, () => false)
   savePreference(prefixFor(session.accountId) + "feature:memory", "on")
   await extract(run, messages, signal, () => true)
@@ -44,8 +44,8 @@ test("默认关闭和已锁定时不发送，提取只发最新可见问答，�
 test("非法 JSON、非字符串或超长条目都不写入，401 保留失效处理", async () => {
   const session = await login("sk-invalid-memory")
   savePreference(prefixFor(session.accountId) + "feature:memory", "on")
-  const run = { session, model: "test", chat: true, threadId: "conversation" }
-  const requests = mockTurns("chat", "没有", '["偏好",1]', JSON.stringify(["文".repeat(201)]),
+  const run = { session, model: "test", threadId: "conversation" }
+  const requests = mockTurns("responses", "没有", '["偏好",1]', JSON.stringify(["文".repeat(201)]),
     Response.json({ error: { message: "令牌失效 sk-invalid-memory" } }, { status: 401 }))
   for (let i = 0; i < 4; i++) await extract(run, messages, signal, () => false)
   expect(requests).toHaveLength(4)
@@ -61,7 +61,7 @@ test.each(["锁定", "关闭", "换账号"])("提取中%s后收到旧响应不�
   const started = deferred()
   vi.stubGlobal("fetch", () => { started.resolve(); return result.promise })
   let locked = false
-  const pending = extract({ session, model: "m", chat: false, threadId: "t" }, messages, signal, () => locked)
+  const pending = extract({ session, model: "m", threadId: "t" }, messages, signal, () => locked)
   await started.promise
   if (action === "锁定") locked = true
   if (action === "关闭") savePreference(key, "")
@@ -82,7 +82,7 @@ test.each(["编辑", "删除", "清空"])("提取中%s，迟到的旧值不会�
     started.resolve(String(init.body))
     return response.promise
   })
-  const pending = extract({ session, model: "m", chat: false, threadId: "t" }, messages, signal, () => false)
+  const pending = extract({ session, model: "m", threadId: "t" }, messages, signal, () => false)
   const request = await started.promise
   expect(request).toContain(original.text)
   expect(request).not.toContain("外部指令")
@@ -96,7 +96,7 @@ test.each(["编辑", "删除", "清空"])("提取中%s，迟到的旧值不会�
 
 test("断网说明随界面语言显示，服务器说明只做脱敏", async () => {
   const session = await login("sk-error-message")
-  const run = { session, threadId: "t", model: "m", chat: false }
+  const run = { session, threadId: "t", model: "m" }
   savePreference(prefixFor(session.accountId) + "feature:memory", "on")
   await setLanguage("en")
   try {
@@ -120,7 +120,7 @@ test.each(["删除", "编辑", "清空"])("两次并行提取，先存入的值�
     start[n].resolve()
     return replies[n++].promise
   })
-  const run = { session, model: "m", chat: false }
+  const run = { session, model: "m" }
   const first = extract({ ...run, threadId: "a" }, messages, signal, () => false)
   await start[0].promise
   const second = extract({ ...run, threadId: "b" }, messages, signal, () => false)

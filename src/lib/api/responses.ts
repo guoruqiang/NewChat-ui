@@ -592,7 +592,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
         }
       }
       if (signal.aborted) return
-      if (!completed) throw new IncompleteResponse("server", "对话未完整返回，请重试或检查模型的对话接口。", res.status)
+      if (!completed) throw new IncompleteResponse("server", "对话未完整返回，请重试。", res.status)
       for (const item of output) {
         if (item.type === "function_call") checkCall(item, res.status, completed, true)
         if (item.type === "message" && isCallFailure(item)) throw apiError(item, res.status, completed.response, completed)

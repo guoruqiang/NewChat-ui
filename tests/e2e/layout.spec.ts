@@ -998,6 +998,29 @@ test("登录弹窗先列出可改名的 New API 登录，未启用 OAuth 时打�
   await expect(page).toHaveURL(site.loginUrl)
 })
 
+for (const width of [1280, 390]) test("登录弹窗默认只有账号登录，设置里也不能改模型接口 " + width, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 })
+  await page.route("**/config.json", route => route.fulfill({ json: { ...testConfig, keyLogin: undefined } }))
+  await page.goto("/")
+  await page.getByRole("button", { name: "登录", exact: true }).click()
+  const dialog = page.getByRole("dialog", { name: "登录" })
+  await expect(dialog.getByRole("button")).toHaveText(["使用 New API 登录", "关闭"])
+  await expect(dialog.getByRole("textbox")).toHaveCount(0)
+  await expect(dialog.getByLabel("API 密钥", { exact: true })).toHaveCount(0)
+  await expect(dialog.getByText("或", { exact: true })).toHaveCount(0)
+  await checkWidth(page)
+  await page.screenshot({ path: "test-results/CN/login-" + width + ".png", animations: "disabled" })
+  await page.goto(home)
+  await expect(page.getByRole("combobox")).toBeVisible()
+  await (await openComposerMenu(page)).getByRole("menuitem", { name: "对话设置" }).click()
+  const settings = await selectCategory(page, "模型")
+  await settings.getByRole("button", { name: "编辑模型 " + site.defaultModel }).click()
+  await expect(settings.getByRole("switch", { name: "发送温度参数" })).toBeVisible()
+  await expect(settings).not.toContainText(/对话接口|\/v1\//)
+  await checkWidth(page)
+  await page.screenshot({ path: "test-results/CN/model-" + width + ".png", animations: "disabled" })
+})
+
 test("可编辑接口地址时，空地址会阻止密钥登录，补全后才能验证", async ({ page }) => {
   await page.route("**/config.json", route => route.fulfill({ json: { ...testConfig, allowApiBaseEdit: true } }))
   let validations = 0

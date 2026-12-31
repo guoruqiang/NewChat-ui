@@ -2,6 +2,7 @@
 export const testConfig = {
   apiBase: "https://api.example.test/gateway",
   loginUrl: "https://console.example.test/login",
+  keyLogin: true,
   consoleUrl: "https://console.example.test/billing",
   defaultModel: "gpt-6.3-astra",
   visionModels: ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.1-sol"],

@@ -34,11 +34,19 @@ test("未配置名称时显示「使用 New API 登录」，开启 OAuth 时同�
   expect(redirect).toHaveBeenCalledWith("未发的问题")
 })
 
-test("没有可跳转的登录页时只显示 API 密钥登录", () => {
-  const { dialog } = open({ apiBase: "", loginUrl: "", oauthEnabled: false })
+test("没有可跳转的登录页时始终显示 API 密钥登录，否则无法登录", () => {
+  const { dialog } = open({ keyLogin: false, apiBase: "", loginUrl: "", oauthEnabled: false })
   expect(within(dialog).queryByRole("button", { name: "使用 New API 登录" })).toBeNull()
   expect(within(dialog).queryByText("或", { exact: true })).toBeNull()
   expect(within(dialog).getByRole("button", { name: "使用 API 密钥登录" })).toBeDefined()
+})
+
+test("默认只有账号登录，站点开启后才显示 API 密钥登录", () => {
+  const { dialog } = open({ keyLogin: false })
+  expect(within(dialog).getByRole("button", { name: "使用 New API 登录" })).toBeDefined()
+  expect(within(dialog).queryByText("或", { exact: true })).toBeNull()
+  expect(within(dialog).queryByLabelText("API 密钥")).toBeNull()
+  expect(within(dialog).queryByRole("button", { name: "使用 API 密钥登录" })).toBeNull()
 })
 
 test("接口地址由站点指定时不显示，也不能在弹窗里修改", () => {

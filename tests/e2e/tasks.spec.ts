@@ -11,7 +11,7 @@ for (const width of [1280, 390]) for (const color of ["light", "dark"] as const)
     await page.route(responses, route => {
       requests.push(route.request().postData()!)
       const result = [[plan()], [calculate], [plan(true)], "核对完毕，费用总计 25 元。"][requests.length - 1]
-      return route.fulfill(turn("responses", result))
+      return route.fulfill(turn(result))
     })
     await setup(page, width, color)
     expect(api.requests.some(r => /\/engine-/.test(r))).toBe(false)

@@ -76,9 +76,9 @@ export function contextSettings(recentOnly: boolean) {
 export type Compact = Compaction & Reader & { until: string; at: number; kept: number }
 type Reader = { model: string; owner: string }
 
-/** 只有 Responses 接口的 OpenAI 模型支持官方压缩。不支持时返回空。 */
+/** 只有 OpenAI 模型支持官方压缩。不支持时返回空。 */
 export function compactReader(session: Session | null, model?: ModelInfo): Reader | undefined {
-  return session && model?.vendor === "OpenAI" && model.protocol !== "chat"
+  return session && model?.vendor === "OpenAI"
     ? { model: model.id, owner: session.keyId ?? session.accountId } : undefined
 }
 

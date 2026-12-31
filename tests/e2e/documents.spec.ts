@@ -792,12 +792,10 @@ async function pdfPreference(page: Page, override?: boolean) {
   }, { id: site.defaultModel, override })
 }
 
-test("两种接口都隐藏 PDF 直读，保留站点初值和既有模型的手动关闭设置", async ({ page }, info) => {
+test("隐藏 PDF 直读，保留站点初值和既有模型的手动关闭设置", async ({ page }, info) => {
   await start(page, { pdfModels: [site.defaultModel] })
   const editor = await edit(page)
   const pdf = editor.getByRole("switch", { name: "直接读取 PDF" })
-  await expect(pdf).toHaveCount(0)
-  await editor.getByLabel("对话接口").selectOption("chat")
   await expect(pdf).toHaveCount(0)
   await page.screenshot({ path: info.outputPath("pdf-model.png"), animations: "disabled" })
   await save(page)
@@ -806,8 +804,6 @@ test("两种接口都隐藏 PDF 直读，保留站点初值和既有模型的手
   await page.reload()
   await edit(page)
   await expect(pdf).toHaveCount(0)
-  await expect(editor.getByLabel("对话接口")).toHaveValue("chat")
-  await editor.getByLabel("对话接口").selectOption("responses")
   await save(page)
   expect(await pdfPreference(page)).toBe(false)
 })
@@ -858,23 +854,6 @@ test("超过大小、页数各有提示，协议接入前同一问题的三篇�
   await page.reload()
   await page.getByRole("navigation").getByText("比较三篇论文").click()
   await expect(page.getByText("超过 1 页，改用提取的文字")).toBeVisible()
-})
-
-test("兼容接口接入前只发送提取的文字，不泄露文件块和备用字段", async ({ page }) => {
-  await start(page, { pdfModels: [site.defaultModel] })
-  const editor = await edit(page)
-  await editor.getByLabel("对话接口").selectOption("chat")
-  await save(page)
-  const requests: string[] = []
-  await page.route(site.apiBase + "/v1/chat/completions", route => {
-    requests.push(route.request().postData()!)
-    return route.fulfill({ json: { choices: [{ message: { content: reply }, finish_reason: "stop" }] } })
-  })
-  await upload(page, paper("待阅读.pdf", "only text"))
-  await send(page, "概括论文")
-  expect(requests).toHaveLength(1)
-  expect(JSON.parse(requests[0]).messages[0].content).toBe('概括论文\n<attachment name="待阅读.pdf">\nonly text\n</attachment>')
-  expect(requests[0]).not.toMatch(/file_data|fallback|base64|fileId/)
 })
 
 test("无文字层的 PDF 只发送允许的前两页，按 1600 像素渲染，备份和资料库保留整组页面", async ({ page, api }, info) => {

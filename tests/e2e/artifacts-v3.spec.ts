@@ -3,7 +3,7 @@ import { picture } from "../../src/test/office"
 import { action, button, closeFile, download, edit, exportAll, history, openFile, panel, pick, restoreAll, writeFile } from "./artifact-fixtures"
 import { openComposerMenu, selectCategory } from "./controls"
 import { reply, site, test, waitForSavedReply } from "./mock-api"
-import { ask, call, completions, latch, plan, responses, setup, shot, turn, useCompletions } from "./task-fixtures"
+import { ask, call, latch, plan, responses, setup, shot, turn } from "./task-fixtures"
 
 const side = (page: Page) => page.getByRole("region", { name: "右侧栏" })
 
@@ -41,7 +41,7 @@ for (const width of [1280, 390]) {
         const result = body.input.find((p: { type: string }) => p.type === "function_call_output")
         id = JSON.parse(JSON.parse(result.output).output).file_id
       }
-      return route.fulfill(turn("responses", [
+      return route.fulfill(turn([
         [writeFile(report, "first", text), writeFile("读数.csv", "second", "列名\n3")], done,
         [call("write_file", "partial", { file_id: id, base_version: 1, content: "降雨 12 mm" })], "已改好",
       ][calls.length - 1]))
@@ -133,7 +133,7 @@ test("局部任务只回复文字或遇到 HTTP 错误，均不恢复为普通�
   await page.route(responses, route => {
     calls.push(route.request().postData()!)
     if (calls.length === 4) return route.fulfill({ status: 500, json: { error: { message: "channel failure" } } })
-    return route.fulfill(turn("responses", [[writeFile(report, "doc", snippet)], done, "改好了"][calls.length - 1]))
+    return route.fulfill(turn([[writeFile(report, "doc", snippet)], done, "改好了"][calls.length - 1]))
   })
   await setup(page, 1280, "light", "")
   await work(page)
@@ -183,7 +183,7 @@ test("局部任务已写入新版本后总结报错，提示核对已保存内�
       id = JSON.parse(JSON.parse(output.output).output).file_id
     }
     if (n === 4) return route.fulfill({ status: 500, json: { error: { message: "summary failed sk-private" } } })
-    return route.fulfill(turn("responses", [[writeFile(report, "doc", "原文")], done,
+    return route.fulfill(turn([[writeFile(report, "doc", "原文")], done,
       [call("write_file", "change", { file_id: id, base_version: 1, content: "已修订" })]][n - 1]))
   })
   await setup(page, 1280, "light", "")
@@ -211,7 +211,7 @@ test("局部任务已写入新版本后总结报错，提示核对已保存内�
 
 test("关闭自动打开后仍可手动访问，已有未保存编辑不被新任务替换", async ({ page }) => {
   let n = 0
-  await page.route(responses, route => route.fulfill(turn("responses", [
+  await page.route(responses, route => route.fulfill(turn([
     [writeFile(report, "one", "正文")], done, [writeFile("新成果.md", "two", "新内容")], "第二次完成",
   ][n++])))
   await setup(page, 1280, "dark", "")
@@ -243,7 +243,7 @@ test("在其他会话完成的任务及未完成计划不自动打开", async ({
   await page.route(responses, async route => {
     const step = n++
     if (step === 1) await wait.ready
-    await route.fulfill(turn("responses", [[writeFile(report, "one", "# 后台")], done,
+    await route.fulfill(turn([[writeFile(report, "one", "# 后台")], done,
       [plan(), writeFile("未完成.md", "two", "任务未完成")], "缺一项"][step]))
   })
   await setup(page, 1280, "light", "")
@@ -280,72 +280,69 @@ async function savedThreads(page: Page, messages = false) {
   }, messages)
 }
 
-for (const protocol of ["responses", "chat"] as const) {
-  test("摘要默认关闭，只按点击发送本分支可见内容，刷新不覆盖元数据 " + protocol, async ({ page }) => {
-    const calls: string[] = []
-    const pending = latch()
-    await page.route(protocol === "chat" ? completions : responses, async route => {
-      const raw = route.request().postData()!
-      calls.push(raw)
-      const n = calls.length
-      if (n === 5) await pending.ready
-      if (n === 6) return route.fulfill({ status: 429, json: { error: { message: "channel limit sk-hidden" } } })
-      const value = ["弃用回答", "有效回答", "1. 初次摘要 sk-summary", "新消息", "2. 刷新摘要"][n - 1]
-      if (n === 2 && protocol === "responses") {
-        const body = [{ type: "response.reasoning_summary_text.delta", delta: "思考过程不发送" },
-          { type: "response.output_text.delta", delta: value }, { type: "response.completed" }]
-          .map(event => "data: " + JSON.stringify(event) + "\n\n").join("")
-        return route.fulfill({ contentType: "text/event-stream", body })
-      }
-      return route.fulfill(turn(protocol, value))
-    })
-    await setup(page, 1280, protocol === "responses" ? "light" : "dark", "")
-    if (protocol === "chat") await useCompletions(page)
-    await pick(page, ["私有附件.txt", "附件正文不能带入"])
-    await ask(page, "我的问题 sk-test-user")
-    await waitForSavedReply(page, "弃用回答")
-    await button(page, "右侧栏").click()
-    await expect(side(page)).toBeVisible()
-    await expect(side(page).getByText("对话摘要")).toHaveCount(0)
-    expect(calls).toHaveLength(1)
-    await enableSummary(page)
-    await expect(button(side(page), "生成摘要")).toBeVisible()
-    await button(page, "重新生成").click()
-    await waitForSavedReply(page, "有效回答")
-    expect(calls).toHaveLength(2)
-    await button(side(page), "生成摘要").click()
-    await expect(side(page).locator('[aria-live="polite"]')).toHaveText("1. 初次摘要 [已隐藏]")
-    expect(calls).toHaveLength(3)
-    expect(JSON.parse(calls[2])).toMatchObject({ model: site.defaultModel, stream: false, store: false })
-    expect(calls[2]).toContain("用 5 条以内要点总结目标、已完成、待办")
-    expect(calls[2]).toContain("我的问题")
-    expect(calls[2]).toContain("有效回答")
-    expect(calls[2]).not.toMatch(/弃用回答|思考过程不发送|私有附件|附件正文不能带入|sk-test-user|sk-browser-test|system/)
-    await ask(page, "补充材料")
-    await waitForSavedReply(page, "新消息")
-    await expect(side(page)).toContainText("有新内容，可刷新")
-    expect(calls).toHaveLength(4)
-    await shot(page, "BA/summary-" + protocol)
-    await button(side(page), "刷新").click()
-    await expect(button(side(page), "正在生成摘要…")).toBeDisabled()
-    expect(calls).toHaveLength(5)
-    expect(calls[4]).toContain("新消息")
-    await (await openComposerMenu(page)).getByRole("menuitemcheckbox", { name: "编程" }).click()
-    pending.release()
-    await expect(side(page)).toContainText("2. 刷新摘要")
-    await expect(side(page)).not.toContainText("有新内容，可刷新")
-    await expect.poll(() => savedThreads(page)).toMatchObject([{ custom: {
-      lastMessageAt: expect.any(Number), mode: "code", summary: { text: "2. 刷新摘要", messageId: expect.any(String) },
-    } }])
-    await button(side(page), "刷新").click()
-    await expect(side(page).getByRole("alert")).toContainText("HTTP 429 channel limit [已隐藏]")
-    await expect(side(page)).not.toContainText("sk-hidden")
-    await page.reload()
-    await page.getByRole("navigation").getByText(/我的问题/).click()
-    await expect(side(page)).toContainText("2. 刷新摘要")
-    expect(calls).toHaveLength(6)
+test("摘要默认关闭，只按点击发送本分支可见内容，刷新不覆盖元数据", async ({ page }) => {
+  const calls: string[] = []
+  const pending = latch()
+  await page.route(responses, async route => {
+    const raw = route.request().postData()!
+    calls.push(raw)
+    const n = calls.length
+    if (n === 5) await pending.ready
+    if (n === 6) return route.fulfill({ status: 429, json: { error: { message: "channel limit sk-hidden" } } })
+    const value = ["弃用回答", "有效回答", "1. 初次摘要 sk-summary", "新消息", "2. 刷新摘要"][n - 1]
+    if (n === 2) {
+      const body = [{ type: "response.reasoning_summary_text.delta", delta: "思考过程不发送" },
+        { type: "response.output_text.delta", delta: value }, { type: "response.completed" }]
+        .map(event => "data: " + JSON.stringify(event) + "\n\n").join("")
+      return route.fulfill({ contentType: "text/event-stream", body })
+    }
+    return route.fulfill(turn(value))
   })
-}
+  await setup(page, 1280, "light", "")
+  await pick(page, ["私有附件.txt", "附件正文不能带入"])
+  await ask(page, "我的问题 sk-test-user")
+  await waitForSavedReply(page, "弃用回答")
+  await button(page, "右侧栏").click()
+  await expect(side(page)).toBeVisible()
+  await expect(side(page).getByText("对话摘要")).toHaveCount(0)
+  expect(calls).toHaveLength(1)
+  await enableSummary(page)
+  await expect(button(side(page), "生成摘要")).toBeVisible()
+  await button(page, "重新生成").click()
+  await waitForSavedReply(page, "有效回答")
+  expect(calls).toHaveLength(2)
+  await button(side(page), "生成摘要").click()
+  await expect(side(page).locator('[aria-live="polite"]')).toHaveText("1. 初次摘要 [已隐藏]")
+  expect(calls).toHaveLength(3)
+  expect(JSON.parse(calls[2])).toMatchObject({ model: site.defaultModel, stream: false, store: false })
+  expect(calls[2]).toContain("用 5 条以内要点总结目标、已完成、待办")
+  expect(calls[2]).toContain("我的问题")
+  expect(calls[2]).toContain("有效回答")
+  expect(calls[2]).not.toMatch(/弃用回答|思考过程不发送|私有附件|附件正文不能带入|sk-test-user|sk-browser-test|system/)
+  await ask(page, "补充材料")
+  await waitForSavedReply(page, "新消息")
+  await expect(side(page)).toContainText("有新内容，可刷新")
+  expect(calls).toHaveLength(4)
+  await shot(page, "BA/summary")
+  await button(side(page), "刷新").click()
+  await expect(button(side(page), "正在生成摘要…")).toBeDisabled()
+  expect(calls).toHaveLength(5)
+  expect(calls[4]).toContain("新消息")
+  await (await openComposerMenu(page)).getByRole("menuitemcheckbox", { name: "编程" }).click()
+  pending.release()
+  await expect(side(page)).toContainText("2. 刷新摘要")
+  await expect(side(page)).not.toContainText("有新内容，可刷新")
+  await expect.poll(() => savedThreads(page)).toMatchObject([{ custom: {
+    lastMessageAt: expect.any(Number), mode: "code", summary: { text: "2. 刷新摘要", messageId: expect.any(String) },
+  } }])
+  await button(side(page), "刷新").click()
+  await expect(side(page).getByRole("alert")).toContainText("HTTP 429 channel limit [已隐藏]")
+  await expect(side(page)).not.toContainText("sk-hidden")
+  await page.reload()
+  await page.getByRole("navigation").getByText(/我的问题/).click()
+  await expect(side(page)).toContainText("2. 刷新摘要")
+  expect(calls).toHaveLength(6)
+})
 
 test("摘要显示本分支引文和文件标签，清除引用标记，HTTP 200 异常给出具体原因", async ({ page }) => {
   const calls: string[] = []
@@ -354,7 +351,7 @@ test("摘要显示本分支引文和文件标签，清除引用标记，HTTP 200
     calls.push(route.request().postData()!)
     if (calls.length === 3) return route.fulfill({ status: 200, body: "不可解析的响应 sk-upstream" })
     if (calls.length === 4) return route.fulfill({ status: 200, json: { output: [] } })
-    return route.fulfill(turn("responses", calls.length === 1 ? cited : "第二轮回答"))
+    return route.fulfill(turn(calls.length === 1 ? cited : "第二轮回答"))
   })
   await setup(page, 1280, "light", "")
   await ask(page, "开始")
@@ -382,7 +379,7 @@ test("摘要请求期间切换会话不串写，临时聊天的摘要和手动�
   await page.route(responses, async route => {
     const step = ++n
     if (step === 2) await wait.ready
-    await route.fulfill(turn("responses", ["第一份回复", "迟到摘要", "第二份回复", "临时答复", "临时摘要"][step - 1]))
+    await route.fulfill(turn(["第一份回复", "迟到摘要", "第二份回复", "临时答复", "临时摘要"][step - 1]))
   })
   await setup(page, 1280, "light", "")
   await enableSummary(page)
@@ -436,7 +433,7 @@ test.describe("站点开关", () => {
   test.use({ features: { summary: false, autoOpen: false } })
   test("不显示站点停用的设置或摘要，手动访问成果不受影响", async ({ page }) => {
     let n = 0
-    await page.route(responses, route => route.fulfill(turn("responses", n++ ? done : [writeFile(report, "id", "文章")])))
+    await page.route(responses, route => route.fulfill(turn(n++ ? done : [writeFile(report, "id", "文章")])))
     await setup(page, 1280, "light", "")
     const settings = await general(page)
     await expect(settings.getByText(/自动打开成果|对话摘要/)).toHaveCount(0)
@@ -548,7 +545,7 @@ for (const width of [1280, 390]) {
       }
     })
     let n = 0
-    await page.route(responses, route => route.fulfill(turn("responses", n++ ? done :
+    await page.route(responses, route => route.fulfill(turn(n++ ? done :
       [writeFile("index.html", "html", html), writeFile(report, "doc", "初始报告"), writeFile("原稿.tsv", "text", "# 列名\t**原值**\n  1\t2")])))
     await setup(page, width, width === 1280 ? "light" : "dark", "")
     await work(page)
@@ -623,9 +620,9 @@ test("已写入成果后取消任务不会自动打开，仍能在消息里手�
   const hold = latch()
   let n = 0
   await page.route(responses, async route => {
-    if (n++ === 0) return route.fulfill(turn("responses", [writeFile(report, "write", "保留的初稿")]))
+    if (n++ === 0) return route.fulfill(turn([writeFile(report, "write", "保留的初稿")]))
     await hold.ready
-    await route.fulfill(turn("responses", done))
+    await route.fulfill(turn(done))
   })
   await setup(page, 1280, "light", "")
   await work(page)
@@ -642,7 +639,7 @@ test("已写入成果后取消任务不会自动打开，仍能在消息里手�
 for (const width of [1280, 390]) {
   test("English summary, new document and revision controls " + width, async ({ page }) => {
     let n = 0
-    await page.route(responses, route => route.fulfill(turn("responses",
+    await page.route(responses, route => route.fulfill(turn(
       ++n === 1 ? "I recorded the field notes." : "Review the rainfall totals.")))
     await setup(page, width, width === 1280 ? "dark" : "light", "")
     await enableSummary(page)

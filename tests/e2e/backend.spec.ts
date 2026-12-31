@@ -3,7 +3,7 @@ import { button, exportAll } from "./artifact-fixtures"
 import { json, line, records, respond, test, type Server } from "./backend"
 import { openComposerMenu, selectCategory } from "./controls"
 import { home, loginLink, site, storage, test as direct, waitForSavedReply } from "./mock-api"
-import { ask, call, responses, setup, shot, turn, useCompletions } from "./task-fixtures"
+import { ask, call, responses, setup, shot, turn } from "./task-fixtures"
 
 const png = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAIAAACDRijCAAAAI0lEQVR4nGNMmHSGgRqAiSqmMIwaRAwYDWzCYDSMCIPBF0YAPQAB3pMZjrIAAAAASUVORK5CYII="
 
@@ -389,7 +389,7 @@ direct("没有后端的静态站点直连时，预览帧同样只在内存展示
     }
   }, { path: site.apiBase + "/v1/images/generations", first, end })
   let calls = 0
-  await page.route(responses, route => route.fulfill(turn("responses", ++calls === 1 ? [draw] : "已经画好")))
+  await page.route(responses, route => route.fulfill(turn(++calls === 1 ? [draw] : "已经画好")))
   await page.route(site.apiBase + "/v1/images/generations", route => {
     expect(route.request().postDataJSON()).toMatchObject({ stream: true, partial_images: 2 })
     return route.fulfill({ status: 200, body: "" })
@@ -568,16 +568,14 @@ type Task = { phase: string; requests: number; steps: unknown; agents: unknown; 
 type Part = { type: string; text?: string; toolName?: string; args?: unknown; result?: unknown; url?: string; title?: string; data: Task }
 
 // 发布标准：同一段回答，全程开着和中途关掉网页，结果必须一样。
-for (const protocol of ["responses", "chat"] as const) for (const task of [false, true]) {
-  test(`全程开着与中途关掉网页，保存的问答、来源、用量和请求次数一致 ${protocol} ${task ? "工作任务" : "普通聊天"}`, async ({ context, server }) => {
-    const chat = protocol === "chat"
+for (const task of [false, true]) {
+  test(`全程开着与中途关掉网页，保存的问答、来源、用量和请求次数一致 ${task ? "工作任务" : "普通聊天"}`, async ({ context, server }) => {
     const link = { url: "https://example.org/price", title: "价目表" }
-    const text = (delta: string) => line(chat ? { choices: [{ delta: { content: delta } }] } : { type: "response.output_text.delta", delta })
-    const opening = line(chat ? { choices: [{ delta: { reasoning_content: "先核对价格。" } }] } : { type: "response.reasoning_summary_text.delta", delta: "先核对价格。" }) + text("一共")
-    const ending = text(" 25 元。") + (chat
-      ? line({ choices: [{ delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 30, completion_tokens: 12 } }) + "data: [DONE]\n\n"
-      : line({ type: "response.output_text.annotation.added", annotation: { type: "url_citation", start_index: 0, end_index: 2, ...link } }) +
-        line({ type: "response.completed", response: { usage: { input_tokens: 30, output_tokens: 12 } } }))
+    const text = (delta: string) => line({ type: "response.output_text.delta", delta })
+    const opening = line({ type: "response.reasoning_summary_text.delta", delta: "先核对价格。" }) + text("一共")
+    const ending = text(" 25 元。") +
+      line({ type: "response.output_text.annotation.added", annotation: { type: "url_citation", start_index: 0, end_index: 2, ...link } }) +
+      line({ type: "response.completed", response: { usage: { input_tokens: 30, output_tokens: 12 } } })
     const results: object[] = []
     for (const leave of [false, true]) {
       const before = server.chats.length
@@ -588,7 +586,6 @@ for (const protocol of ["responses", "chat"] as const) for (const task of [false
       }
       let page = await context.newPage()
       await setup(page, 1280, "light", "")
-      if (!leave && chat) await useCompletions(page)
       if (task) await effort(page, "中")
       await ask(page, prompt)
       await expect(answers(page)).toHaveText("一共")
@@ -613,7 +610,7 @@ for (const protocol of ["responses", "chat"] as const) for (const task of [false
     }
     expect(results[1]).toEqual(results[0])
     expect(results[0]).toMatchObject({
-      messages: [{ role: "user" }, { role: "assistant", status: "complete", sources: chat ? [] : [link], parts: expect.arrayContaining([
+      messages: [{ role: "user" }, { role: "assistant", status: "complete", sources: [link], parts: expect.arrayContaining([
         expect.objectContaining({ type: "text", text: "一共 25 元。" }),
         ...task ? [expect.objectContaining({ phase: "completed", requests: 2 }), expect.objectContaining({ tool: "calculate", result: "25" })]
           : [expect.objectContaining({ type: "reasoning", text: "先核对价格。" })],

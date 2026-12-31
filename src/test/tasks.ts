@@ -29,7 +29,7 @@ export const add = call("calculate", "a", { a: 1, b: 2, operation: "add" })
 
 export function turn(protocol: Protocol, result: ReturnType<typeof call>[] | string) {
   if (protocol === "responses") {
-    return Response.json({ output: typeof result === "string" ? [{ type: "message", content: [{ text: result }] }] : result })
+    return Response.json({ output: typeof result === "string" ? [{ type: "message", content: [{ type: "output_text", text: result }] }] : result })
   }
   return Response.json({ choices: [typeof result === "string" ? { message: { content: result }, finish_reason: "stop" }
     : { finish_reason: "tool_calls", message: {

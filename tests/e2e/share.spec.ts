@@ -68,7 +68,7 @@ test("当前分支、非当前会话和页面在断网且禁脚本时都有图�
 test("成果下载所选历史版本的独立离线文件", async ({ page, browser }) => {
   let step = 0
   const name = "报告.md"
-  await page.route(responses, route => route.fulfill(turn("responses", [
+  await page.route(responses, route => route.fulfill(turn([
     [writeFile(name, "doc", content)], "完成",
   ][step++])))
   await setup(page, 1280, "dark", "")

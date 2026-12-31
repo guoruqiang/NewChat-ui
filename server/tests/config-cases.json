@@ -31,6 +31,7 @@
   { "config": { "oauthEnabled": "true" }, "error": "oauthEnabled" },
   { "config": { "oauthEnabled": null }, "error": "oauthEnabled" },
   { "config": { "allowApiBaseEdit": 1 }, "error": "allowApiBaseEdit" },
+  { "config": { "keyLogin": "true" }, "error": "keyLogin" },
   { "config": { "oauthOnPreset": "no" }, "error": "oauthOnPreset" },
   { "config": { "visionModels": "a" }, "error": "模型" },
   { "config": { "visionModels": [" "] }, "error": "模型" },

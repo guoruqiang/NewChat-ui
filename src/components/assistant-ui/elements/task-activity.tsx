@@ -62,7 +62,7 @@ function ProgressQuestion({ task }: { task: TaskState }) {
       phase: task.phase, steps: task.steps.map(s => s.phase), agents: task.agents.map(a => a.phase), calls: task.calls.length,
     })
     try {
-      const result = await requestText({ session, model: task.model, chat: task.protocol === "chat",
+      const result = await requestText({ session, model: task.model,
         threadId: task.temporary ? undefined : task.threadId }, prompt, "无法询问进度。", controller.signal)
       if (!controller.signal.aborted) setAnswer(clean(result, session))
     } catch (cause) {

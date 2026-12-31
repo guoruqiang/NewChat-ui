@@ -23,7 +23,7 @@ for (const width of [1280, 390]) {
   test("侧栏图像只看图片，不改模式、草稿、必用工具，也不发请求 " + width, async ({ page, api }) => {
     await page.route(site.apiBase + "/v1/images/generations", route => route.fulfill({ json: { data: [{ b64_json: png }] } }))
     let calls = 0
-    await page.route(responses, route => route.fulfill(turn("responses", ++calls === 1 ? [draw] : "叶子画好了")))
+    await page.route(responses, route => route.fulfill(turn(++calls === 1 ? [draw] : "叶子画好了")))
     await setup(page, width, "light", "")
     await ask(page, "画一片叶子")
     await waitForSavedReply(page, "叶子画好了")
@@ -60,7 +60,7 @@ for (const width of [1280, 390]) {
 test("当前模型不能生图时仍可查看旧图片，创建按钮说明原因", async ({ page }) => {
   await page.route(site.apiBase + "/v1/images/generations", route => route.fulfill({ json: { data: [{ b64_json: png }] } }))
   let calls = 0
-  await page.route(responses, route => route.fulfill(turn("responses", ++calls === 1 ? [draw] : "叶子画好了")))
+  await page.route(responses, route => route.fulfill(turn(++calls === 1 ? [draw] : "叶子画好了")))
   await setup(page, 1280, "light", "")
   await ask(page, "画一片叶子")
   await waitForSavedReply(page, "叶子画好了")
@@ -111,7 +111,7 @@ test("记忆选仅手动管理时使用已保存的内容，不另外请求模�
   const bodies: string[] = []
   await page.route(responses, route => {
     bodies.push(route.request().postData()!)
-    return route.fulfill(turn("responses", "收到" + bodies.length))
+    return route.fulfill(turn("收到" + bodies.length))
   })
   await setup(page, 1280, "light", "")
   const dialog = await settings(page, "个性化")
@@ -153,9 +153,9 @@ test("追问建议没有开启时可以只要一次，点击前说明计费，�
   await page.route(responses, async route => {
     const body = route.request().postDataJSON()
     bodies.push(body)
-    if (body.stream) return route.fulfill(turn("responses", "答复" + bodies.length))
+    if (body.stream) return route.fulfill(turn("答复" + bodies.length))
     await gate.ready
-    return route.fulfill(turn("responses", "怎么施肥？\n何时浇水？\n如何防虫？"))
+    return route.fulfill(turn("怎么施肥？\n何时浇水？\n如何防虫？"))
   })
   await setup(page, 1280, "light", "")
   await ask(page, "玉米怎么种")
@@ -187,9 +187,9 @@ test("任务进行中显示最后收到内容的时间，不请求模型", async
   const gate = latch()
   let calls = 0
   await page.route(responses, async route => {
-    if (++calls === 1) return route.fulfill(turn("responses", [call("calculate", "sum", { operation: "add", a: 1, b: 2 })]))
+    if (++calls === 1) return route.fulfill(turn([call("calculate", "sum", { operation: "add", a: 1, b: 2 })]))
     await gate.ready
-    return route.fulfill(turn("responses", reply))
+    return route.fulfill(turn(reply))
   })
   await setup(page, 1280, "light", "")
   await page.getByRole("combobox").click()

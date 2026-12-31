@@ -78,10 +78,11 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
     try {
       if (!model) throw new ApiError("model", "请先选择可用模型。")
       if (snapshot && snapshot.model !== model) throw new ApiError("model", "模型已切换，请确认后重试。")
-      const reader = compactReader(session, selected ?? undefined)
+      // 旧版用聊天补全接口开始的任务按原接口接着做完，不能压缩。
+      const reader = recovery?.state.protocol === "chat" ? undefined : compactReader(session, selected ?? undefined)
       let compact = latestCompact(messages, reader, runConfig.custom?.compact)
       async function compress(until: string, task?: TaskMode): Promise<Compact> {
-        if (!reader) throw new ApiError("server", "只有使用 Responses 接口的 OpenAI 模型支持压缩。")
+        if (!reader) throw new ApiError("server", "只有 OpenAI 模型支持压缩。")
         const { compactHistory } = await import("./compact")
         const older = messages.slice(0, messages.findIndex(m => m.id === until) + 1)
         return { ...reader, until, kept: keptLimit(contextLimit), ...await compactHistory({ model: reader.model, threadId: threadId || undefined, signal: abortSignal },
@@ -175,7 +176,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       custom.compact = compact
       const request: ChatRequest = {
         model,
-        protocol: enabled.protocol,
+        protocol: recovery?.state.protocol,
         imageTask: imageEdit, enabledTools: isolated ? [] : enabled.enabledTools,
         imageModel,
         builtinSearch,
@@ -244,19 +245,18 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
 
 export const modelAdapter = createModelAdapter()
 
-export type TextRequest = { session: Session; model: string; chat: boolean; threadId?: string }
+export type TextRequest = { session: Session; model: string; threadId?: string }
 
-export async function requestText({ session, model, chat, threadId }: TextRequest, prompt: string, failure: string, signal?: AbortSignal) {
-  const input = [{ role: "user", content: prompt }]
+export async function requestText({ session, model, threadId }: TextRequest, prompt: string, failure: string, signal?: AbortSignal) {
   signal?.throwIfAborted()
   let active = true
   const stop = onHistoryRemoval(session.accountId, undefined, () => { active = false })
   let data
   let response: Response
   try {
-    response = await requestWithKey(session, chat ? "/v1/chat/completions" : "/v1/responses", {
+    response = await requestWithKey(session, "/v1/responses", {
       method: "POST", signal, headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model, stream: false, store: false, ...chat ? { messages: input } : { input } }),
+      body: JSON.stringify({ model, stream: false, store: false, input: [{ role: "user", content: prompt }] }),
     })
     data = await readJson(response)
   } finally {
@@ -265,8 +265,7 @@ export async function requestText({ session, model, chat, threadId }: TextReques
   }
   if (isCallFailure(data)) throw apiError(data, response.status)
   const content = Array.isArray(data?.output) && data.output.find((o: { type: string } | null) => o?.type === "message")?.content
-  const text = chat ? data?.choices?.[0]?.message?.content :
-    data?.output_text ?? (Array.isArray(content) && content.find(p => p?.type === "output_text")?.text)
+  const text = data?.output_text ?? (Array.isArray(content) && content.find(p => p?.type === "output_text")?.text)
   if (typeof text !== "string" || !text.trim()) {
     throw emptyResultError(response.status, data) ?? new ApiError("server", failure, response.status)
   }
@@ -301,7 +300,7 @@ export async function suggestFollowUps(run: TextRequest, messages: readonly Thre
 export function textRun(model?: string): TextRequest | undefined {
   const session = getSession()
   if (!session || !model) return
-  return { session, model, chat: modelCatalog(session).snapshot().models.find(m => m.id === model)?.protocol === "chat" }
+  return { session, model }
 }
 
 // 运行时安装适配器时也会为旧回答调用 generate。只有开启后启动的成功轮次可消费一次。

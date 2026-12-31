@@ -3,7 +3,7 @@ import { expect, type Page } from "@playwright/test"
 import JSZip from "jszip"
 import { test, waitForSavedReply } from "./mock-api"
 import { openComposerMenu, selectCategory } from "./controls"
-import { ask, call, completions, join, latch, messagesOf, responses, setup, shot, spawn, turn, useCompletions } from "./task-fixtures"
+import { ask, call, join, latch, messagesOf, responses, setup, shot, spawn, turn } from "./task-fixtures"
 import { action, button, closeFile, download, exportAll, openFile, panel, pick, restoreAll } from "./artifact-fixtures"
 
 test.use({ features: { unified: false, autoOpen: false } })
@@ -26,18 +26,17 @@ const diff = (page: Page) => panel(page).locator("[data-slot=reviewable-diff]")
 const item = (page: Page, name: string) => panel(page).getByRole("group", { name: "文件树" }).getByRole("button").filter({ hasText: name })
 const frame = (page: Page) => page.frameLocator("iframe[title=静态预览]")
 
-for (const [protocol, width] of [["responses", 1280], ["chat", 390]] as const) {
-  test("编程模式没有附件也能写代码和运行，追问可新建文件，附上文件后仍逐份审查 " + protocol, async ({ page }) => {
+for (const width of [1280, 390]) {
+  test("编程模式没有附件也能写代码和运行，追问可新建文件，附上文件后仍逐份审查 " + width, async ({ page }) => {
     const bodies: string[] = []
     const script = "for i in range(1, 10): print(i * 9)"
     const replies = ["```python\n" + script + "\n```", [call("write_file", "save", { name: "table.py", content: script })], "已存成文件",
       [propose("F1", fixed)], done]
-    await page.route(protocol === "chat" ? completions : responses, route => {
+    await page.route(responses, route => {
       bodies.push(route.request().postData()!)
-      return route.fulfill(turn(protocol, replies[bodies.length - 1]))
+      return route.fulfill(turn(replies[bodies.length - 1]))
     })
     await setup(page, width, "light", "编程")
-    if (protocol === "chat") await useCompletions(page)
     await ask(page, "写一个99乘法表的python代码")
     const runner = page.locator("[data-slot=code-runner]")
     await button(runner, "运行").click()
@@ -46,7 +45,7 @@ for (const [protocol, width] of [["responses", 1280], ["chat", 390]] as const) {
     await ask(page, "存成文件")
     await waitForSavedReply(page, "已存成文件")
     await expect(page.getByText("代码 · 版本 1")).toBeVisible()
-    await shot(page, "BM/create-" + protocol)
+    await shot(page, "BM/create-" + width)
     expect(bodies[1]).toContain("write_file")
     expect(bodies[1]).not.toContain("propose_change")
     await pick(page, ["layout.css", css])
@@ -58,8 +57,7 @@ for (const [protocol, width] of [["responses", 1280], ["chat", 390]] as const) {
 }
 
 for (const width of [1280, 390]) for (const color of ["light", "dark"] as const) {
-  const protocol = color === "light" ? "responses" : "chat"
-  test("编程示例 · HTML 保持不变、只接受 CSS、预览、下载和刷新 " + protocol + width, async ({ page }) => {
+  test("编程示例 · HTML 保持不变、只接受 CSS、预览、下载和刷新 " + width + color, async ({ page }) => {
     const hold = latch()
     const main: string[] = []
     const children: string[] = []
@@ -67,20 +65,19 @@ for (const width of [1280, 390]) for (const color of ["light", "dark"] as const)
       [spawn("阅读 HTML", "read", ["F1"]), spawn("审查 CSS", "check", ["F2"]), join],
       [propose("F1", proposedHtml), propose("F2", fixed)], done,
     ]
-    await page.route(protocol === "chat" ? completions : responses, async route => {
+    await page.route(responses, async route => {
       const raw = route.request().postData()!
       const body = JSON.parse(raw)
       const input = messagesOf(body)
       if (input[0].content.includes("只读子智能体")) {
         children.push(raw)
         await hold.ready
-        return route.fulfill(turn(protocol, input[1].content === "阅读 HTML" ? "主容器使用 container 类" : "容器固定宽度 860px"))
+        return route.fulfill(turn(input[1].content === "阅读 HTML" ? "主容器使用 container 类" : "容器固定宽度 860px"))
       }
       main.push(raw)
-      return route.fulfill(turn(protocol, replies[main.length - 1]))
+      return route.fulfill(turn(replies[main.length - 1]))
     })
     await setup(page, width, color, "编程")
-    if (protocol === "chat") await useCompletions(page)
     await pick(page, ["index.html", html], ["layout.css", css])
     await ask(page, prompt)
     await expect.poll(() => children.length).toBe(2)
@@ -185,7 +182,7 @@ for (const policy of ["static", "docker"]) test("静态预览无脚本、外部�
   const seen: string[] = []
   page.on("request", req => { if (req.url().includes("bad.example") || req.url().includes("/probe")) seen.push(req.url()) })
   let count = 0
-  await page.route(responses, route => route.fulfill(turn("responses", !count++ ? [propose("F2", fixed)] : done)))
+  await page.route(responses, route => route.fulfill(turn(!count++ ? [propose("F2", fixed)] : done)))
   await setup(page, 390, "light", "编程")
   await page.evaluate(() => window.addEventListener("message", e => { if (e.data === "bad") document.title = "bad" }))
   await pick(page, ["index.html", hostile], ["layout.css", css])
@@ -216,7 +213,7 @@ test("关闭编程模式仍能重开和导入审查结果，后续消息仅用�
   const calls: string[] = []
   await page.route(responses, route => {
     calls.push(route.request().postData()!)
-    return route.fulfill(turn("responses", [ [propose("F1", fixed)], done, "普通回复" ][calls.length - 1]))
+    return route.fulfill(turn([ [propose("F1", fixed)], done, "普通回复" ][calls.length - 1]))
   })
   await setup(page, 1280, "light", "编程")
   await pick(page, ["layout.css", css])
@@ -253,7 +250,7 @@ test("多页差异能核对到最后一行，只有进入预览才加载 HTML �
   const long = "p{color:red}\n".repeat(800) + "p{color:blue}"
   const previews = () => api.requests.filter(path => /\/preview-[-\w]+\.js/.test(path))
   let index = 0
-  await page.route(responses, route => route.fulfill(turn("responses", !index++ ? [propose("F2", long)] : done)))
+  await page.route(responses, route => route.fulfill(turn(!index++ ? [propose("F2", long)] : done)))
   await setup(page, 390, "dark", "编程")
   await pick(page, ["index.html", html], ["layout.css", css])
   await ask(page, prompt)

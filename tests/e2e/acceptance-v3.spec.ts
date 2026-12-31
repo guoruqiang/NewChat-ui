@@ -5,7 +5,7 @@ import type { Phrase } from "../../src/i18n/zh-CN"
 import { button, directory, download, proposed, selectAnswer, writeFile } from "./artifact-fixtures"
 import { openComposerMenu, selectCategory } from "./controls"
 import { site, storage, test, waitForSavedReply } from "./mock-api"
-import { ask, calculate, call, completions, join, latch, messagesOf, plan, question, responses, setup, shot, spawn, turn } from "./task-fixtures"
+import { ask, calculate, call, join, latch, messagesOf, plan, question, responses, setup, shot, spawn, turn } from "./task-fixtures"
 
 const en = { ...base, ...moreEnglish }
 
@@ -14,8 +14,6 @@ test.describe.configure({ mode: "parallel" })
 for (const language of ["zh-CN", "en"]) for (const width of [1280, 390]) for (const color of ["light", "dark"] as const) {
   const t = (key: Phrase) => language === "en" ? en[key] : key
   const variant = [language, width, color].join("-")
-  const protocol = color === "light" ? "responses" : "chat"
-  const endpoint = color === "light" ? responses : completions
   const mobile = width === 390
   const capture = (page: Page, name: string) => shot(page, "BF/matrix/" + name + "-" + variant)
 
@@ -29,11 +27,10 @@ for (const language of ["zh-CN", "en"]) for (const width of [1280, 390]) for (co
       if (window === top) localStorage.setItem("new-api-chat:language", "en")
     })
     await setup(page, width, color, "")
-    if (protocol === "chat" || ultra) {
+    if (ultra) {
       const dialog = await settings(page, "模型")
       await button(dialog, t("编辑模型 {id}").replace("{id}", site.defaultModel)).click()
-      await dialog.getByLabel(t("对话接口")).selectOption(protocol)
-      if (ultra) await dialog.getByRole("checkbox", { name: "Ultra" }).check()
+      await dialog.getByRole("checkbox", { name: "Ultra" }).check()
       await button(dialog, t("保存模型")).click()
       await button(dialog, t("关闭")).click()
     }
@@ -56,17 +53,17 @@ for (const language of ["zh-CN", "en"]) for (const width of [1280, 390]) for (co
       const workers = latch()
       const children: string[] = []
       const main: string[] = []
-      await page.route(endpoint, async route => {
+      await page.route(responses, async route => {
         const raw = route.request().postData()!
         const items = messagesOf(JSON.parse(raw))
         if (items[0].content.includes("只读子智能体")) {
           children.push(items[1].content)
           await workers.ready
-          return route.fulfill(turn(protocol, items[1].content + " 42"))
+          return route.fulfill(turn(items[1].content + " 42"))
         }
         main.push(raw)
         if (main.length === 2) await medium.ready
-        return route.fulfill(turn(protocol, [
+        return route.fulfill(turn([
           [plan(), calculate], [plan(true)], "25 元",
           [spawn("成本", "cost"), spawn("产量", "yield"), join], "核对完毕", [question], "已确认",
         ][main.length - 1]))
@@ -139,9 +136,9 @@ for (const language of ["zh-CN", "en"]) for (const width of [1280, 390]) for (co
       await start(page)
       const bodies: string[] = []
       const code = '\x60\x60\x60python\nprint("Wheat", 6 * 7)\n\x60\x60\x60'
-      await page.route(endpoint, route => {
+      await page.route(responses, route => {
         bodies.push(route.request().postData()!)
-        return route.fulfill(turn(protocol, bodies.length === 1 ? "试验区平均温度为 20 °C。" : code))
+        return route.fulfill(turn(bodies.length === 1 ? "试验区平均温度为 20 °C。" : code))
       })
       const chooser = page.waitForEvent("filechooser")
       await (await openComposerMenu(page, t)).getByRole("menuitem", { name: t("上传图片和文件") }).click()
@@ -178,7 +175,7 @@ for (const language of ["zh-CN", "en"]) for (const width of [1280, 390]) for (co
       const bodies: string[] = []
       const original = "观测数据\n\n测量结果"
       let id = ""
-      await page.route(endpoint, route => {
+      await page.route(responses, route => {
         const body = route.request().postDataJSON()
         bodies.push(route.request().postData()!)
         if (bodies.length === 2) {
@@ -186,7 +183,7 @@ for (const language of ["zh-CN", "en"]) for (const width of [1280, 390]) for (co
             p.type === "function_call_output" || p.role === "tool")
           id = JSON.parse(JSON.parse(result.output ?? result.content).output).file_id
         }
-        return route.fulfill(turn(protocol, [
+        return route.fulfill(turn([
           [writeFile("trial.md", "report", original)], "记录已保存",
           [call("write_file", "partial", { file_id: id, base_version: 1, content: "12 mm" })], "已改好",
         ][bodies.length - 1]))
@@ -221,11 +218,11 @@ for (const language of ["zh-CN", "en"]) for (const width of [1280, 390]) for (co
     test("记忆、用量、全文搜索与锁定", async ({ page }) => {
       await start(page)
       const bodies: string[] = []
-      await page.route(endpoint, route => {
+      await page.route(responses, route => {
         bodies.push(route.request().postData()!)
         const result = route.request().postDataJSON().stream ? "样地编号 Quasar" : '["偏好公制单位"]'
-        const usage = protocol === "chat" ? { prompt_tokens: 9, completion_tokens: 5 } : { input_tokens: 9, output_tokens: 5 }
-        return route.fulfill({ json: { ...turn(protocol, result).json, usage } })
+        const usage = { input_tokens: 9, output_tokens: 5 }
+        return route.fulfill({ json: { ...turn(result).json, usage } })
       })
       const dialog = await settings(page, "个性化")
       await button(dialog, t("{label}，{value}").replace("{label}", t("记忆")).replace("{value}", t("停用"))).click()
@@ -265,9 +262,9 @@ for (const language of ["zh-CN", "en"]) for (const width of [1280, 390]) for (co
     test("定时检查管理、编辑页面并离线打开导出文件", async ({ page, browser }) => {
       await start(page)
       let requests = 0
-      await page.route(endpoint, route => {
+      await page.route(responses, route => {
         requests++
-        return route.fulfill(turn(protocol, "观测日为周五。"))
+        return route.fulfill(turn("观测日为周五。"))
       })
       await ask(page, "田间观测")
       await waitForSavedReply(page, "观测日为周五。")
@@ -329,9 +326,9 @@ for (const language of ["zh-CN", "en"]) for (const width of [1280, 390]) for (co
         searches++
         return route.fulfill({ json: { output: "12 mm " + url, results: [{ title: "气象站", url }] } })
       })
-      await page.route(endpoint, route => {
+      await page.route(responses, route => {
         requests.push(route.request().postData()!)
-        return route.fulfill(turn(protocol, [
+        return route.fulfill(turn([
           [call("web_run", "web", { search_query: [{ q: "降雨" }] })],
           [call("update_plan", "p", { steps: [{ id: "s", title: "降雨", status: "completed", resultCallId: "web" }] }),
             writeFile("rainfall.md", "save", report)],
@@ -372,9 +369,9 @@ for (const language of ["zh-CN", "en"]) for (const width of [1280, 390]) for (co
       await directory(page)
       await start(page)
       const requests: string[] = []
-      await page.route(endpoint, route => {
+      await page.route(responses, route => {
         requests.push(route.request().postData()!)
-        return route.fulfill(turn(protocol, [
+        return route.fulfill(turn([
           [call("list_files", "files", {}), call("read_file", "read", { file_id: "F1", version: 1 })],
           [proposed("F1", "after-a\n")], "修改建议已就绪",
         ][requests.length - 1]))

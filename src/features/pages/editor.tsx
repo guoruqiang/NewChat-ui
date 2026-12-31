@@ -72,7 +72,7 @@ export default function Editor({ blocks, update }: { blocks: Block[]; update(nex
     work(true)
     fail("")
     try {
-      const text = await rewrite({ session, model: model.id, chat: model.protocol === "chat" },
+      const text = await rewrite({ session, model: model.id },
         selected.text, selected.range, instruction, controller.signal)
       if (controller.signal.aborted) return
       if (session !== getSession() || current.current !== blocks) return fail(t("页面已更改，请重新操作。"))

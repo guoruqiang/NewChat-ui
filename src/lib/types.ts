@@ -47,7 +47,6 @@ export interface ModelInfo {
   label: string
   vendor: string
   vision: boolean
-  protocol?: "responses" | "chat"
   reasoning?: boolean
   reasoningEfforts?: readonly string[]
   sendTemperature?: boolean
@@ -109,7 +108,8 @@ export interface ChatRequest {
   model: string
   messages: WireMessage[]
   temperature?: number
-  protocol?: ModelInfo["protocol"]
+  /** 新请求都用 Responses。旧版用聊天补全接口开始的回答和任务仍按原接口接着做完。 */
+  protocol?: "responses" | "chat"
   effort?: string
   tool?: ChatTool
   signal: AbortSignal

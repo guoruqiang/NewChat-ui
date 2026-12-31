@@ -134,15 +134,15 @@ test("响应中断时保留已有内容，流内错误分类，取消不会执�
   expect(post).toHaveBeenCalledTimes(1)
 })
 
-test.each([404, 405])("默认接口返回 %i 时提示手动切换，不自动重复发送", async status => {
+test.each([404, 405])("默认接口返回 %i 时提示检查地址和渠道，不自动重复发送", async status => {
   await login()
   const fetchMock = vi.fn(async () => new Response(null, { status }))
   vi.stubGlobal("fetch", fetchMock)
-  await expect(apiClient.streamChat(question()).next()).rejects.toThrow(/设置 → 模型.*对话接口/)
+  await expect(apiClient.streamChat(question()).next()).rejects.toThrow(/接口地址.*渠道/)
   expect(fetchMock).toHaveBeenCalledTimes(1)
 })
 
-test("显式改用兼容接口后才使用聊天补全格式，保留停止与推理设置", async () => {
+test("继续旧版的聊天补全任务时使用原格式，保留停止与推理设置", async () => {
   await login()
   const fetchMock = vi.fn<typeof fetch>(async () => new Response(sse([{ choices: [{ delta: { content: "正常" } }] }])))
   vi.stubGlobal("fetch", fetchMock)

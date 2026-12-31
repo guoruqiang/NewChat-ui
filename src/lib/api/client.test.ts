@@ -345,10 +345,10 @@ test.each(["responses", "chat"] as const)("%s 断流、无效流和错误响应�
   }
 });
 
-test.each([404, 405])("HTTP %i 同时保留手动切换说明和脱敏后的渠道错误", async status => {
+test.each([404, 405])("HTTP %i 同时保留检查说明和脱敏后的渠道错误", async status => {
   fetchMock.mockResolvedValueOnce(new Response("该地址无效 sk-priv", { status }));
   await expect(chat().next()).rejects.toMatchObject({
-    status, message: expect.stringMatching(/设置 → 模型.*对话接口/), serverMessage: "该地址无效 [已隐藏]",
+    status, message: expect.stringMatching(/接口地址.*渠道/), serverMessage: "该地址无效 [已隐藏]",
   });
   expect(fetchMock).toHaveBeenCalledOnce();
 });

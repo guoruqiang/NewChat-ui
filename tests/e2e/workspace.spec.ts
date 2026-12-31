@@ -215,7 +215,7 @@ test("退出临时聊天恢复原对话和草稿，临时消息和附件未写�
   expect(backup).not.toMatch(/临时问题|私有文件|不进入历史的资料/)
 })
 
-test("模型能力设置按账号恢复，兼容接口保留本机工具并可单独关闭搜索或思考", async ({ page }, info) => {
+test("模型能力设置按账号恢复，没有接口选项，可单独关闭搜索、生图或思考", async ({ page }, info) => {
   await page.goto(home)
   await expect(page.getByRole("combobox")).toBeVisible()
   await (await openComposerMenu(page)).getByRole("menuitem", { name: "搜索网页" }).click()
@@ -225,10 +225,10 @@ test("模型能力设置按账号恢复，兼容接口保留本机工具并可�
   await page.getByRole("button", { name: "编辑模型 " + site.defaultModel }).click()
   const dialog = page.getByRole("region", { name: "编辑模型" })
   await expect(page.getByRole("dialog")).toHaveCount(1)
-  await expect(dialog.getByLabel("对话接口")).toHaveValue("responses")
+  await expect(dialog.getByRole("combobox")).toHaveCount(0)
+  await expect(dialog).not.toContainText("/v1/")
   await page.screenshot({ path: info.outputPath("capabilities.png"), animations: "disabled" })
   await dialog.getByRole("switch", { name: "推理与思考强度" }).click()
-  await dialog.getByLabel("对话接口").selectOption("chat")
   await expect(dialog.getByRole("switch", { name: "联网搜索" })).toBeEnabled()
   await expect(dialog.getByRole("switch", { name: /^工具调用/ })).toBeEnabled()
   const images = dialog.getByRole("switch", { name: "图像生成" })
@@ -244,19 +244,15 @@ test("模型能力设置按账号恢复，兼容接口保留本机工具并可�
   await page.reload()
   await expect(page.getByRole("combobox")).toBeVisible()
   await expect(page.getByRole("button", { name: /思考强度/ })).toHaveCount(0)
-  const path = site.apiBase + "/v1/chat/completions"
-  await page.route(path, route => route.fulfill({
-    contentType: "text/event-stream",
-    body: 'data: {"choices":[{"delta":{"content":"兼容回复"}}]}\n\ndata: [DONE]\n\n',
-  }))
+  const path = site.apiBase + "/v1/responses"
   const sent = page.waitForRequest(path)
-  await ask(page, "兼容问题")
-  await expect(page.getByText("兼容回复")).toBeVisible()
+  await ask(page, "只用本机工具")
+  await expect(page.getByText(reply)).toBeVisible()
   expect((await sent).postDataJSON()).toEqual({
-    model: site.defaultModel, store: false, stream: true, stream_options: { include_usage: true }, messages: [{ role: "user", content: "兼容问题" }],
+    model: site.defaultModel, store: false, stream: true, input: [{ role: "user", content: "只用本机工具" }], include: ["reasoning.encrypted_content"],
     tools: [
-      { type: "function", function: expect.objectContaining({ name: "calculate" }) },
-      { type: "function", function: expect.objectContaining({ name: "count_text" }) },
+      expect.objectContaining({ type: "function", name: "calculate" }),
+      expect.objectContaining({ type: "function", name: "count_text" }),
     ],
   })
 })

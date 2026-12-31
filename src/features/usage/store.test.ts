@@ -26,12 +26,11 @@ for (const protocol of ["chat", "responses"] as const) {
     const chunks = chat ? [{ choices: [{ delta: { content: "文字" }, finish_reason: "stop" }] },
       { choices: [], usage }, { choices: [], usage }]
       : [{ type: "response.output_text.delta", delta: "文字" }, { type: "response.completed", response: { usage } }]
-    const fixture = chat ? { choices: [{ message: { content: "建议" } }] } : { output_text: "建议" }
-    const bodies = mockTurns(protocol, new Response(sse(chunks)), Response.json({ ...fixture, usage }), [add], "结束",
+    const bodies = mockTurns(protocol, new Response(sse(chunks)), Response.json({ output_text: "建议", usage }), [add], "结束",
       Response.json({ error: { message: "额度不足" } }, { status: 429 }))
     const deltas = await send(request)
     expect(deltas.at(-1)).toEqual({ input: 11, output: 8, reasoning: chat ? 0 : 4 })
-    expect(await requestText({ session, model: "m", chat, threadId: "t" }, "生成建议", "失败")).toBe("建议")
+    expect(await requestText({ session, model: "m", threadId: "t" }, "生成建议", "失败")).toBe("建议")
     await send({ ...request, model: "m2", enabledTools: ["calculate"] })
     await expect(send({ ...request, threadId: undefined })).rejects.toMatchObject({ status: 429 })
     expect(bodies).toHaveLength(5)

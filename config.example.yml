@@ -11,6 +11,9 @@ apiBase: ""
 # The dev server only returns this key through the loopback login redirect.
 apiKey: ""
 allowApiBaseEdit: false
+# Show the API key form in the login dialog. Always shown when no account login
+# is configured, otherwise nobody could sign in.
+keyLogin: false
 
 # --- OAuth (public client with PKCE) ----------------------------------------
 # Register the actual dev callback, e.g. http://localhost:5173/oauth/callback.

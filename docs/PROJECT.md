@@ -54,7 +54,7 @@ New API 聊天预设使用本站地址加 `#key={key}&url={address}`。控制台
 2. 从同源的 `/config.json` 读取配置。留空的 `apiBase` 表示当前源。配置无效时停止启动。
 3. 校验片段中的地址与解析后的 `apiBase` 完全一致。地址不一致时提示用户，且不保存传入的令牌。
 4. 有效令牌按 API 根地址保存在 localStorage。启用 OAuth 且 `oauthOnPreset` 为 `true` 时，先为有效的 `#key=…&url=…` 尝试一次静默授权。5 秒内取得并验证 OAuth 密钥后使用该密钥，失败或超时才使用原预设。无登录片段时仅读取当前服务对应的令牌。
-5. 访客点击「登录」「选择模型」或发送问题时打开登录弹窗。点击第一个按钮（`loginLabel`，默认「使用 New API 登录」）会先保存草稿，再进入 OAuth 授权页或 New API 主页。主页 `loginUrl` 和授权地址 `oauthBase` 分别默认使用 `apiBase`。未启用 OAuth 且主页指向聊天首页时，弹窗只显示密钥表单。登录成功后恢复草稿，等待用户确认发送。
+5. 访客点击「登录」「选择模型」或发送问题时打开登录弹窗。点击第一个按钮（`loginLabel`，默认「使用 New API 登录」）会先保存草稿，再进入 OAuth 授权页或 New API 主页。主页 `loginUrl` 和授权地址 `oauthBase` 分别默认使用 `apiBase`。登录框默认只有这个按钮，开启 `keyLogin` 后才显示密钥表单。未启用 OAuth 且主页指向聊天首页时没有账号登录，始终显示密钥表单。登录成功后恢复草稿，等待用户确认发送。
 6. 已登录用户从账户菜单打开「设置 → 账户」更换 API 密钥。站点开启 `allowApiBaseEdit` 时，可手动输入接口根地址和对应的 API 密钥。登录片段和 OAuth 始终使用部署配置中的 `apiBase`。手填密钥通过 `GET /v1/models` 验证后才写入浏览器。验证失败或取消时保留原会话。当前会话的接口请求返回 401 时清除对应令牌并提示重新登录。
 
 直接访问 `/auto_login` 或 `/auto_login/` 时，页面先将地址改为 `/`，忽略链接中的查询参数和片段，再按配置恢复本地登录。仅在启用 OAuth 且用户尚未登录时自动发起一次常规授权。其余情况直接打开首页。授权取消或失败后在首页显示提示，刷新不会重试。
@@ -97,7 +97,7 @@ New API 聊天预设使用本站地址加 `#key={key}&url={address}`。控制台
 | 用户点了停止（AbortError） | 不算错误 | 保留已生成的内容 |
 | 其他 | `server` | 显示接口返回的 `message` |
 
-每个模型默认走 Responses，可在「设置 → 模型」里显式改为兼容接口。不跨接口自动重发。两种请求均带 `store: false`。Chat Completions 流式请求通过 `stream_options.include_usage` 请求用量，返回值用于本机统计，计费以 New API 控制台为准。New API 和模型服务的日志留存由部署方另行确认。
+所有模型固定走 Responses，用户不能修改接口。请求均带 `store: false`。Chat Completions 的代码只用来取回和接着做完旧版留下的回答与任务，不再用于新请求。接口返回的用量用于本机统计，计费以 New API 控制台为准。New API 和模型服务的日志留存由部署方另行确认。
 
 #### 系统说明放在哪里
 
@@ -351,7 +351,6 @@ export interface ModelInfo {
   label: string;           // 例如 GPT-6.3 Astra
   vendor: string;          // 分组用，例如 OpenAI、DeepSeek
   vision: boolean;         // 能否发图片
-  protocol?: "responses" | "chat";
   reasoning?: boolean;
   web?: boolean;
   images?: boolean;
@@ -365,7 +364,8 @@ export interface ChatRequest {
   model: string;
   messages: WireMessage[];
   temperature?: number;
-  protocol?: ModelInfo["protocol"];
+  /** 新请求都用 Responses，chat 只用于旧版留下的回答和任务。 */
+  protocol?: "responses" | "chat";
   effort?: string;
   tool?: "web_search" | "image_generation" | "local";
   signal: AbortSignal;
@@ -453,7 +453,7 @@ export interface ChatSettings {
 | --- | --- |
 | 通用 | 主题、语言、通知、聊天与工作合并、工作、编程、子智能体、办公导出、运行代码、追问建议、摘要和进度询问等开关。停用模式后保留历史成果 |
 | 账户 | 登录状态、OAuth 资料、账户余额和令牌额度、API 密钥更换、接口根地址。令牌无限额时显示「无额度限制」。不回填密钥 |
-| 模型 | 默认模型、过滤规则、搜索、分组、添加、移除、编辑与刷新。每个模型的对话接口和能力在本页编辑，不叠加新弹窗。默认模型和输入框右侧的选择器同步 |
+| 模型 | 默认模型、过滤规则、搜索、分组、添加、移除、编辑与刷新。每个模型的能力在本页编辑，不叠加新弹窗。默认模型和输入框右侧的选择器同步 |
 | 对话 | 系统提示词、温度、上下文条数和默认思考强度。点击保存生效 |
 | 助手 | 默认助手、内置助手和自定义提示词。和「对话」共用系统提示词 |
 | 个性化 | 记忆开关及本机记忆管理 |

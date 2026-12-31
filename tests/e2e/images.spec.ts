@@ -1,11 +1,10 @@
 import { expect, type Page, type Request } from "@playwright/test"
 import { testConfig } from "../../src/test/site"
 import { checkWidth, openComposerMenu, selectCategory } from "./controls"
-import { turn, useCompletions } from "./task-fixtures"
+import { turn } from "./task-fixtures"
 import { home, loginLink, reply, site, storage, test, waitForSavedReply } from "./mock-api"
 
 const responses = site.apiBase + "/v1/responses"
-const completions = site.apiBase + "/v1/chat/completions"
 const generations = site.apiBase + "/v1/images/generations"
 const edits = site.apiBase + "/v1/images/edits"
 const png = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAIAAACDRijCAAAAI0lEQVR4nGNMmHSGgRqAiSqmMIwaRAwYDWzCYDSMCIPBF0YAPQAB3pMZjrIAAAAASUVORK5CYII="
@@ -263,17 +262,9 @@ for (const saved of [true, false]) {
   })
 }
 
-test("兼容接口自动生图，图像模型按账号记忆，清空后沿用站点配置", async ({ page }) => {
-  const requests: Request[] = []
+test("图像模型按账号记忆，清空后沿用站点配置", async ({ page }) => {
+  await conversation(page, draw, answer("已完成绘图。"), draw, answer("已完成绘图。"))
   await page.route("**/config.json", route => route.fulfill({ json: { ...testConfig, imageModel: "site-image", features: { imagePreview: false } } }))
-  await page.route(completions, route => {
-    requests.push(route.request())
-    const fn = { name: draw.name, arguments: draw.arguments }
-    const choice = requests.length % 2
-      ? { message: { tool_calls: [{ id: "c", type: "function", function: fn }] }, finish_reason: "tool_calls" }
-      : { message: { content: "已完成绘图。" }, finish_reason: "stop" }
-    return route.fulfill({ json: { choices: [choice] } })
-  })
   await page.route(generations, route => route.fulfill({ json: { data: [{ b64_json: png }] } }))
   await start(page)
   const dialog = await settings(page)
@@ -282,23 +273,11 @@ test("兼容接口自动生图，图像模型按账号记忆，清空后沿用�
   await model.fill("custom-image")
   await checkWidth(page)
   await page.screenshot({ path: "test-results/V/settings-1280.png", animations: "disabled" })
-  await dialog.getByRole("button", { name: "编辑模型 " + site.defaultModel }).click()
-  await dialog.getByLabel("对话接口").selectOption("chat")
-  await dialog.getByRole("button", { name: "保存模型" }).click()
-  await expect(model).toBeVisible()
   await page.reload()
   const sent = page.waitForRequest(generations)
   await ask(page, prompt)
   await expect(page.getByText("已完成绘图。")).toBeVisible()
   expect((await sent).postDataJSON()).toEqual({ model: "custom-image", prompt, n: 1, size: "auto", quality: "auto" })
-  expect(requests[0].postDataJSON().tools).toContainEqual({
-    type: "function", function: expect.objectContaining({ name: "generate_image" }),
-  })
-  expect(requests[0].postDataJSON()).not.toHaveProperty("tool_choice")
-  expect(requests[1].postDataJSON().messages.at(-1)).toMatchObject({
-    role: "tool", tool_call_id: "c", content: expect.stringContaining("已生成 img1"),
-  })
-  expect(requests[1].postData()).not.toContain(png)
   await expect(page.getByRole("img", { name: "生成的图像" })).toBeVisible()
   await page.goto(loginLink("sk-browser-other"))
   await page.reload()
@@ -402,35 +381,31 @@ test("生图与无蒙版编辑按各自模型逐请求计量，缺少用量仅�
   expect(image.threadId).toBe(text.threadId)
 })
 
-for (const protocol of ["responses", "chat"] as const) {
-  test("工作模式按实际模型记一次生图用量和前后两次文本用量 " + protocol, async ({ page }) => {
-    const endpoint = protocol === "chat" ? completions : responses
-    const calls: string[] = []
-    await page.route(endpoint, route => {
-      calls.push(route.request().url())
-      expect(route.request().postData()).toContain("update_plan")
-      const { json } = turn(protocol, calls.length === 1 ? [draw] : "工作生图完成。")
-      return route.fulfill({ json: { ...json, usage: { input_tokens: 3, output_tokens: 2 } } })
-    })
-    await page.route(generations, route => {
-      calls.push(route.request().url())
-      return route.fulfill({ json: { data: [{ b64_json: png }], usage: { input_tokens: 25, output_tokens: 40 } } })
-    })
-    await start(page)
-    if (protocol === "chat") await useCompletions(page)
-    await page.getByRole("combobox").click()
-    await page.getByRole("radio", { name: "中", exact: true }).click()
-    await page.keyboard.press("Escape")
-    await ask(page, prompt)
-    await expect(page.getByText("工作生图完成。")).toBeVisible()
-    await expect(page.getByRole("img", { name: "生成的图像" })).toBeVisible()
-    expect(calls).toEqual([endpoint, generations, endpoint])
-    await expect.poll(() => storage(page, "usage")).toMatchObject([
-      { model: site.defaultModel, requests: 2, input: 6, output: 4 },
-      { model: site.imageModel, requests: 1, input: 25, output: 40 },
-    ])
+test("工作模式按实际模型记一次生图用量和前后两次文本用量", async ({ page }) => {
+  const calls: string[] = []
+  await page.route(responses, route => {
+    calls.push(route.request().url())
+    expect(route.request().postData()).toContain("update_plan")
+    const { json } = turn(calls.length === 1 ? [draw] : "工作生图完成。")
+    return route.fulfill({ json: { ...json, usage: { input_tokens: 3, output_tokens: 2 } } })
   })
-}
+  await page.route(generations, route => {
+    calls.push(route.request().url())
+    return route.fulfill({ json: { data: [{ b64_json: png }], usage: { input_tokens: 25, output_tokens: 40 } } })
+  })
+  await start(page)
+  await page.getByRole("combobox").click()
+  await page.getByRole("radio", { name: "中", exact: true }).click()
+  await page.keyboard.press("Escape")
+  await ask(page, prompt)
+  await expect(page.getByText("工作生图完成。")).toBeVisible()
+  await expect(page.getByRole("img", { name: "生成的图像" })).toBeVisible()
+  expect(calls).toEqual([responses, generations, responses])
+  await expect.poll(() => storage(page, "usage")).toMatchObject([
+    { model: site.defaultModel, requests: 2, input: 6, output: 4 },
+    { model: site.imageModel, requests: 1, input: 25, output: 40 },
+  ])
+})
 
 test("普通聊天按要求生成 SVG，清理后可下载、刷新并查看", async ({ page }) => {
   await conversation(page, { ...draw, arguments: JSON.stringify({ prompt: "蓝色圆", format: "svg" }) }, answer("矢量图完成"))

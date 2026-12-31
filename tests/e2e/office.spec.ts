@@ -19,7 +19,7 @@ const finish = "三份成果已就绪，内容包含中英文样例。"
 for (const width of [1280, 390]) for (const color of ["light", "dark"] as const) {
   test("三种办公文件先预览再下载，英文数字与中文名原样保留 " + width + color, async ({ page, api }) => {
     let count = 0
-    await page.route(responses, route => route.fulfill(turn("responses", count++ === 0
+    await page.route(responses, route => route.fulfill(turn(count++ === 0
       ? files.map(f => writeFile(f.name, f.format, f.text)) : finish)))
     await setup(page, width, color)
     const requested = () => api.requests.filter(path => /\/(?:jszip\.min|word|workbook|presentation|workspace|generate|package)-[^/]+\.js/.test(path))
@@ -73,7 +73,7 @@ test("办公导出单独停用不影响读取和下载编辑稿，普通聊天�
   await button(settings, "关闭").click()
   await (await openComposerMenu(page)).getByRole("menuitemradio", { name: "工作", exact: true }).click()
   let count = 0
-  await page.route(responses, route => route.fulfill(turn("responses", count++ === 0
+  await page.route(responses, route => route.fulfill(turn(count++ === 0
     ? [writeFile("原稿.md", "draft", "正文")] : finish)))
   await ask(page, "写一份报告")
   await waitForSavedReply(page, finish)
@@ -85,7 +85,7 @@ test("办公导出单独停用不影响读取和下载编辑稿，普通聊天�
 
 test("故障只提示重试，插入图片后可导出，超限仍保留并下载原稿", async ({ page }) => {
   let count = 0
-  await page.route(responses, route => route.fulfill(turn("responses", count++ === 0
+  await page.route(responses, route => route.fulfill(turn(count++ === 0
     ? [writeFile("演练.md", "trial", "# 演练")] : finish)))
   await setup(page)
   await ask(page, "整理演练说明")

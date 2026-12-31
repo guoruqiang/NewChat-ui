@@ -19,9 +19,9 @@ for (const stopFirst of [true, false]) {
         const title = input[1].content
         children.push(title)
         await (title === "核实数字" ? a : b).ready
-        return route.fulfill(turn("responses", "核算结果为十"))
+        return route.fulfill(turn("核算结果为十"))
       }
-      await route.fulfill(turn("responses", main++ ? "任务已汇总" : [
+      await route.fulfill(turn(main++ ? "任务已汇总" : [
         plan(), spawn("核实数字", "numbers"), spawn("核实资料", "facts"), join,
       ]))
     })
@@ -79,7 +79,7 @@ for (const width of [1280, 390]) {
     await page.route(responses, route => route.fulfill(count++ ? { json: { output: [
       { type: "message", content: [{ type: "output_text", text: "报告可用",
         annotations: [{ type: "url_citation", url: "https://example.test/abc", title: "渠道说明" }] }] },
-    ] } } : turn("responses", [writeFile("报告.md", "create", "# 报告")])))
+    ] } } : turn([writeFile("报告.md", "create", "# 报告")])))
     await setup(page, width, "dark", "")
     await button(page, "临时聊天").click()
     await page.getByRole("combobox").click()
@@ -105,7 +105,7 @@ for (const width of [1280, 390]) {
 
 test("更改来自编程副本，切换会话只显示当前分支", async ({ page }) => {
   let count = 0
-  await page.route(responses, route => route.fulfill(turn("responses", count++ ? "核对完毕" :
+  await page.route(responses, route => route.fulfill(turn(count++ ? "核对完毕" :
     [call("propose_change", "rev", { file_id: "F1", base_version: 1, content: "let i = 2\ni++" })])))
   await page.goto(home)
   await (await openComposerMenu(page)).getByRole("menuitemcheckbox", { name: "编程" }).click()

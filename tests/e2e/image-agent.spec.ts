@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test"
 import { openComposerMenu, selectCategory } from "./controls"
 import { home, loginLink, site, storage, test, waitForSavedReply } from "./mock-api"
-import { ask, call, calculate, completions, latch, responses, setup, shot, turn, useCompletions } from "./task-fixtures"
+import { ask, call, calculate, latch, responses, setup, shot, turn } from "./task-fixtures"
 
 const png = "iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAIAAACDRijCAAAAI0lEQVR4nGNMmHSGgRqAiSqmMIwaRAwYDWzCYDSMCIPBF0YAPQAB3pMZjrIAAAAASUVORK5CYII="
 const generate = call("generate_image", "draw", { prompt: "一只猫" })
@@ -13,20 +13,19 @@ async function enable(page: Page) {
   await expect(page.getByRole("button", { name: "关闭创建图像" })).toBeVisible()
 }
 
-for (const protocol of ["responses", "chat"] as const) {
-  test("生图模式连续改图、看图和取消 " + protocol, async ({ page }) => {
-    const chat = protocol === "chat"
+for (const width of [1280, 390]) {
+  test("生图模式连续改图、看图和取消 " + width, async ({ page }) => {
+    const mobile = width === 390
     const actions = ["纯文字回答", [generate], [calculate], "画好了", [edit("e1")], "第一处改好了",
       [call("view_image", "v1", { image_id: "img1" })], [edit("e2")], "第二处改好了", "普通回答"]
     const bodies: string[] = []
     const uploads: string[] = []
-    await page.route(chat ? completions : responses, route => {
+    await page.route(responses, route => {
       bodies.push(route.request().postData()!)
-      return route.fulfill(turn(protocol, actions.shift()!))
+      return route.fulfill(turn(actions.shift()!))
     })
     await page.route(site.apiBase + "/v1/images/generations", route => route.fulfill({ json: { data: [{ b64_json: png }] } }))
-    await setup(page, chat ? 390 : 1280, chat ? "dark" : "light", "")
-    if (chat) await useCompletions(page)
+    await setup(page, width, mobile ? "dark" : "light", "")
     const second = await page.evaluate(() => document.createElement("canvas").toDataURL().split(",")[1])
     await page.route(site.apiBase + "/v1/images/edits", async route => {
       const req = route.request()
@@ -49,7 +48,7 @@ for (const protocol of ["responses", "chat"] as const) {
     expect(bodies[4]).not.toContain("base64,")
     await waitForSavedReply(page, "第一处改好了")
     await page.reload()
-    if (chat) await page.getByRole("button", { name: "打开对话列表" }).first().click()
+    if (mobile) await page.getByRole("button", { name: "打开对话列表" }).first().click()
     await page.getByRole("navigation", { name: "对话列表" }).getByRole("button", { name: "什么是水彩" }).click()
     await expect(page.getByRole("button", { name: "关闭创建图像" })).toBeVisible()
     await ask(page, "看看第一张，再改第一张")
@@ -60,7 +59,7 @@ for (const protocol of ["responses", "chat"] as const) {
     expect(bodies[7]).toContain("data:image/webp;base64,")
     expect(bodies[8].match(/data:image\/webp;base64,/g)).toHaveLength(1)
     await expect(page.getByRole("img", { name: "生成的图像" })).toHaveCount(3)
-    await shot(page, "v04/agent-" + protocol)
+    await shot(page, "v04/agent-" + width)
     await page.getByRole("button", { name: "关闭创建图像" }).click()
     await ask(page, "继续聊天")
     await expect(page.getByText("普通回答", { exact: true })).toBeVisible()
@@ -86,7 +85,7 @@ test("一次五张乱序完成，单张失败、逐张显示、按显示顺序�
   const bodies: string[] = []
   await page.route(responses, route => {
     bodies.push(route.request().postData()!)
-    return route.fulfill(turn("responses", actions.shift()!))
+    return route.fulfill(turn(actions.shift()!))
   })
   const pending = new Map<string, () => void>()
   let active = 0, peak = 0
@@ -201,7 +200,7 @@ test("生图参数在发送时确定，运行中修改只影响下一问，重�
   await page.route(responses, async route => {
     round++
     if (round === 1) await gate.ready
-    return route.fulfill(turn("responses", round % 2 ? [call("generate_image", "paint", {
+    return route.fulfill(turn(round % 2 ? [call("generate_image", "paint", {
       prompt: "水彩画", size: "1024x1024", quality: "low", format: "jpeg" })] : "完成" + round))
   })
   await page.route(site.apiBase + "/v1/images/generations", route => {
@@ -237,7 +236,7 @@ test("图片菜单沿用原始参数、参考图和模型，改比例、下载�
   const edits: FormData[] = []
   await page.route(responses, async route => {
     chats.push(route.request().postData()!)
-    return route.fulfill(turn("responses", chats.length === 1 ? [generate] : "成功" + chats.length))
+    return route.fulfill(turn(chats.length === 1 ? [generate] : "成功" + chats.length))
   })
   await page.route(site.apiBase + "/v1/images/generations", route => {
     generations.push(route.request().postDataJSON())
@@ -302,7 +301,7 @@ test("浏览器不能编码 WebP 时不显示该下载格式", async ({ page }) 
   })
   await setup(page, 1280, "light", "")
   const actions = [[generate], "画好了"]
-  await page.route(responses, route => route.fulfill(turn("responses", actions.shift()!)))
+  await page.route(responses, route => route.fulfill(turn(actions.shift()!)))
   await page.route(site.apiBase + "/v1/images/generations", route => route.fulfill({ json: { data: [{ b64_json: png }] } }))
   await ask(page, "画一只猫")
   await waitForSavedReply(page, "画好了")
@@ -318,7 +317,7 @@ test("GIF 帧参数与第一帧改图，保留原格式、隐藏框选、界面�
   const gif = "R0lGODlhIAAQAIEAAP8AAAAAAAAAAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQABQAAACwAAAAAIAAQAAAIJwABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjxADAgAh+QQBBQABACwAAAAAIAAQAIEAAP8AAAAAAAAAAAAIJwABCBxIsKDBgwgTKlzIsKHDhxAjSpxIsaLFixgzatzIsaPHjxADAgA7"
   await setup(page, 390, "light", "")
   const actions = [[generate], "已生成动画", [edit("gif-edit")], "已修改动画"]
-  await page.route(responses, route => route.fulfill(turn("responses", actions.shift()!)))
+  await page.route(responses, route => route.fulfill(turn(actions.shift()!)))
   const result = { json: { data: [{ b64_json: gif }] } }
   await page.route(site.apiBase + "/v1/images/*", route => route.fulfill(result))
   await enable(page)
@@ -374,7 +373,7 @@ test("通用设置关闭预览后刷新仍保留，生成和编辑均恢复原�
   await expect(settings.getByRole("button", { name: "生成时预览图像，停用" })).toBeVisible()
   await page.reload()
   const actions = [[generate], "完成一", [edit("again")], "完成二"]
-  await page.route(responses, route => route.fulfill(turn("responses", actions.shift()!)))
+  await page.route(responses, route => route.fulfill(turn(actions.shift()!)))
   await page.route(site.apiBase + "/v1/images/*", route => route.fulfill({ json: { data: [{ b64_json: png }] } }))
   const sent = page.waitForRequest(site.apiBase + "/v1/images/generations")
   await ask(page, "画图")
@@ -402,19 +401,8 @@ for (const width of [390, 1280]) {
     await shot(page, "v04/en-gif-" + width)
     await button(page, "Reset to auto").click()
     await page.keyboard.press("Escape")
-    const protocol = width === 390 ? "chat" : "responses"
-    if (protocol === "chat") {
-      await button(page, "Add files or change chat settings").click()
-      await page.getByRole("menuitem", { name: "Chat settings" }).click()
-      await button(page, "Back to categories").click()
-      await button(page, "Models").click()
-      await button(page, "Edit model " + site.defaultModel).click()
-      await page.getByLabel("Chat endpoint").selectOption("chat")
-      await button(page, "Save model").click()
-      await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click()
-    }
     const actions = [[generate], "Ready"]
-    await page.route(protocol === "chat" ? completions : responses, route => route.fulfill(turn(protocol, actions.shift()!)))
+    await page.route(responses, route => route.fulfill(turn(actions.shift()!)))
     await page.route(site.apiBase + "/v1/images/generations", route => route.fulfill({ json: { data: [{ b64_json: png }] } }))
     await ask(page, "Draw a cat")
     await waitForSavedReply(page, "Ready")

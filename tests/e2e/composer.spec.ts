@@ -2,7 +2,7 @@ import { expect, type Page } from "@playwright/test"
 import { button, pick, restoreAll, selectAnswer } from "./artifact-fixtures"
 import { checkWidth, openComposerMenu, selectCategory } from "./controls"
 import { reply, site, test, waitForSavedReply } from "./mock-api"
-import { ask, calculate, completions, latch, plan, responses, setup, shot, turn, useCompletions } from "./task-fixtures"
+import { ask, calculate, latch, plan, responses, setup, shot, turn } from "./task-fixtures"
 
 async function general(page: Page) {
   await (await openComposerMenu(page)).getByRole("menuitem", { name: "对话设置" }).click()
@@ -394,50 +394,47 @@ test("只允许选中助手正文，引用可取消、保留在气泡和预检�
   expect(JSON.parse(api.chats[2]).input.at(-1)).toEqual({ role: "user", content: "独立问题" })
 })
 
-for (const protocol of ["responses", "chat"] as const) {
-  test("追问建议只跟随成功的新轮次，每轮最多三项，选择只填入 " + protocol, async ({ page }) => {
-    const calls: string[] = []
-    await page.route(protocol === "chat" ? completions : responses, route => {
-      calls.push(route.request().postData()!)
-      return route.fulfill(turn(protocol, route.request().postDataJSON().stream ?
-        "第" + calls.length + "次回答" : "  如何应用？ \n\n限制是什么？\n请举例。\n多余的问题"))
-    })
-    await setup(page, 1280, "light", "")
-    if (protocol === "chat") await useCompletions(page)
-    await ask(page, "旧问题")
-    await waitForSavedReply(page, "第1次回答")
-    const settings = await general(page)
-    await button(settings, "追问建议，停用").click()
-    await page.getByRole("menuitemradio", { name: "开启" }).click()
-    await expect(settings).toContainText("开启后每轮会多调用一次模型，消耗额度。")
-    await button(settings, "关闭").click()
-    expect(calls).toHaveLength(1)
-    await ask(page, "只看这个问题")
-    const suggestions = page.locator(".aui-thread-followup-suggestion")
-    await expect(suggestions).toHaveText(["如何应用？", "限制是什么？", "请举例。"])
-    expect(calls).toHaveLength(3)
-    const body = JSON.parse(calls[2])
-    expect(body).toMatchObject({ stream: false, store: false, model: site.defaultModel })
-    const prompt = (body.input ?? body.messages)[0].content
-    expect(prompt).toContain("给出 3 个简短的后续问题，每行一个")
-    expect(prompt).toContain("只看这个问题")
-    expect(prompt).toContain("第2次回答")
-    expect(prompt).not.toContain("旧问题")
-    expect(prompt).not.toContain("第1次回答")
-    await shot(page, "AZ/suggestions-" + protocol)
-    await suggestions.first().click()
-    await expect(page.locator("[data-chat-input]")).toHaveValue("如何应用？")
-    expect(calls).toHaveLength(3)
-    await page.locator("[data-chat-input]").press("Enter")
-    await expect.poll(() => calls.length).toBe(5)
-    await expect(suggestions).toHaveCount(3)
-    await page.reload()
-    await page.getByRole("navigation").getByText("旧问题").click()
-    await expect(page.getByText("第4次回答")).toBeVisible()
-    await expect(suggestions).toHaveCount(0)
-    expect(calls).toHaveLength(5)
+test("追问建议只跟随成功的新轮次，每轮最多三项，选择只填入", async ({ page }) => {
+  const calls: string[] = []
+  await page.route(responses, route => {
+    calls.push(route.request().postData()!)
+    return route.fulfill(turn(route.request().postDataJSON().stream ?
+      "第" + calls.length + "次回答" : "  如何应用？ \n\n限制是什么？\n请举例。\n多余的问题"))
   })
-}
+  await setup(page, 1280, "light", "")
+  await ask(page, "旧问题")
+  await waitForSavedReply(page, "第1次回答")
+  const settings = await general(page)
+  await button(settings, "追问建议，停用").click()
+  await page.getByRole("menuitemradio", { name: "开启" }).click()
+  await expect(settings).toContainText("开启后每轮会多调用一次模型，消耗额度。")
+  await button(settings, "关闭").click()
+  expect(calls).toHaveLength(1)
+  await ask(page, "只看这个问题")
+  const suggestions = page.locator(".aui-thread-followup-suggestion")
+  await expect(suggestions).toHaveText(["如何应用？", "限制是什么？", "请举例。"])
+  expect(calls).toHaveLength(3)
+  const body = JSON.parse(calls[2])
+  expect(body).toMatchObject({ stream: false, store: false, model: site.defaultModel })
+  const prompt = body.input[0].content
+  expect(prompt).toContain("给出 3 个简短的后续问题，每行一个")
+  expect(prompt).toContain("只看这个问题")
+  expect(prompt).toContain("第2次回答")
+  expect(prompt).not.toContain("旧问题")
+  expect(prompt).not.toContain("第1次回答")
+  await shot(page, "AZ/suggestions")
+  await suggestions.first().click()
+  await expect(page.locator("[data-chat-input]")).toHaveValue("如何应用？")
+  expect(calls).toHaveLength(3)
+  await page.locator("[data-chat-input]").press("Enter")
+  await expect.poll(() => calls.length).toBe(5)
+  await expect(suggestions).toHaveCount(3)
+  await page.reload()
+  await page.getByRole("navigation").getByText("旧问题").click()
+  await expect(page.getByText("第4次回答")).toBeVisible()
+  await expect(suggestions).toHaveCount(0)
+  expect(calls).toHaveLength(5)
+})
 
 test("运行中可改默认操作，修饰键走另一项，编辑排队后保留顺序、强度、引用、附件和主草稿", async ({ page }) => {
   const gate = latch()
@@ -447,11 +444,11 @@ test("运行中可改默认操作，修饰键走另一项，编辑排队后保�
     const raw = route.request().postData()!
     calls.push(raw)
     const n = calls.length
-    if (n === 2) return route.fulfill(turn("responses", [plan()]))
+    if (n === 2) return route.fulfill(turn([plan()]))
     if (n === 3) await gate.ready
     const text = JSON.parse(raw).input.at(-1).content
     if (text) prompts.push(text)
-    return route.fulfill(turn("responses", "模拟回答" + n))
+    return route.fulfill(turn("模拟回答" + n))
   })
   await setup(page, 1280, "dark", "")
   const input = page.locator("[data-chat-input]")
@@ -539,7 +536,7 @@ test("轻度运行时仍可编辑后续排队项，原始长度限制和主稿�
     prompts.push(prompt)
     if (prompt === "开始工作") await work.ready
     if (prompt === "轻度") await plain.ready
-    await route.fulfill(turn("responses", "回复" + prompt))
+    await route.fulfill(turn("回复" + prompt))
   })
   await setup(page, 1280, "dark", "")
   const input = page.locator("[data-chat-input]")
@@ -601,7 +598,7 @@ test("多个排队项按编辑后的前序提问预检，取消超限不改队�
   await page.route(responses, async route => {
     prompts.push(route.request().postDataJSON().input.at(-1).content)
     await gate.ready
-    await route.fulfill(turn("responses", "任务答复"))
+    await route.fulfill(turn("任务答复"))
   })
   await setup(page, 1280, "light", "")
   await page.getByRole("combobox").click()
@@ -658,7 +655,7 @@ test("取消后慢保存期间保留进度、禁用排队，进度消失后可�
     const prompt = route.request().postDataJSON().input.at(-1).content
     prompts.push(prompt)
     if (prompt === "等待保存") await gate.ready
-    await route.fulfill(turn("responses", prompt + "结果"))
+    await route.fulfill(turn(prompt + "结果"))
   })
   await setup(page, 1280, "light", "")
   await page.getByRole("combobox").click()
@@ -705,9 +702,9 @@ test("最后汇总阶段只显示排队操作，默认回车也能排队", async
   await page.route(responses, async route => {
     prompts.push(route.request().postDataJSON().input.at(-1).content)
     const round = prompts.length
-    if (round < 24) return route.fulfill(turn("responses", [{ ...calculate, call_id: "sum-" + round }]))
+    if (round < 24) return route.fulfill(turn([{ ...calculate, call_id: "sum-" + round }]))
     if (round === 24) await gate.ready
-    return route.fulfill(turn("responses", "任务答复" + round))
+    return route.fulfill(turn("任务答复" + round))
   })
   await setup(page, 1280, "light", "")
   await page.getByRole("combobox").click()
@@ -730,7 +727,7 @@ test("临时会话追问失败展示脱敏详情，原回答保留，错误轮�
   await page.route(responses, route => {
     const stream = route.request().postDataJSON().stream
     calls.push(stream)
-    if (calls.length === 1) return route.fulfill(turn("responses", "完成主回答"))
+    if (calls.length === 1) return route.fulfill(turn("完成主回答"))
     return route.fulfill({ status: 429, json: { error: { message: "稍后再试 sk-browser-test" } } })
   })
   await setup(page, 390, "dark", "")
@@ -776,7 +773,7 @@ for (const sample of [2, 3, "表情"] as const) {
     const gate = latch()
     await page.route(responses, async route => {
       await gate.ready
-      await route.fulfill(turn("responses", "任务已完成"))
+      await route.fulfill(turn("任务已完成"))
     })
     await setup(page, 1280, "light", "")
     await (await openComposerMenu(page)).getByRole("menuitem", { name: "对话设置" }).click()
@@ -814,27 +811,26 @@ for (const sample of [2, 3, "表情"] as const) {
   })
 }
 
-for (const protocol of ["responses", "chat"] as const) {
-  test("进度询问默认关闭，只按点击发送状态，失败不影响任务或队列 " + protocol, async ({ page }) => {
+for (const width of [1280, 390]) {
+  test("进度询问默认关闭，只按点击发送状态，失败不影响任务或队列 " + width, async ({ page }) => {
     const gate = latch()
     const first = latch()
     const inquiries: string[] = []
     const calls: string[] = []
-    await page.route(protocol === "chat" ? completions : responses, async route => {
+    await page.route(responses, async route => {
       const raw = route.request().postData()!
       if (!JSON.parse(raw).stream) {
         inquiries.push(raw)
-        if (inquiries.length === 1) return route.fulfill(turn(protocol, "正在核对 sk-browser-test"))
+        if (inquiries.length === 1) return route.fulfill(turn("正在核对 sk-browser-test"))
         return route.fulfill({ status: 503, json: { error: { message: "进度服务离线 sk-browser-test" } } })
       }
       calls.push(raw)
       if (calls.length === 1) await first.ready
-      if (calls.length === 2) return route.fulfill(turn(protocol, [plan(), calculate]))
+      if (calls.length === 2) return route.fulfill(turn([plan(), calculate]))
       if (calls.length === 3) await gate.ready
-      return route.fulfill(turn(protocol, "常规答复" + calls.length))
+      return route.fulfill(turn("常规答复" + calls.length))
     })
-    await setup(page, protocol === "chat" ? 390 : 1280, "light", "")
-    if (protocol === "chat") await useCompletions(page)
+    await setup(page, width, "light", "")
     await page.getByRole("combobox").click()
     await page.getByRole("radio", { name: "中", exact: true }).click()
     await page.keyboard.press("Escape")
@@ -864,10 +860,10 @@ for (const protocol of ["responses", "chat"] as const) {
     const prompt = "只根据以下状态简述任务进度，不推测结果。\n" +
       JSON.stringify({ phase: "running", steps: ["running"], agents: [], calls: 2 })
     expect(JSON.parse(inquiries[0])).toEqual({ model: site.defaultModel, stream: false, store: false,
-      [protocol === "chat" ? "messages" : "input"]: [{ role: "user", content: prompt }] })
+      input: [{ role: "user", content: prompt }] })
     await askStatus.click()
     await expect(page.getByRole("alert").filter({ hasText: "进度服务离线" })).toHaveText("HTTP 503 进度服务离线 [已隐藏]")
-    await shot(page, "BF/status-" + protocol)
+    await shot(page, "BF/status-" + width)
     expect(calls).toHaveLength(3)
     gate.release()
     await waitForSavedReply(page, "常规答复4")
@@ -891,7 +887,7 @@ test.describe("站点禁用进度询问", () => {
     await page.route(responses, async route => {
       requests++
       await gate.ready
-      await route.fulfill(turn("responses", "仍可完成"))
+      await route.fulfill(turn("仍可完成"))
     })
     await page.getByRole("combobox").click()
     await page.getByRole("radio", { name: "中", exact: true }).click()

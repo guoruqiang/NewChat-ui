@@ -87,6 +87,7 @@ export function parseSite(data: unknown, origin: string) {
     return value === true
   }
   const allowApiBaseEdit = flag("allowApiBaseEdit")
+  const keyLogin = flag("keyLogin")
   const login = text("loginUrl")
   const loginUrl = login ? endpoint(login, origin) : apiBase
   const oauthEnabled = flag("oauthEnabled")
@@ -122,6 +123,7 @@ export function parseSite(data: unknown, origin: string) {
     customLoginLabel: !!text("loginLabel"),
     apiBase,
     allowApiBaseEdit,
+    keyLogin,
     cleanupLegacyWorker: config.cleanupLegacyWorker === true,
     loginUrl,
     oauth,

@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test"
 import { action, button, exportAll, openFile, panel, pick, restoreAll } from "./artifact-fixtures"
 import { site, test, useContainerPolicy, waitForSavedReply } from "./mock-api"
-import { ask, call, completions, responses, setLimit, setup, shot, turn, useCompletions } from "./task-fixtures"
+import { ask, call, responses, setLimit, setup, shot, turn } from "./task-fixtures"
 import { openComposerMenu, selectCategory } from "./controls"
 
 const block = (language: string, code: string) => "```" + language + "\n" + code + "\n```"
@@ -99,19 +99,18 @@ test("Python 死循环 30 秒后强制终止并可运行下一段", async ({ pag
 test.describe("任务代码工具", () => {
   test.use({ features: { unified: false, autoOpen: false } })
 
-  for (const protocol of ["chat", "responses"] as const) for (const sameBatch of [false, true]) {
-    test(protocol + " 只采用附件后保留" + (sameBatch ? "同批" : "下一轮") + "运行的新结果", async ({ page }) => {
+  for (const sameBatch of [false, true]) {
+    test("只采用附件后保留" + (sameBatch ? "同批" : "下一轮") + "运行的新结果", async ({ page }) => {
       const bodies: string[] = []
       const question = call("request_user_input", "scope", { scope: "question", question: "核对范围？" })
       const run = call("run_code", "fresh", { language: "js", code: 'console.log("本轮", 11 * 13) // 新参数' })
       const older = call("run_code", "old", { language: "js", code: 'console.log("旧输出") // 旧参数' })
       const replies = sameBatch ? [[older, question, run], "按新范围回答"] : [[question], [run], "按新范围回答"]
-      await page.route(protocol === "chat" ? completions : responses, route => {
+      await page.route(responses, route => {
         bodies.push(route.request().postData()!)
-        return route.fulfill(turn(protocol, replies.shift()!))
+        return route.fulfill(turn(replies.shift()!))
       })
       await setup(page)
-      if (protocol === "chat") await useCompletions(page)
       await ask(page, "运行并答复")
       await page.getByLabel("你的答复").fill("只采用附件")
       await button(page, "提交答复").click()
@@ -124,30 +123,28 @@ test.describe("任务代码工具", () => {
     })
   }
 
-  for (const protocol of ["chat", "responses"] as const) for (const mode of ["工作", "编程"]) {
-    test(protocol + mode + " 回传真正的两路输出，展开工具查看终端", async ({ page }) => {
+  for (const [mode, width] of [["工作", 1280], ["编程", 1280], ["编程", 390]] as const) {
+    test(mode + width + " 回传真正的两路输出，展开工具查看终端", async ({ page }) => {
       const bodies: string[] = []
       const python = mode === "工作"
       const language = python ? "python" : "javascript"
       const code = python ? 'import sys\nprint(17 * 19)\nprint("日志甲",file=sys.stderr)' : 'console.log(17 * 19);console.error("日志甲")'
-      await page.route(protocol === "chat" ? completions : responses, route => {
+      await page.route(responses, route => {
         bodies.push(route.request().postData()!)
-        return route.fulfill(turn(protocol, bodies.length === 1 ? [call("run_code", "run", { language, code })] : "已完成核对"))
+        return route.fulfill(turn(bodies.length === 1 ? [call("run_code", "run", { language, code })] : "已完成核对"))
       })
-      const mobile = protocol === "chat" && !python
-      await setup(page, mobile ? 390 : 1280, "light", mode)
-      if (protocol === "chat") await useCompletions(page)
+      await setup(page, width, "light", mode)
       if (!python) await pick(page, ["calc.js", code])
       await ask(page, "核验乘法")
       await waitForSavedReply(page, "已完成核对")
       expect(bodies).toHaveLength(2)
       const initial = JSON.parse(bodies[0])
       expect(initial.store).toBe(false)
-      expect(initial.tools.map((item: { name: string; function?: { name: string } }) => item.function?.name ?? item.name)).toContain("run_code")
+      expect(initial.tools.map((item: { name: string }) => item.name)).toContain("run_code")
       const next = JSON.parse(bodies[1])
-      const items = next.input ?? next.messages
-      const raw = items.find((item: { role?: string; type?: string }) => item.role === "tool" || item.type === "function_call_output")
-      const envelope = JSON.parse(raw.output ?? raw.content)
+      const items = next.input
+      const raw = items.find((item: { type?: string }) => item.type === "function_call_output")
+      const envelope = JSON.parse(raw.output)
       expect(envelope).toMatchObject({ call_id: "run", ok: true })
       expect(JSON.parse(envelope.output)).toMatchObject({ language, stdout: "323\n", stderr: "日志甲\n", exitCode: 0, truncated: false, ms: expect.any(Number) })
       const activity = page.locator("[data-slot=run-activity]")
@@ -156,14 +153,13 @@ test.describe("任务代码工具", () => {
       await expect(terminal(page)).toContainText("退出码 0")
       await expect(terminal(page)).toContainText("日志甲")
       if (!python) await expect(activity).toContainText("已运行代码片段")
-      if (protocol === "responses" && !python) await shot(page, "BE/tool")
-      if (mobile) await shot(page, "BE/fix1-tool-390")
+      if (!python) await shot(page, "BE/tool-" + width)
     })
   }
 
   test("编程只执行选中的单文件，切换与接受修改均清除旧结果", async ({ page }) => {
     const replies = [[call("propose_change", "change", { file_id: "F1", base_version: 1, content: "print(202)" })], "请审查修改"]
-    await page.route(responses, route => route.fulfill(turn("responses", replies.shift()!)))
+    await page.route(responses, route => route.fulfill(turn(replies.shift()!)))
     await setup(page, 1280, "dark", "编程")
     await pick(page, ["first.py", "print(101)"], ["other.js", "console.log(303)"])
     await ask(page, "检查文件")
@@ -209,7 +205,7 @@ test.describe("任务代码工具", () => {
     const code = 'console.log(21 * 2)'
     const calls = [call("run_code", "a", { language: "js", code }), call("run_code", "b", { language: "js", code })]
     const replies = [calls, "计算完毕"]
-    await page.route(responses, route => route.fulfill(turn("responses", replies.shift()!)))
+    await page.route(responses, route => route.fulfill(turn(replies.shift()!)))
     await setup(page)
     await ask(page, "核对运行记录")
     await waitForSavedReply(page, "计算完毕")
@@ -409,7 +405,7 @@ test.describe("执行授权", () => {
     let requests = 0
     await page.route(responses, route => {
       requests++
-      return route.fulfill(turn("responses", [call("run_code", "loop", { language: "js", code: "while(true){}" })]))
+      return route.fulfill(turn([call("run_code", "loop", { language: "js", code: "while(true){}" })]))
     })
     await setup(page, 1280, "light", "编程")
     await pick(page, ["loop.js", "while(true){}"])
@@ -450,7 +446,7 @@ test.describe("编程结果只读续问", () => {
       "历史副本可用", "普通文字答复"]
     await page.route(responses, route => {
       bodies.push(route.request().postData()!)
-      return route.fulfill(turn("responses", replies.shift()!))
+      return route.fulfill(turn(replies.shift()!))
     })
     await setup(page, 1280, "light", "")
     await (await openComposerMenu(page)).getByRole("menuitemcheckbox", { name: "编程" }).click()
@@ -478,20 +474,18 @@ test.describe("编程结果只读续问", () => {
     expect(JSON.parse(prompt.slice(prompt.indexOf("{")))).toMatchObject({ stdout: "99\n", exitCode: 0 })
   })
 
-  for (const protocol of ["chat", "responses"] as const) {
-    test(protocol + " 文件结果单独发送，保留草稿和附件，不重发旧文件或提供写入权限", async ({ page }) => {
-      const large = protocol === "chat"
+  for (const large of [true, false]) {
+    test((large ? "超长" : "普通") + "文件结果单独发送，保留草稿和附件，不重发旧文件或提供写入权限", async ({ page }) => {
       const bodies: string[] = []
       const source = large ? 'console.log("a".repeat(62000));console.error("b".repeat(62000))' : "console.log(13 * 17)"
       const replies = [[call("propose_change", "new", { file_id: "F1", base_version: 1, content: "console.log(4)" })],
         "请核对文件", "只读续问答复"]
-      await page.route(large ? completions : responses, route => {
+      await page.route(responses, route => {
         bodies.push(route.request().postData()!)
-        return route.fulfill(turn(protocol, replies.shift()!))
+        return route.fulfill(turn(replies.shift()!))
       })
       await setup(page, large ? 1280 : 390, large ? "light" : "dark", "")
       if (large) {
-        await useCompletions(page)
         await setLimit(page, 120000)
         await page.getByRole("combobox", { name: /当前模型/ }).click()
         await page.getByRole("radio", { name: "中", exact: true }).click()
@@ -561,7 +555,7 @@ test("Python 写入无效 UTF-8 后，真实工具回传与终端仍不超过 64
   const code = "import sys\nsys.stdout.buffer.write(b'\\xff'*32768)"
   await page.route(responses, route => {
     bodies.push(route.request().postData()!)
-    return route.fulfill(turn("responses", bodies.length === 1 ? [call("run_code", "bytes", { language: "python", code })] : "已读字节"))
+    return route.fulfill(turn(bodies.length === 1 ? [call("run_code", "bytes", { language: "python", code })] : "已读字节"))
   })
   await setup(page, 390, "light", "")
   await page.getByRole("combobox", { name: /当前模型/ }).click()
@@ -585,7 +579,7 @@ test.describe("任务运行状态", () => {
     await page.route("**/pyodide/pyodide.mjs", route => route.fulfill({ body: "export const broken = 1" }))
     await page.route(responses, route => {
       bodies.push(route.request().postData()!)
-      return route.fulfill(turn("responses", bodies.length === 1 ?
+      return route.fulfill(turn(bodies.length === 1 ?
         [call("run_code", "load", { language: "python", code: "print(42)" })] : "无法执行示例"))
     })
     await setup(page, 1280, "light", "编程")
@@ -613,7 +607,7 @@ test.describe("运行模块离线", () => {
         source === "文件" ? [call("propose_change", "edit", { file_id: "F1", base_version: 1, content: "console.log(31)" })]
           : [call("run_code", "run", { language: "js", code })], "仍可核对",
       ]
-      await page.route(responses, route => route.fulfill(turn("responses", replies.shift()!)))
+      await page.route(responses, route => route.fulfill(turn(replies.shift()!)))
       await setup(page, 1280, "light", source === "回答" ? "" : source === "文件" ? "编程" : "工作")
       if (source === "文件") await pick(page, ["test.js", code])
       await ask(page, "缺少运行组件")
@@ -643,7 +637,7 @@ test.describe("运行模块离线", () => {
     await page.route("**/pyodide/pyodide.mjs", () => {})
     await page.route(responses, route => {
       requests.push(route.request().postData()!)
-      return route.fulfill(turn("responses", requests.length === 1 ?
+      return route.fulfill(turn(requests.length === 1 ?
         [call("run_code", "slow", { language: "python", code: "print(42)" })] : "未取得结果"))
     })
     await setup(page, 1280, "light", "编程")
@@ -660,43 +654,40 @@ test.describe("运行模块离线", () => {
   })
 })
 
-for (const protocol of ["responses", "chat"] as const) {
-  test(protocol + " 答复收窄范围时不能执行同批带有项目原文的代码，新一轮仍可运行", async ({ page }) => {
-    const requests: string[] = []
-    const replies = [[call("request_user_input", "q", { scope: "question", question: "请确认范围" }),
-      call("run_code", "restricted", { language: "js", code: "console.log('项目秘密材料')" })],
-      [call("run_code", "allowed", { language: "js", code: "console.log(7 * 13)" })], "按附件核对完毕"]
-    await page.route(protocol === "responses" ? responses : completions, route => {
-      requests.push(route.request().postData()!)
-      return route.fulfill(turn(protocol, replies.shift()!))
-    })
-    await setup(page, 1280, "light", "")
-    if (protocol === "chat") await useCompletions(page)
-    await button(page, "新建项目").click()
-    await page.getByLabel("项目名称").fill("范围测试")
-    await page.getByLabel("项目指令").fill("项目秘密材料")
-    await button(page, "创建项目").click()
-    await expect(page.getByRole("heading", { name: "范围测试" })).toBeVisible()
-    await page.getByRole("combobox", { name: /当前模型/ }).click()
-    await page.getByRole("radio", { name: "中", exact: true }).click()
-    await page.keyboard.press("Escape")
-    await pick(page, ["材料.txt", "保留本次附件"])
-    await ask(page, "检查")
-    await page.getByLabel("你的答复").fill("只采用附件")
-    await button(page, "提交答复").click()
-    await waitForSavedReply(page, "按附件核对完毕")
-    expect(requests).toHaveLength(3)
-    expect(requests[0]).toContain("项目秘密材料")
-    for (const body of requests.slice(1)) {
-      expect(body).not.toContain("项目秘密材料")
-      expect(body).toContain("保留本次附件")
-    }
-    expect(requests[2]).toContain("91")
-    await page.locator("[data-slot=run-activity] button").first().click()
-    await expect(terminal(page)).toHaveCount(1)
-    await expect(terminal(page)).toContainText("91")
+test("答复收窄范围时不能执行同批带有项目原文的代码，新一轮仍可运行", async ({ page }) => {
+  const requests: string[] = []
+  const replies = [[call("request_user_input", "q", { scope: "question", question: "请确认范围" }),
+    call("run_code", "restricted", { language: "js", code: "console.log('项目秘密材料')" })],
+    [call("run_code", "allowed", { language: "js", code: "console.log(7 * 13)" })], "按附件核对完毕"]
+  await page.route(responses, route => {
+    requests.push(route.request().postData()!)
+    return route.fulfill(turn(replies.shift()!))
   })
-}
+  await setup(page, 1280, "light", "")
+  await button(page, "新建项目").click()
+  await page.getByLabel("项目名称").fill("范围测试")
+  await page.getByLabel("项目指令").fill("项目秘密材料")
+  await button(page, "创建项目").click()
+  await expect(page.getByRole("heading", { name: "范围测试" })).toBeVisible()
+  await page.getByRole("combobox", { name: /当前模型/ }).click()
+  await page.getByRole("radio", { name: "中", exact: true }).click()
+  await page.keyboard.press("Escape")
+  await pick(page, ["材料.txt", "保留本次附件"])
+  await ask(page, "检查")
+  await page.getByLabel("你的答复").fill("只采用附件")
+  await button(page, "提交答复").click()
+  await waitForSavedReply(page, "按附件核对完毕")
+  expect(requests).toHaveLength(3)
+  expect(requests[0]).toContain("项目秘密材料")
+  for (const body of requests.slice(1)) {
+    expect(body).not.toContain("项目秘密材料")
+    expect(body).toContain("保留本次附件")
+  }
+  expect(requests[2]).toContain("91")
+  await page.locator("[data-slot=run-activity] button").first().click()
+  await expect(terminal(page)).toHaveCount(1)
+  await expect(terminal(page)).toContainText("91")
+})
 
 for (const explicit of [true, false]) {
   test((explicit ? "显式编程" : "单次编程草稿") + " 关闭本机工具后结果续问不追加失败消息", async ({ page, api }) => {

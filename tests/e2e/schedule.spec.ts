@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test"
 import { home, reply, site, storage, test, waitForSavedReply } from "./mock-api"
-import { ask, completions, latch, responses, setup, shot, turn, useCompletions } from "./task-fixtures"
+import { ask, latch, responses, setup, shot, turn } from "./task-fixtures"
 import { button, exportAll } from "./artifact-fixtures"
 import { openComposerMenu, selectCategory } from "./controls"
 
@@ -218,7 +218,7 @@ test("会话忙时顺延一分钟，锁定后不执行、不在管理页显示�
   await page.route(responses, async route => {
     calls.push(route.request().postData()!)
     if (calls.length === 1) await hold.ready
-    return route.fulfill(turn("responses", api.reply))
+    return route.fulfill(turn(api.reply))
   })
   const sent = page.waitForRequest(responses)
   api.reply = "第二轮完成"
@@ -303,7 +303,7 @@ test("跨轮长请求只占原会话，后开的标签不吞顺延，旧标签�
     calls.push(question)
     if (question === prompt) await hold.ready
     if (question === "跟进检查") expect(body.input.at(-2).content).toBe("长请求完成")
-    await route.fulfill(turn("responses", question === prompt ? "长请求完成" : question + "完成"))
+    await route.fulfill(turn(question === prompt ? "长请求完成" : question + "完成"))
   })
   await page.clock.fastForward(16 * minute)
   await waitForSavedReply(page, "独立检查完成")
@@ -357,7 +357,7 @@ test("定时请求进行中，另一标签在同一会话手工提问，两边�
     const question = JSON.parse(route.request().postData()!).input.at(-1).content
     calls.push(question)
     if (question === prompt) await hold.ready
-    await route.fulfill(turn("responses", question + "完成"))
+    await route.fulfill(turn(question + "完成"))
   })
   await page.clock.fastForward(16 * minute)
   await expect.poll(() => calls).toEqual([prompt])
@@ -517,11 +517,10 @@ test("归档后到期可提醒，点击铃铛和系统通知时保留归档", as
   expect((await storage(page, "threads"))[0].status).toBe("archived")
 })
 
-test("定时检查、记忆与追问建议只用保存的模型及其协议", async ({ page }) => {
+test("定时检查、记忆与追问建议只用保存的模型", async ({ page }) => {
   await page.clock.install({ time: start })
   await setup(page, 1280, "light", "")
-  await useCompletions(page)
-  await page.route(completions, route => route.fulfill(turn("chat", reply)), { times: 1 })
+  await page.route(responses, route => route.fulfill(turn(reply)), { times: 1 })
   await ask(page, title)
   await waitForSavedReply(page, reply)
   await button(await create(page), "保存").click()
@@ -534,17 +533,15 @@ test("定时检查、记忆与追问建议只用保存的模型及其协议", as
     await page.getByRole("menuitemradio", { name: "开启" }).click()
   }
   await button(page.getByRole("dialog", { name: "设置", exact: true }), "关闭").click()
-  const sent: { model: string; chat: boolean; stream: boolean }[] = []
-  for (const [protocol, endpoint] of [["chat", completions], ["responses", responses]] as const) {
-    await page.route(endpoint, route => {
-      const { model, stream } = route.request().postDataJSON()
-      sent.push({ model, chat: protocol === "chat", stream: !!stream })
-      return route.fulfill(turn(protocol, stream ? "定时检查结束" : "[]"))
-    })
-  }
+  const sent: { model: string; stream: boolean }[] = []
+  await page.route(responses, route => {
+    const { model, stream } = route.request().postDataJSON()
+    sent.push({ model, stream: !!stream })
+    return route.fulfill(turn(stream ? "定时检查结束" : "[]"))
+  })
   await page.clock.fastForward(15 * minute + 1000)
   await waitForSavedReply(page, "定时检查结束")
   await expect.poll(() => sent.length).toBe(3)
-  expect(sent).toEqual([true, false, false].map(stream => ({ model: site.defaultModel, chat: true, stream })))
+  expect(sent).toEqual([true, false, false].map(stream => ({ model: site.defaultModel, stream })))
   await expect(page.getByRole("combobox")).toHaveAccessibleName(/DeepSeek Chat/)
 })

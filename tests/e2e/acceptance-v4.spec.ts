@@ -5,9 +5,9 @@ import type { Phrase } from "../../src/i18n/zh-CN"
 import { testConfig } from "../../src/test/site"
 import { button } from "./artifact-fixtures"
 import { json, respond, test as backed, type Server } from "./backend"
-import { openComposerMenu, selectCategory } from "./controls"
+import { openComposerMenu } from "./controls"
 import { site, test as direct, waitForSavedReply } from "./mock-api"
-import { ask, call, completions, responses, setup, shot, turn } from "./task-fixtures"
+import { ask, call, responses, setup, shot, turn } from "./task-fixtures"
 
 const en = { ...base, ...more }
 const generations = "/v1/images/generations"
@@ -44,13 +44,13 @@ async function check(requests: Request[]) {
   expect((form.get("image") as File).type).toBe("image/png")
 }
 
-type Script = Parameters<typeof turn>[1][]
+type Script = Parameters<typeof turn>[0][]
 const emptied = (server: Server) => expect.poll(() => server.rows()).toEqual([0, 0])
 
 for (const language of ["zh-CN", "en"]) for (const width of [1280, 390]) {
-  for (const color of ["light", "dark"] as const) for (const protocol of ["responses", "chat"] as const) {
+  for (const color of ["light", "dark"] as const) {
     const t = (key: Phrase) => language === "en" ? en[key] : key
-    const variant = [language, width, color, protocol].join("-")
+    const variant = [language, width, color].join("-")
     const run = async (page: Page, name: string, script: Script, chats: string[]) => {
       if (language === "en") await page.addInitScript(() => localStorage.setItem("new-api-chat:language", "en"))
       const questions = language === "en" ? ["Hello", "Draw a mountain lake", "Make the sun blue"] : ["你好", "画一幅山间湖景", "把太阳改成蓝色"]
@@ -58,14 +58,6 @@ for (const language of ["zh-CN", "en"]) for (const width of [1280, 390]) {
       script.push(answers[0], [call("generate_image", "draw", { prompt: "山与湖", format: "png" })], answers[1],
         [call("edit_image", "edit", { prompt: "改为蓝色", image_id: "img1" })], answers[2])
       await setup(page, width, color, "")
-      if (protocol === "chat") {
-        await (await openComposerMenu(page, t)).getByRole("menuitem", { name: t("对话设置") }).click()
-        const dialog = await selectCategory(page, "模型", t)
-        await button(dialog, t("编辑模型 {id}").replace("{id}", site.defaultModel)).click()
-        await dialog.getByLabel(t("对话接口")).selectOption("chat")
-        await button(dialog, t("保存模型")).click()
-        await button(dialog, t("关闭")).click()
-      }
       await ask(page, questions[0])
       await waitForSavedReply(page, answers[0])
       expect(chats).toHaveLength(1)
@@ -105,9 +97,9 @@ for (const language of ["zh-CN", "en"]) for (const width of [1280, 390]) {
         if (request.headers().authorization && !request.url().startsWith(site.apiBase + "/")) unexpected.push(new URL(request.url()).pathname)
       })
       await page.route("**/config.json", route => route.fulfill({ json: config }))
-      await page.route(protocol === "chat" ? completions : responses, route => {
+      await page.route(responses, route => {
         chats.push(route.request().postData()!)
-        return route.fulfill(turn(protocol, script.shift()!))
+        return route.fulfill(turn(script.shift()!))
       })
       await page.route(site.apiBase + "/v1/images/*", route => {
         const req = route.request()
@@ -123,7 +115,7 @@ for (const language of ["zh-CN", "en"]) for (const width of [1280, 390]) {
       const chats: string[] = []
       const script: Script = []
       server.answers.chat = target => {
-        expect(target.path).toBe(protocol === "chat" ? "/v1/chat/completions" : "/v1/responses")
+        expect(target.path).toBe("/v1/responses")
         chats.push(target.body)
         respond(target, script.shift()!)
       }

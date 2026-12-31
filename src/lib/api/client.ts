@@ -118,7 +118,7 @@ export const apiClient: ApiClient = {
       if (signal.aborted || jobs?.removed || isAbortError(error)) return;
       if (!options.imageTask && options.protocol !== "chat" && error instanceof ApiError && error.kind === "server" &&
           (error.status === 404 || error.status === 405)) {
-        throw new ApiError("server", "无法访问 /v1/responses。请检查接口地址，或在「设置 → 模型」中将此模型的对话接口改为 /v1/chat/completions。", error.status, error.serverMessage);
+        throw new ApiError("server", "无法访问 /v1/responses。请检查接口地址，以及渠道是否支持此接口。", error.status, error.serverMessage);
       }
       throw error;
     } finally {

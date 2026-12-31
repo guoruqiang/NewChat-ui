@@ -2,7 +2,7 @@ import { expect, type Page } from "@playwright/test"
 import { openComposerMenu, selectCategory } from "./controls"
 import { test, waitForSavedReply } from "./mock-api"
 import {
-  ask, call, completions, join, latch, plan, question, responses, setup, shot, spawn, turn, useCompletions, messagesOf,
+  ask, call, join, latch, plan, question, responses, setup, shot, spawn, turn, messagesOf,
 } from "./task-fixtures"
 
 test.use({ features: { unified: false } })
@@ -22,13 +22,12 @@ async function queue(page: Page, text: string) {
 }
 
 for (const width of [1280, 390]) for (const color of ["light", "dark"] as const) {
-  const protocol = color === "dark" ? "chat" : "responses"
-  test("规划、并行分工、补充要求、拒绝联网、修订与汇总 " + protocol + width, async ({ page }) => {
+  test("规划、并行分工、补充要求、拒绝联网、修订与汇总 " + width + color, async ({ page }) => {
     const hold = latch()
     const calls: string[] = []
     const children: string[] = []
     const continued: string[] = []
-    await page.route(protocol === "responses" ? responses : completions, async route => {
+    await page.route(responses, async route => {
       const raw = route.request().postData()!
       const req = JSON.parse(raw)
       const input = messagesOf(req)
@@ -37,16 +36,15 @@ for (const width of [1280, 390]) for (const color of ["light", "dark"] as const)
         if (!raw.includes(addition)) {
           children.push(name)
           await hold.ready
-          return route.fulfill(turn(protocol, "收到资料"))
+          return route.fulfill(turn("收到资料"))
         }
         continued.push(raw)
-        return route.fulfill(turn(protocol, name + " · 附件核对完成"))
+        return route.fulfill(turn(name + " · 附件核对完成"))
       }
       calls.push(raw)
-      return route.fulfill(turn(protocol, [start, [question], [done], summary][calls.length - 1]))
+      return route.fulfill(turn([start, [question], [done], summary][calls.length - 1]))
     })
     await setup(page, width, color)
-    if (protocol === "chat") await useCompletions(page)
     await ask(page, work)
     await expect.poll(() => children.length).toBe(2)
     const activity = page.locator("[data-slot=run-activity]")
@@ -101,7 +99,7 @@ test("排队提前移除，队列派发中再排队不打断；取消后不启�
     prompts.push(text)
     if (text === "开始") await hold.ready
     if (text === "下一个") await second.ready
-    await route.fulfill(turn("responses", text + "结果"))
+    await route.fulfill(turn(text + "结果"))
   })
   await setup(page)
   await ask(page, "开始")
@@ -136,10 +134,10 @@ for (const width of [1280, 390]) {
       if (input[0].content.includes("只读子智能体")) {
         count++
         if (input[1].content === "停止这项") await waiting.ready
-        return route.fulfill(turn("responses", "独立分析完成"))
+        return route.fulfill(turn("独立分析完成"))
       }
       parent.push(route.request().postData()!)
-      return route.fulfill(turn("responses", [
+      return route.fulfill(turn([
         [spawn("停止这项", "stop"), spawn("保留这项", "keep"), join],
         [question], "已取得确认",
       ][parent.length - 1]))
@@ -170,7 +168,7 @@ test("连续点击重试只启动一个新任务，上游说明可见", async ({
   let count = 0
   await page.route(responses, route => {
     if (!count++) return route.fulfill({ status: 429, json: { error: { message: "限流原因 sk-hidden" } } })
-    return route.fulfill(turn("responses", "单次重试结果"))
+    return route.fulfill(turn("单次重试结果"))
   })
   await setup(page)
   await ask(page, "触发限流")
@@ -187,7 +185,7 @@ test("切换会话不串入等待决定、队列或旧任务结果", async ({ pa
   await page.route(responses, route => {
     const req = route.request().postDataJSON()
     const ordinary = req.input.at(-1).content === "另一个问题"
-    return route.fulfill(turn("responses", ordinary ? "普通答复" : count++ ? "旧会话答复" : [question]))
+    return route.fulfill(turn(ordinary ? "普通答复" : count++ ? "旧会话答复" : [question]))
   })
   await setup(page)
   await ask(page, "原会话问题")
@@ -209,7 +207,7 @@ test("任务等待时更改语言保留答复和草稿，界面用英文，工�
   const requests: string[] = []
   await page.route(responses, route => {
     requests.push(route.request().postData()!)
-    return route.fulfill(turn("responses", requests.length === 1 ? [question] : "只采用附件。"))
+    return route.fulfill(turn(requests.length === 1 ? [question] : "只采用附件。"))
   })
   await setup(page)
   await ask(page, "请先确认")
@@ -244,10 +242,10 @@ test("补充明确限定后显示当前限定，撤销后恢复联网声明；�
     bodies.push(route.request().postData()!)
     if (bodies.length === 1) {
       await hold.ready
-      return route.fulfill(turn("responses", [step]))
+      return route.fulfill(turn([step]))
     }
-    if (bodies.length === 2) return route.fulfill(turn("responses", [call("calculate", "next", { operation: "add", a: 2, b: 2 })]))
-    return route.fulfill(turn("responses", "已按最新要求完成"))
+    if (bodies.length === 2) return route.fulfill(turn([call("calculate", "next", { operation: "add", a: 2, b: 2 })]))
+    return route.fulfill(turn("已按最新要求完成"))
   })
   await setup(page)
   await ask(page, work)

@@ -27,6 +27,7 @@
   "flag": {
     "CHAT_OAUTH_ENABLED": "oauthEnabled",
     "CHAT_OAUTH_ON_PRESET": "oauthOnPreset",
+    "CHAT_KEY_LOGIN": "keyLogin",
     "CHAT_ALLOW_API_BASE_EDIT": "allowApiBaseEdit"
   },
   "feature": {

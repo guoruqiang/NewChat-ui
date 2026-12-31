@@ -2,7 +2,7 @@ import { expect, type Page } from "@playwright/test"
 import { home, site, test, waitForSavedReply } from "./mock-api"
 import { openComposerMenu, selectCategory } from "./controls"
 import { button, restoreAll } from "./artifact-fixtures"
-import { ask, completions, latch, responses, setup, shot, turn } from "./task-fixtures"
+import { ask, latch, responses, setup, shot, turn } from "./task-fixtures"
 
 async function effort(page: Page, name: string) {
   await page.getByRole("combobox", { name: /当前模型/ }).click()
@@ -15,15 +15,14 @@ async function settings(page: Page, tab: "模型" | "通用" | "数据") {
   return selectCategory(page, tab)
 }
 
-for (const protocol of ["responses", "chat"] as const) {
-  const endpoint = protocol === "responses" ? responses : completions
-  test("轻度的完整普通请求、中、Ultra 和标签返回 " + protocol, async ({ page }) => {
+for (const width of [1280, 390]) {
+  test("轻度的完整普通请求、中、Ultra 和标签返回 " + width, async ({ page }) => {
     const bodies: string[] = []
-    await page.route(endpoint, route => {
+    await page.route(responses, route => {
       bodies.push(route.request().postData()!)
-      return route.fulfill(turn(protocol, "收到第" + bodies.length + "问"))
+      return route.fulfill(turn("收到第" + bodies.length + "问"))
     })
-    await setup(page, protocol === "chat" ? 390 : 1280, "dark", "")
+    await setup(page, width, "dark", "")
     const picker = page.getByRole("combobox", { name: /当前模型/ })
     await expect(picker).toHaveAccessibleName("当前模型 GPT-6.3 Astra 轻度")
     await picker.click()
@@ -35,7 +34,6 @@ for (const protocol of ["responses", "chat"] as const) {
       await tools.getByRole("switch", { name, exact: true }).click()
     }
     await button(dialog, "编辑模型 " + site.defaultModel).click()
-    await dialog.getByLabel("对话接口").selectOption(protocol)
     const ultra = dialog.getByRole("checkbox", { name: "Ultra" })
     await expect(ultra).not.toBeChecked()
     await ultra.check()
@@ -43,14 +41,11 @@ for (const protocol of ["responses", "chat"] as const) {
     await button(dialog, "关闭").click()
     await ask(page, "普通问题")
     await waitForSavedReply(page, "收到第1问")
-    const messages = [{ role: "user", content: "普通问题" }]
-    const base = { model: site.defaultModel, stream: true, store: false }
-    expect(bodies.map(body => JSON.parse(body))).toEqual([protocol === "responses"
-      ? { ...base, input: messages, reasoning: { effort: "low", summary: "auto" } }
-      : { ...base, stream_options: { include_usage: true }, messages, reasoning_effort: "low" }])
+    expect(bodies.map(body => JSON.parse(body))).toEqual([{ model: site.defaultModel, stream: true, store: false,
+      input: [{ role: "user", content: "普通问题" }], reasoning: { effort: "low", summary: "auto" } }])
     await picker.click()
     await expect(page.getByRole("radio")).toHaveText(["轻度", "中", "高", "极高", "Ultra"])
-    await shot(page, "AW/effort-" + protocol)
+    await shot(page, "AW/effort-" + width)
     await page.getByRole("radio", { name: "中", exact: true }).click()
     await page.keyboard.press("Escape")
     // 思考强度已在模型按钮上显示，输入框不再重复标出工作模式。
@@ -62,7 +57,7 @@ for (const protocol of ["responses", "chat"] as const) {
     await expect(page.locator("[data-slot=run-activity]")).toBeVisible()
     expect(bodies[1]).toContain("update_plan")
     expect(bodies[1]).toContain("只有用户明确要求时才分派子任务")
-    await shot(page, "AW/work-" + protocol)
+    await shot(page, "AW/work-" + width)
     await effort(page, "轻度")
     await expect(picker).toHaveAccessibleName("当前模型 GPT-6.3 Astra 轻度")
     await ask(page, "再问一句")
@@ -72,8 +67,7 @@ for (const protocol of ["responses", "chat"] as const) {
     await effort(page, "Ultra")
     await ask(page, "交叉核实")
     await waitForSavedReply(page, "收到第4问")
-    const last = JSON.parse(bodies[3])
-    expect(protocol === "chat" ? last.reasoning_effort : last.reasoning.effort).toBe("ultra")
+    expect(JSON.parse(bodies[3]).reasoning.effort).toBe("ultra")
     expect(bodies[3]).toContain("可以在有利时主动分派独立子任务")
     expect(bodies).toHaveLength(4)
   })
@@ -115,7 +109,7 @@ test("运行中改变强度只影响下一问，普通回车不排队、不打�
   await page.route(responses, async route => {
     requests.push(route.request().postData()!)
     if (requests.length === 1) await gate.ready
-    await route.fulfill(turn("responses", "回复" + requests.length))
+    await route.fulfill(turn("回复" + requests.length))
   })
   await page.goto(home)
   await ask(page, "普通聊天")
@@ -190,7 +184,7 @@ test("工作中排入轻度与高强度，按入队时的设置依次发送，�
   await page.route(responses, async route => {
     requests.push(route.request().postData()!)
     if (requests.length === 1) await gate.ready
-    await route.fulfill(turn("responses", "本次结果" + requests.length))
+    await route.fulfill(turn("本次结果" + requests.length))
   })
   await page.goto(home)
   await effort(page, "中")

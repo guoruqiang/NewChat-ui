@@ -34,9 +34,8 @@ type ToolId = NonNullable<ChatRequest["enabledTools"]>[number]
 const tools: ToolId[] = ["web_search", "calculate", "count_text", "image_generation"]
 
 export function abilities(model?: ModelInfo) {
-  const protocol = model?.protocol === "chat" ? "chat" : "responses"
   return {
-    protocol, reasoning: model?.reasoning !== false,
+    reasoning: model?.reasoning !== false,
     web_search: model?.web !== false,
     image_generation: model?.images !== false,
     local: model?.tools !== false,

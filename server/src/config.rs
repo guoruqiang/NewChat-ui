@@ -237,6 +237,7 @@ pub fn parse_site(config: &Settings, base: &str) -> Result<Site> {
         return Err("接口根地址请去掉末尾的 /v1。".into());
     }
     flag("allowApiBaseEdit")?;
+    flag("keyLogin")?;
     let login = text("loginUrl")?;
     let login_url = if login.is_empty() { api_base.clone() } else { endpoint(&login, base)? };
     let enabled = flag("oauthEnabled")?;

@@ -3,7 +3,6 @@ import { checkWidth, openComposerMenu, selectCategory } from "./controls"
 import { home, loginLink, reply, site, test, waitForSavedReply } from "./mock-api"
 
 const responses = site.apiBase + "/v1/responses"
-const completions = site.apiBase + "/v1/chat/completions"
 const search = site.apiBase + "/v1/alpha/search"
 const commands = { search_query: [{ q: "杨凌气象预报", recency: 3, domains: ["weather.example.test"] }] }
 const webCall = {
@@ -369,32 +368,21 @@ test("停止生成会中止正在进行的搜索，不展示过期进度或发�
   expect(api.chats[0]).not.toContain("已停止的内容")
 })
 
-test("兼容接口强制联网，拼接流式调用，后续自动打开页面并查找原文", async ({ page }) => {
+test("强制联网后自动打开页面并查找原文", async ({ page }) => {
   const requests: string[] = []
   const searches: string[] = []
   const followup = { open: [{ ref_id: "turn0search0", lineno: 12 }], find: [{ ref_id: source.url, pattern: "小雨" }] }
-  await page.route(completions, route => {
+  await page.route(responses, route => {
     requests.push(route.request().postData()!)
     const step = requests.length
-    if (step === 3) return route.fulfill(stream({ choices: [{ delta: { content: "预报为小雨。" }, finish_reason: "stop" }] }))
-    const args = JSON.stringify(step === 1 ? commands : followup)
-    return route.fulfill(stream(
-      { choices: [{ delta: { tool_calls: [{ index: 0, type: "function", id: "s" + step, function: { name: "web_run", arguments: args.slice(0, 5) } }] } }] },
-      { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: args.slice(5) } }] }, finish_reason: "tool_calls" }] },
-    ))
+    return route.fulfill({ json: { output: [step === 3 ? answer("预报为小雨。")
+      : { ...webCall, call_id: "s" + step, arguments: JSON.stringify(step === 1 ? commands : followup) }] } })
   })
   await page.route(search, route => {
     searches.push(route.request().postData()!)
     return route.fulfill({ json: { output: "结果 " + searches.length, results: [source] } })
   })
   await page.goto(home)
-  await page.getByRole("button", { name: "账户菜单" }).click()
-  await page.getByRole("menuitem", { name: "设置", exact: true }).click()
-  const settings = await selectCategory(page, "模型")
-  await settings.getByRole("button", { name: "编辑模型 " + site.defaultModel }).click()
-  await settings.getByLabel("对话接口").selectOption("chat")
-  await settings.getByRole("button", { name: "保存模型" }).click()
-  await settings.getByRole("button", { name: "关闭", exact: true }).click()
   await (await openComposerMenu(page)).getByRole("menuitem", { name: "搜索网页" }).click()
   await ask(page, "查一下杨凌气象预报，并核对原文")
   await expect(page.getByText("预报为小雨。")).toBeVisible()
@@ -403,15 +391,12 @@ test("兼容接口强制联网，拼接流式调用，后续自动打开页面�
   expect(requests).toHaveLength(3)
   expect(searches).toHaveLength(2)
   const bodies = requests.map(value => JSON.parse(value))
-  expect(bodies[0]).toMatchObject({
-    tools: [{ type: "function", function: { name: "web_run" } }],
-    tool_choice: { type: "function", function: { name: "web_run" } },
-  })
-  expect(bodies[1].tools).toMatchObject(["web_run", "calculate", "count_text", "generate_image"].map(name => ({ type: "function", function: { name } })))
+  expect(bodies[0]).toMatchObject({ tools: [web], tool_choice: "required" })
+  expect(bodies[1].tools).toMatchObject(automatic)
   expect(bodies[1]).not.toHaveProperty("tool_choice")
-  expect(bodies[2].messages.slice(1)).toEqual([commands, followup].flatMap((args, i) => [
-    { role: "assistant", content: null, tool_calls: [{ id: "s" + (i + 1), type: "function", function: { name: "web_run", arguments: JSON.stringify(args) } }] },
-    { role: "tool", tool_call_id: "s" + (i + 1), content: "结果 " + (i + 1) },
+  expect(bodies[2].input.slice(1)).toMatchObject([commands, followup].flatMap((args, i) => [
+    { type: "function_call", name: "web_run", call_id: "s" + (i + 1), arguments: JSON.stringify(args) },
+    { type: "function_call_output", call_id: "s" + (i + 1), output: "结果 " + (i + 1) },
   ]))
   const first = JSON.parse(searches[0])
   expect(first).toMatchObject({ model: site.defaultModel, commands, id: expect.any(String) })

@@ -60,7 +60,7 @@ export default function AccountDetails({ section, apiBase, profile, finalFocus, 
           <dl className="space-y-3 leading-6 [&_dt]:font-medium [&_dd]:text-muted-foreground">
             <div><dt>{t("上传图片和文件")}</dt><dd>{t("点击输入框左侧的加号选择文件。使用支持图片的模型时，也可以粘贴图片或拖入输入框。")}</dd></div>
             <div><dt>{t("调整回答方式")}</dt><dd>{t("打开「个性化」，选择助手或填写系统提示词。保存后从下一条消息起生效。")}</dd></div>
-            <div><dt>{t("思考和工具")}</dt><dd>{t("在输入框右侧调整思考强度。点加号选择搜索网页、创建图像或本机工具。可在「设置 → 模型」中按渠道调整接口与能力。")}</dd></div>
+            <div><dt>{t("思考和工具")}</dt><dd>{t("在输入框右侧调整思考强度。点加号选择搜索网页、创建图像或本机工具。可在「设置 → 模型」中按渠道调整能力。")}</dd></div>
             <div><dt>{t("项目与资料")}</dt><dd>{t("侧栏中点击「项目」旁的加号。项目内每次提问都会附带项目指令和资料。要复用单个文件，可从资料库加入对话。")}</dd></div>
             <div><dt>{t("备份对话")}</dt><dd>{t("对话保存在当前浏览器中。换设备前，在「设置 → 数据」中导出全部对话，再到新设备导入。")}</dd></div>
           </dl>

@@ -2,7 +2,7 @@ import { expect, type Page } from "@playwright/test"
 import { button, exportAll, restoreAll } from "./artifact-fixtures"
 import { openComposerMenu, selectCategory } from "./controls"
 import { storage, test, waitForSavedReply } from "./mock-api"
-import { ask, calculate, completions, latch, question, responses, setup, shot, turn, useCompletions } from "./task-fixtures"
+import { ask, calculate, latch, question, responses, setup, shot, turn } from "./task-fixtures"
 
 const nav = (page: Page) => page.getByRole("navigation", { name: "对话列表" })
 const input = (page: Page) => page.locator("[data-chat-input]")
@@ -87,78 +87,74 @@ test("会话按置顶时间倒序，归档可打开与明确恢复，命令和�
   await expect(input(page)).toHaveValue("未发送草稿")
 })
 
-for (const protocol of ["responses", "chat"] as const) {
-  test(protocol + " 用量和记忆涵盖多轮与非流式，编辑、删除、关闭均按下一次发送生效", async ({ page }) => {
-    const bodies: string[] = []
-    let extract = 0
-    let sent = 0
-    await page.route(protocol === "chat" ? completions : responses, route => {
-      const body = route.request().postDataJSON()
-      bodies.push(route.request().postData()!)
-      const result = body.stream ? ++sent === 1 ? [calculate] : "回答" + sent :
-        ++extract === 1 ? '["偏好蓝色 sk-secret"]' : "[]"
-      const usage = protocol === "chat" ? { prompt_tokens: 9, completion_tokens: 5 }
-        : { input_tokens: 9, output_tokens: 5, output_tokens_details: { reasoning_tokens: 2 } }
-      return route.fulfill({ json: { ...turn(protocol, result).json, usage } })
-    })
-    await setup(page, 1280, "light", "")
-    if (protocol === "chat") await useCompletions(page)
-    await memory(page, true)
-    await ask(page, "请计算")
-    await button(page, "已更新记忆").click()
-    await expect(settings(page)).toContainText("偏好蓝色 [已隐藏]")
-    expect(bodies).toHaveLength(3)
-    expect(JSON.parse(bodies[2])).toMatchObject({ stream: false, store: false })
-    expect(bodies[2]).toContain("请计算")
-    expect(bodies[2]).toContain("回答2")
-    expect(bodies[2]).not.toContain("calculate")
-    await shot(page, "BB/memories-" + protocol)
-    await selectCategory(page, "用量")
-    await expect(settings(page)).toContainText("请求数 3 · 合计 42 token")
-    const chart = settings(page).getByRole("img", { name: "每日 token 用量" })
-    await expect(chart).toBeVisible()
-    await expect(chart.locator("rect title")).toHaveText([/^输入.*27$/, /^输出.*15$/])
-    await shot(page, "BC/usage-" + protocol)
-    for (const name of ["按日", "按模型", "按会话"]) {
-      await expect(settings(page).getByRole("table", { name }).getByRole("cell")).toHaveText(["3", "27", "15", protocol === "chat" ? "0" : "6", "42"])
-    }
-    await expect(settings(page).getByRole("table", { name: "按会话" })).toContainText("请计算")
-    await shot(page, "BB/usage-" + protocol)
-    await button(settings(page), "近 30 天").click()
-    await expect(settings(page)).toContainText("请求数 3 · 合计 42 token")
-    await selectCategory(page, "个性化")
-    await button(settings(page), "编辑").click()
-    await settings(page).getByLabel("编辑记忆").fill("喜欢绿色")
-    await button(settings(page).getByRole("region", { name: "已保存的记忆" }), "保存").click()
-    await expect(settings(page)).toContainText("喜欢绿色")
-    await close(page)
-    await ask(page, "继续")
-    await expect.poll(() => bodies.length).toBe(5)
-    expect(bodies[3]).toContain("关于用户：")
-    expect(bodies[3]).toContain("喜欢绿色")
-    expect(bodies[3]).not.toContain("偏好蓝色")
-    await memory(page, false)
-    await ask(page, "关闭后")
-    await waitForSavedReply(page, "回答4")
-    expect(bodies).toHaveLength(6)
-    expect(bodies[5]).not.toContain("喜欢绿色")
-    await memory(page, true)
-    await open(page, "个性化")
-    await button(settings(page), "删除").click()
-    await expect(settings(page)).toContainText("暂无记忆")
-    await close(page)
-    await ask(page, "删除后")
-    await expect.poll(() => bodies.length).toBe(8)
-    expect(bodies[6]).not.toContain("喜欢绿色")
-    await open(page, "用量")
-    await button(settings(page), "清空用量记录").click()
-    await expect(settings(page)).toContainText("请求数 0 · 合计 0 token")
-    expect(await storage(page, "usage")).toBeUndefined()
+test("用量和记忆涵盖多轮与非流式，编辑、删除、关闭均按下一次发送生效", async ({ page }) => {
+  const bodies: string[] = []
+  let extract = 0
+  let sent = 0
+  await page.route(responses, route => {
+    const body = route.request().postDataJSON()
+    bodies.push(route.request().postData()!)
+    const result = body.stream ? ++sent === 1 ? [calculate] : "回答" + sent :
+      ++extract === 1 ? '["偏好蓝色 sk-secret"]' : "[]"
+    const usage = { input_tokens: 9, output_tokens: 5, output_tokens_details: { reasoning_tokens: 2 } }
+    return route.fulfill({ json: { ...turn(result).json, usage } })
   })
-}
+  await setup(page, 1280, "light", "")
+  await memory(page, true)
+  await ask(page, "请计算")
+  await button(page, "已更新记忆").click()
+  await expect(settings(page)).toContainText("偏好蓝色 [已隐藏]")
+  expect(bodies).toHaveLength(3)
+  expect(JSON.parse(bodies[2])).toMatchObject({ stream: false, store: false })
+  expect(bodies[2]).toContain("请计算")
+  expect(bodies[2]).toContain("回答2")
+  expect(bodies[2]).not.toContain("calculate")
+  await shot(page, "BB/memories")
+  await selectCategory(page, "用量")
+  await expect(settings(page)).toContainText("请求数 3 · 合计 42 token")
+  const chart = settings(page).getByRole("img", { name: "每日 token 用量" })
+  await expect(chart).toBeVisible()
+  await expect(chart.locator("rect title")).toHaveText([/^输入.*27$/, /^输出.*15$/])
+  await shot(page, "BC/usage")
+  for (const name of ["按日", "按模型", "按会话"]) {
+    await expect(settings(page).getByRole("table", { name }).getByRole("cell")).toHaveText(["3", "27", "15", "6", "42"])
+  }
+  await expect(settings(page).getByRole("table", { name: "按会话" })).toContainText("请计算")
+  await shot(page, "BB/usage")
+  await button(settings(page), "近 30 天").click()
+  await expect(settings(page)).toContainText("请求数 3 · 合计 42 token")
+  await selectCategory(page, "个性化")
+  await button(settings(page), "编辑").click()
+  await settings(page).getByLabel("编辑记忆").fill("喜欢绿色")
+  await button(settings(page).getByRole("region", { name: "已保存的记忆" }), "保存").click()
+  await expect(settings(page)).toContainText("喜欢绿色")
+  await close(page)
+  await ask(page, "继续")
+  await expect.poll(() => bodies.length).toBe(5)
+  expect(bodies[3]).toContain("关于用户：")
+  expect(bodies[3]).toContain("喜欢绿色")
+  expect(bodies[3]).not.toContain("偏好蓝色")
+  await memory(page, false)
+  await ask(page, "关闭后")
+  await waitForSavedReply(page, "回答4")
+  expect(bodies).toHaveLength(6)
+  expect(bodies[5]).not.toContain("喜欢绿色")
+  await memory(page, true)
+  await open(page, "个性化")
+  await button(settings(page), "删除").click()
+  await expect(settings(page)).toContainText("暂无记忆")
+  await close(page)
+  await ask(page, "删除后")
+  await expect.poll(() => bodies.length).toBe(8)
+  expect(bodies[6]).not.toContain("喜欢绿色")
+  await open(page, "用量")
+  await button(settings(page), "清空用量记录").click()
+  await expect(settings(page)).toContainText("请求数 0 · 合计 0 token")
+  expect(await storage(page, "usage")).toBeUndefined()
+})
 
 test("项目置顶保留编辑及排序，归档、锁定、记忆随备份往返，PIN 与用量不导出", async ({ page }) => {
-  await page.route(responses, route => route.fulfill(turn("responses",
+  await page.route(responses, route => route.fulfill(turn(
     route.request().postDataJSON().stream ? "后续回答" : '["需要指令说明"]')))
   await setup(page, 1280, "light", "")
   await memory(page, true)
@@ -215,7 +211,7 @@ test("锁定立即隐藏、刷新保留、隔离搜索和项目资料及记忆�
   await page.route(responses, route => {
     const body = route.request().postDataJSON()
     requests.push(route.request().postData()!)
-    return route.fulfill(turn("responses", body.stream ? "文中独特词组" : '["喜欢蓝紫色"]'))
+    return route.fulfill(turn(body.stream ? "文中独特词组" : '["喜欢蓝紫色"]'))
   })
   await setup(page, 1280, "dark", "")
   await memory(page, true)
@@ -390,7 +386,7 @@ test("临时对话不提取或注入，非法记忆仅提示一次，历史重�
   await page.route(responses, route => {
     const body = route.request().postDataJSON()
     bodies.push(route.request().postData()!)
-    return route.fulfill(turn("responses", body.stream ? "模拟回复" : bodies.length === 2 ? '["蓝色偏好"]' : "无效格式"))
+    return route.fulfill(turn(body.stream ? "模拟回复" : bodies.length === 2 ? '["蓝色偏好"]' : "无效格式"))
   })
   await setup(page, 1280, "dark", "")
   await memory(page, true)
@@ -468,7 +464,7 @@ test("只剩记忆也能备份，导入确认前不参与提取和上下文，�
   const requests: string[] = []
   await page.route(responses, route => {
     requests.push(route.request().postData()!)
-    return route.fulfill(turn("responses", route.request().postDataJSON().stream ? "记录已处理" : "[]"))
+    return route.fulfill(turn(route.request().postDataJSON().stream ? "记录已处理" : "[]"))
   })
   await setup(page, 1280, "light", "")
   await memory(page, true)
@@ -519,7 +515,7 @@ test("等待答复时已经入账且不能新锁定，打开的用量面板实�
   let count = 0
   await page.route(responses, async route => {
     if (++count === 2) await gate.ready
-    await route.fulfill({ json: { ...turn("responses", count === 1 ? [question] : "汇总完毕").json,
+    await route.fulfill({ json: { ...turn(count === 1 ? [question] : "汇总完毕").json,
       usage: { input_tokens: 5, output_tokens: 3 } } })
   })
   await setup(page, 1280, "light", "")
@@ -592,7 +588,7 @@ test("两个标签同时提取同一条偏好，删除后另一页迟到的响�
     const body = route.request().postDataJSON()
     requests.push(route.request().postData()!)
     if (!body.stream && route.request().frame().page() === other && requests.length < 5) await hold.ready
-    await route.fulfill(turn("responses", body.stream ? "已记录" : requests.length < 5 ? '["用户偏好中文"]' : "[]"))
+    await route.fulfill(turn(body.stream ? "已记录" : requests.length < 5 ? '["用户偏好中文"]' : "[]"))
   })
   await ask(other, "记住我的偏好")
   await expect.poll(() => requests.length).toBe(2)
