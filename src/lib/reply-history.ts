@@ -6,7 +6,7 @@ import type { ReplyContent } from "@/runtime/reply-content"
 import { lasting } from "@/runtime/reply-draft"
 import { interruptedContent } from "@/runtime/tasks/checkpoint"
 import { checkResult } from "@/runtime/tasks/finish"
-import { childNotice, clean, finishState, publicError, publicSource, type TaskState } from "@/runtime/tasks/state"
+import { childNotice, clean, finishState, publicError, publicSource, saveThought, type TaskState } from "@/runtime/tasks/state"
 import { imageTools } from "./image-data"
 import { isDraft, mergeMessage } from "./merge-history"
 import { listReplies, replyKey, replyPrefix, type ReplyJob } from "./reply-jobs"
@@ -125,6 +125,8 @@ async function nextTask(session: Session, job: ReplyJob, outcome: Outcome, messa
       }
     }
   } else {
+    const thought = clean(outcome.content.reasoning, session).trim()
+    if (thought) saveThought(state, thought, !!outcome.error || !!outcome.stopped)
     if (outcome.text.trim()) {
       const text = { type: "text" as const, text: clean(outcome.text, session) }
       const index = content.findIndex(p => p.type === "text")

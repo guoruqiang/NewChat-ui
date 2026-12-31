@@ -63,16 +63,3 @@ export type Merged = Pick<Collected, "threadId" | "parentId" | "messageId">
 export const recoveryEvents = new EventTarget()
 export const requestScan = () => recoveryEvents.dispatchEvent(new Event("scan"))
 export const announceMerge = (detail: Merged) => recoveryEvents.dispatchEvent(new CustomEvent("merged", { detail }))
-
-// 后端已接收的回答，关闭网页也会继续生成。很快就有正文时不必提示。
-const accepted = new Set<string>()
-export function showAccepted(messageId: string, delay = 3000) {
-  const timer = setTimeout(() => { accepted.add(messageId); notify() }, delay)
-  return () => {
-    clearTimeout(timer)
-    if (accepted.delete(messageId)) notify()
-  }
-}
-export function useAccepted(messageId: string) {
-  return useSyncExternalStore(subscribeCollecting, () => accepted.has(messageId))
-}

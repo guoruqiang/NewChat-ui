@@ -20,7 +20,7 @@ import { Driver } from "./driver"
 import { checkResult } from "./finish"
 import { applyPlan, chartPrompt, delegationRule, imagePrompt, invalid, researchPrompt, updatePlan, workPrompt } from "./plan"
 import {
-  budgetError, clean, finishState, initialState, limits, publicError, publicSource,
+  budgetError, clean, finishState, initialState, limits, publicError, publicSource, saveThought,
   type Phase, type TaskEvent, type TaskInput, type TaskState,
 } from "./state"
 import { anySignal } from "@/lib/compat"
@@ -42,6 +42,8 @@ export class Task {
   private readonly changed: () => void
   private readonly extra: ThreadAssistantMessagePart[] = []
   private answer = ""
+  private thought = ""
+  private searching = ""
   checkpoint?: Checkpoint
 
   constructor(input: TaskInput, changed: () => void) {
@@ -64,10 +66,7 @@ export class Task {
     const { messageId, parentId } = this.state
     return this.input.temporary ? undefined : {
       messageId, parentId, prepare: async () => { await this.checkpoint?.settle() },
-      accepted: () => {
-        this.checkpoint?.relax()
-        this.input.request.reply?.accepted?.()
-      },
+      accepted: () => this.checkpoint?.relax(),
     }
   }
 
@@ -95,7 +94,12 @@ export class Task {
 
   private report(delta: ChatDelta) {
     const { session, threadId, messageId } = this.input
-    if (delta.text) this.answer += delta.text
+    this.thought += delta.reasoning ?? ""
+    this.searching = delta.searching ?? this.searching
+    if (delta.text) {
+      this.answer += delta.text
+      this.state.answered ??= Date.now()
+    }
     if (delta.activity) {
       const text = clean(delta.activity, session)
       this.event({ kind: "note", text })
@@ -116,12 +120,18 @@ export class Task {
     this.changed()
   }
 
+  private keepThought() {
+    if (this.thought.trim()) saveThought(this.state, clean(this.thought, this.input.session).trim())
+  }
+
   snapshot(): ChatModelRunResult {
+    this.keepThought()
     const content: ThreadAssistantMessagePart[] = [
       { type: "data", name: "task", data: structuredClone(this.state) },
       ...this.state.calls.map(call => taskCallPart(call, this.state.agents)), ...this.extra,
     ]
     if (this.answer) content.push({ type: "text", text: clean(this.answer, this.input.session) })
+    if (this.searching && !this.state.ended) content.push({ type: "data", name: "searching", data: this.searching })
     const metadata = { custom: { mode: this.state.mode, preset: this.state.preset, imageTarget: this.state.targetId, imageModel: this.state.imageModel, imageOptions: this.state.imageOptions, effort: this.state.effort, compact: this.input.compact } }
     return this.state.phase === "cancelled"
       ? { content, metadata, status: { type: "incomplete", reason: "cancelled" } } : { content, metadata }
@@ -219,8 +229,10 @@ export class Task {
           wire.splice(0, wire.length, instructions(), ...retained, { role: "user", content })
           this.interaction.instructions() // 补充要求已经随 constraints 带入本轮，不重复追加。
         }
+        this.keepThought()
         if (this.answer) this.event({ kind: "note", text: clean(this.answer, session) })
-        this.answer = ""
+        this.answer = this.thought = this.searching = ""
+        state.answered = undefined
         this.event({ kind: "request" })
       },
       // 多轮工具结果会越积越多。设置、项目资料和用户的提问保留原文，其余换成官方压缩的结果。
@@ -288,7 +300,7 @@ export class Task {
       for await (const delta of stream) {
         driver.signal.throwIfAborted()
         driver.count((delta.text ?? "") + (delta.reasoning ?? ""))
-        if (!delta.reasoning || delta.text) this.report(delta)
+        this.report(delta)
       }
       driver.signal.throwIfAborted()
       await this.check()

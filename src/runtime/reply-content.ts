@@ -1,4 +1,4 @@
-import type { ThreadAssistantMessagePart } from "@assistant-ui/react"
+import type { MessagePartTiming, ThreadAssistantMessagePart } from "@assistant-ui/react"
 import { previewNotice } from "@/lib/api/image-preview"
 import { sourceLink } from "@/lib/api/search"
 import { picturePart } from "@/lib/image-data"
@@ -11,18 +11,30 @@ export type SavedReply = { reasoning: string; text: string; extra: ThreadAssista
 export class ReplyContent {
   private readonly saved: SavedReply
   private readonly key?: string
+  private timing?: MessagePartTiming
+  private joined: boolean
   private searching = ""
   private drawing = false
 
-  constructor(key?: string, before?: SavedReply) {
+  /** started 是提问发出的时间，用来显示思考了多久。取回的回答不知道实际用时，不传。 */
+  constructor(key?: string, before?: SavedReply, started?: number) {
     this.key = key
+    this.timing = started === undefined ? undefined : { startedAt: started }
+    this.joined = !before?.reasoning
     this.saved = before ? structuredClone(before) : { reasoning: "", text: "", extra: [], sources: [] }
   }
 
   add(delta: ChatDelta) {
     const { saved } = this
-    saved.reasoning += delta.reasoning ?? ""
+    if (delta.reasoning) {
+      saved.reasoning += this.joined ? delta.reasoning : "\n\n" + delta.reasoning
+      this.joined = true
+    }
     saved.text += delta.text ?? ""
+    // 用时算到正文开始。正文之后又继续思考时，算到下一段正文。
+    if (this.timing && (delta.reasoning || delta.text && !this.timing.completedAt)) {
+      this.timing = { startedAt: this.timing.startedAt, ...delta.text ? { completedAt: Date.now() } : {} }
+    }
     this.searching = delta.searching ?? this.searching
     this.drawing = delta.drawing ?? this.drawing
     if (delta.source) {
@@ -38,6 +50,8 @@ export class ReplyContent {
     this.saved.extra.push({ type: "data", name: "activity", data })
   }
 
+  get reasoning() { return this.saved.reasoning }
+
   save(): SavedReply {
     return structuredClone(this.saved)
   }
@@ -46,7 +60,7 @@ export class ReplyContent {
   get parts(): ThreadAssistantMessagePart[] {
     const { reasoning, text, extra, sources } = this.saved
     return [
-      ...(reasoning ? [{ type: "reasoning" as const, text: reasoning }] : []),
+      ...(reasoning ? [{ type: "reasoning" as const, text: reasoning, ...this.timing && { timing: this.timing } }] : []),
       ...(text ? [{ type: "text" as const, text }] : []),
       ...extra, ...sources,
       ...(this.drawing ? [{ type: "data" as const, name: "drawing", data: "" }] : []),

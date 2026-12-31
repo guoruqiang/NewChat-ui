@@ -47,7 +47,7 @@
 
 正式使用请通过 HTTPS 域名访问，反向代理的写法见[部署指南](docs/DEPLOY.md#后端)。OAuth、固定版本和静态部署也在那里。
 
-从 v0.4.0 升级只需再运行一次第 3 步，原来的 `docker-compose.yml` 和 `.env` 不用改。登录框默认不再显示 API 密钥输入框，需要保留时在 `.env` 加上 `CHAT_KEY_LOGIN=true`。建议照新的 Compose 文件加上数据卷，重建容器时就不会丢掉还没取回的回答。详见[升级说明](docs/DEPLOY.md#从-v040-升级)。
+从 v0.4.0 或 v0.5.0 升级只需再运行一次第 3 步，原来的 `docker-compose.yml` 和 `.env` 不用改。登录框默认不再显示 API 密钥输入框，需要保留时在 `.env` 加上 `CHAT_KEY_LOGIN=true`。建议照新的 Compose 文件加上数据卷，重建容器时就不会丢掉还没取回的回答。详见[升级说明](docs/DEPLOY.md#从-v040-升级)。
 
 网站名称默认是 NewChat-ui，可以用 `CHAT_SITE_NAME=你的站名` 修改，改完再运行一次 `docker compose up -d`。
 

@@ -62,6 +62,13 @@ function parts(value: unknown, role: string) {
         ...meta && { providerMetadata: { newchat: meta } } }
     }
     check((part.type === "text" || part.type === "reasoning" && role === "assistant") && typeof part.text === "string")
+    if (part.type === "reasoning" && part.timing !== undefined) {
+      const { timing } = part
+      record(timing)
+      const { startedAt, completedAt } = timing
+      check([startedAt, completedAt ?? 0].every(Number.isFinite))
+      return { type: part.type, text: part.text, timing: { startedAt, completedAt } }
+    }
     return { type: part.type, text: part.text }
   })
 }

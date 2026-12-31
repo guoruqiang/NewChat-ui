@@ -40,7 +40,7 @@ Requires Docker and Compose.
 
 Serve the site over HTTPS in production. See the [deployment guide](docs/DEPLOY.md) (Chinese) for the reverse proxy, OAuth, version pinning, and static hosting.
 
-To upgrade from v0.4.0, run step 3 again. Your existing `docker-compose.yml` and `.env` keep working. Add the data volume from the new Compose file so that replies still waiting to be collected survive when the container is recreated.
+To upgrade from v0.4.0 or v0.5.0, run step 3 again. Your existing `docker-compose.yml` and `.env` keep working. Add the data volume from the new Compose file so that replies still waiting to be collected survive when the container is recreated.
 
 The site name defaults to NewChat-ui. Set `CHAT_SITE_NAME` to change it, then run `docker compose up -d` again.
 

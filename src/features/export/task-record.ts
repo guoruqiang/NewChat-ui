@@ -58,7 +58,7 @@ export function readTask(value: unknown) {
   })
   const events: TaskEvent[] = records(value.events).flatMap(e => {
     const kind = e.kind
-    if (kind !== "note" && kind !== "call" && kind !== "question" && kind !== "answer" && kind !== "supplement") return []
+    if (kind !== "note" && kind !== "call" && kind !== "question" && kind !== "answer" && kind !== "supplement" && kind !== "thought") return []
     return [{ kind, at: time(e.at), text: optional(e.text), callId: optional(e.callId) }]
   })
   const task: TaskState = {
@@ -66,6 +66,7 @@ export function readTask(value: unknown) {
     preset: value.mode === "work" && (value.preset === "research" || value.preset === "image") ? value.preset : undefined,
     mode: value.mode === "code" ? "code" : "work", model: text(value.model), protocol: value.protocol === "chat" ? "chat" : "responses",
     started: time(value.started), ended: time(value.ended ?? value.started), phase: phase(value.phase),
+    answered: value.answered === undefined ? undefined : time(value.answered),
     artifacts: value.artifacts === undefined ? undefined : records(value.artifacts).map(ref => ({
       id: text(ref.id), version: time(ref.version), name: text(ref.name), kind: fileKind(text(ref.name)),
     })),
