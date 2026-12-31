@@ -1,7 +1,9 @@
+import { vendorOf } from "@/config/models"
 import { parseUsage } from "@/features/usage/store"
 import { IncompleteResponse } from "./errors"
-import { ApiError, type ChatDelta, type ChatRequest } from "@/lib/types"
-import type { ImageEndpoints } from "./images"
+import { ApiError, type ChatDelta, type ChatRequest, type WireMessage } from "@/lib/types"
+import { compactionItem, compactionKey, compactionTrigger, isUnreadable, rememberPrompt, restoreOriginal } from "./compaction"
+import { localImage, type ImageEndpoints } from "./images"
 import { apiError, emptyResultError, isAbortError, isCallFailure, isFailure, limitError, networkError, readJson, ReportedNetworkError, responseError, toolError, type FailureFields } from "./errors"
 import { sourceLink } from "./search"
 import { readEvents } from "./sse"
@@ -16,6 +18,9 @@ type Item = FailureFields & {
   call_id?: string
   content?: { text?: string; refusal?: string; annotations?: unknown[] }[]
   summary?: { text?: string }[]
+  /** 渠道自己画的图，base64。 */
+  result?: string | null
+  encrypted_content?: string
 }
 type Event = FailureFields & {
   type?: string
@@ -30,21 +35,83 @@ type Event = FailureFields & {
   response?: FailureFields & { output?: Item[]; usage?: unknown }
 }
 
+function inputItems(messages: readonly WireMessage[]) {
+  const input: object[] = []
+  for (const { role, content, compaction } of messages) input.push(compaction
+    ? compactionItem(compaction, input.slice(Math.max(0, input.length - compaction.kept)), () => inputItems(compaction.original()))
+    : { role, content: typeof content === "string" ? content : content.map(part =>
+      part.type === "text" ? { type: "input_text", text: part.text } :
+        { type: "input_image", image_url: part.image_url.url }) })
+  return input
+}
+
 function baseBody(options: ChatRequest) {
   const { messages, model, temperature, effort } = options
-  const input: object[] = messages.map(({ role, content }) => ({
-    role, content: typeof content === "string" ? content : content.map(part =>
-      part.type === "text" ? { type: "input_text", text: part.text } :
-        { type: "input_image", image_url: part.image_url.url }),
-  }))
   return {
-    model, input, stream: true, store: false, temperature,
+    model, input: inputItems(messages), stream: true, store: false, temperature,
     reasoning: effort ? { effort, summary: "auto" } : undefined,
   }
 }
 
 export function responseBody(options: ChatRequest) {
   return { ...baseBody(options), ...createToolRun(options).parameters() }
+}
+
+const defaultPrompt = "你是通用聊天助手，遵循系统消息和用户的要求。"
+
+/**
+ * 开头的系统消息放进 instructions。OpenAI 的部分上游在缺少它时会塞进自己的默认说明，约 4,000 词元。
+ * 没有系统消息时，轻度思考不带，思考量更大或对话压缩过时带一句简短说明。其他厂商仍用系统消息。
+ */
+function withInstructions({ input, ...body }: { input: object[] }, { model, effort }: ChatRequest, key?: string) {
+  const items = input as { role?: string; content?: unknown }[]
+  const lead = vendorOf(model) === "OpenAI" ? items.findIndex(item => item.role !== "system" || typeof item.content !== "string") : 0
+  const parts = items.slice(0, Math.max(0, lead)).map(item => item.content as string)
+  if (!parts.length && (key || vendorOf(model) === "OpenAI" && effort && effort !== "low")) parts.push(defaultPrompt)
+  if (key) parts.push(rememberPrompt)
+  return { ...body, input: input.slice(Math.max(0, lead)), instructions: parts.join("\n\n") || undefined, prompt_cache_key: key }
+}
+
+/**
+ * 发送一轮。压缩结果读不了时上游没有执行，换回原文再发一次，此后的轮次也用原文。
+ * 带 fresh 时请上游压缩，历史里已有压缩结果就沿用它的编号，否则换了上游就读不了。
+ */
+async function submit(post: Post, body: { input: object[] }, options: ChatRequest, { input = body.input, fresh }: { input?: object[]; fresh?: string } = {}) {
+  const send = () => {
+    const next = withInstructions(body, options, compactionKey(body.input) ?? fresh)
+    return post(fresh ? { ...next, input: [...next.input, compactionTrigger] } : next)
+  }
+  try {
+    return await send()
+  } catch (error) {
+    if (!isUnreadable(error) || !restoreOriginal(input)) throw error
+    if (body.input !== input) restoreOriginal(body.input)
+    return send()
+  }
+}
+
+/** 官方压缩。上游没有执行压缩、直接回答时不返回结果。 */
+export async function* compactResponses(options: ChatRequest, post: Post): AsyncGenerator<ChatDelta> {
+  const base = baseBody(options)
+  if (options.compact?.input) base.input = [...options.compact.input]
+  const fresh = crypto.randomUUID()
+  const res = await submit(post, base, options, { fresh })
+  let done = false
+  for await (const event of events(res, options.signal)) {
+    const { type, response } = event
+    const usage = parseUsage(response?.usage)
+    if (usage) yield { usage }
+    if (type === "error" || type === "response.failed" || isFailure(event) || isFailure(response)) throw apiError(response ?? event, res.status, event)
+    // 已经开始写正文，说明当成了普通提问。不必等它写完。
+    if (type === "response.output_text.delta") return
+    for (const item of [event.item, ...response?.output ?? []]) {
+      if (done || item?.type !== "compaction" || !item.encrypted_content || type === "response.output_item.added") continue
+      done = true
+      yield { compaction: { key: compactionKey(base.input) ?? fresh, id: item.id, data: item.encrypted_content } }
+    }
+    if (type === "response.completed") return
+  }
+  throw new IncompleteResponse("server", "压缩未完整返回，请重试。", res.status)
 }
 
 async function* events(res: Response, signal: AbortSignal, received?: (bytes: number) => void): AsyncGenerator<Event> {
@@ -359,6 +426,50 @@ function trackSearch(tools: ReturnType<typeof createToolRun>) {
   return { isSearchEvent, defer, record, citations, confirmed, error, finish, evidence, replay, failed }
 }
 
+// 有的渠道自带画图。模型不调用本站的工具，直接返回图片，正文里只留一个打不开的占位。
+function trackImages(tools: ReturnType<typeof createToolRun>) {
+  const seen = new Set<string>()
+  let drawing = false
+  let held = ""
+
+  function* show(item?: Item): Generator<ChatDelta> {
+    if (item?.type !== "image_generation_call") return
+    const { result } = item
+    if (typeof result === "string" && result) {
+      if (seen.has(result)) return
+      seen.add(result)
+      drawing = false
+      try {
+        const image = localImage(result)
+        tools.drawn()
+        yield { drawing: false, image }
+      } catch (error) {
+        yield { drawing: false, activity: "图像生成不可用：" + (error as Error).message }
+      }
+    } else if (isCallFailure(item)) {
+      const activity = "图像生成不可用：" + (toolError(200, item).serverMessage ?? "渠道未返回图像。")
+      if (seen.has(activity)) return
+      seen.add(activity)
+      drawing = false
+      yield { drawing: false, activity }
+    } else if (!drawing && item.status !== "completed") {
+      drawing = true
+      yield { drawing: true }
+    }
+  }
+
+  // 占位可能分几段到达，没收全时先留着，到结尾再放出。
+  function text(delta: string, end = false) {
+    if (!seen.size) return delta
+    held = (held + delta).replace(/!\[[^\]\n]*\]\((?!https?:|data:)[^)\n]*\)/g, "")
+    const open = end ? -1 : held.search(/!(\[[^\]\n]*(\](\([^)\n]*)?)?)?$/)
+    const ready = open < 0 ? held : held.slice(0, open)
+    held = held.slice(ready.length)
+    return ready
+  }
+  return { show, text, get drawing() { return drawing } }
+}
+
 export async function* streamResponses(options: ChatRequest, post: Post, search?: Post, images?: ImageEndpoints,
   finishUsage?: () => Promise<void> | undefined): AsyncGenerator<ChatDelta> {
   const tools = createToolRun(options, search, images)
@@ -381,11 +492,12 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
     let searching = false
     let res: Response | undefined
     const searchRound = trackSearch(tools)
+    const pictures = trackImages(tools)
     const params = task ? await task.before(round, base.input, tools) : tools.parameters(round)
     const body = { ...base, input: tools.replay(base.input), ...params }
     const offeredSearch = "tools" in body && Array.isArray(body.tools) && body.tools.some(tool => tool.type === "web_search")
     try {
-      res = await post(body)
+      res = await submit(post, body, options, { input: base.input })
       const collected = trackOutput(res.status)
       for await (const event of events(res, signal, task?.received)) {
         // 缺失类型可出现在元数据帧。类型损坏时先检查明确拒绝，再阻止关联工具使用旧参数。
@@ -439,8 +551,9 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
         }
         if (typeof event.delta === "string" && event.delta) {
           if (type === "response.output_text.delta" || type === "response.refusal.delta") {
-            text += event.delta
-            yield { text: event.delta }
+            const ready = pictures.text(event.delta)
+            text += ready
+            if (ready) yield { text: ready }
           }
           if (type === "response.reasoning_summary_text.delta" || type === "response.reasoning_text.delta") {
             reasoning = true
@@ -452,6 +565,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
         if (event.item?.type === "message") {
           for (const part of messageParts(event.item)) yield* searchRound.citations(part.annotations)
         }
+        if (event.type?.startsWith("response.output_item.")) yield* pictures.show(event.item)
         if (hosted && !searching && !text) {
           searching = true
           yield { searching: "网页" }
@@ -469,11 +583,16 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
             throw error ?? new ApiError("server", "对话响应格式有误。", res.status)
           }
           output = collected.finish(final)
+          for (const item of output) yield* pictures.show(item)
+          const rest = pictures.text("", true)
+          text += rest
+          if (rest) yield { text: rest }
+          if (pictures.drawing) yield { drawing: false }
           break
         }
       }
       if (signal.aborted) return
-      if (!completed) throw new IncompleteResponse("server", "对话未完整返回，请重试或检查模型的对话接口。", res.status)
+      if (!completed) throw new IncompleteResponse("server", "对话未完整返回，请重试。", res.status)
       for (const item of output) {
         if (item.type === "function_call") checkCall(item, res.status, completed, true)
         if (item.type === "message" && isCallFailure(item)) throw apiError(item, res.status, completed.response, completed)
@@ -491,8 +610,8 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
           searchRound.confirmed()) throw cause
       const error = tools.tryingFallback && !res && cause instanceof TypeError ? networkError(cause) : cause
       const searchError = searchRound.error()
-      // 只有回退被明确拒绝，或建立连接前网络失败时才可关闭搜索续答。已有正文及中断的流不重发。
-      const recoverable = tools.tryingFallback && error instanceof ApiError && error.status !== 413 &&
+      // 只有回退被明确拒绝，或建立连接前网络失败时才可关闭搜索续答。已有正文、中断的流和可能已计费的请求不重发。
+      const recoverable = tools.tryingFallback && error instanceof ApiError && error.status !== 413 && !/可能.*计费/.test(error.message) &&
         ["network", "server", "model", "rate"].includes(error.kind)
       if (recoverable && !text.trim() && (rejected || !res?.ok && (error.status || error.kind === "network"))) {
         const notice = searchError ? tools.failFallback(searchError, error) : tools.failFallback(error)
@@ -520,8 +639,9 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
       }
       if (item.type !== "message") continue
       for (const part of messageParts(item)) {
-        const content = part.text || part.refusal
-        if (missingText && typeof content === "string" && content) {
+        const raw = part.text || part.refusal
+        const content = typeof raw === "string" && pictures.text(raw, true)
+        if (missingText && content) {
           // 开头的空白可能已随分片发出，不能借此跳过只在完成消息中出现的正文。
           const remaining = text && answer === text && content.startsWith(text) ? content.slice(text.length) : content
           if (remaining) {
@@ -561,6 +681,8 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
         if (item.type === "function_call") base.input.push(replayCall(call))
         else if (!searchRound.failed(id, index)) base.input.push(call)
       } else if (item.type === "message" && !resume || item.type === "reasoning") base.input.push(item)
+      // 图片很大，不发回去。只让模型知道已经画过，避免接着做时又画一张。
+      else if (item.type === "image_generation_call" && item.result) base.input.push({ role: "assistant", content: "［已生成图片，用户已看到］" })
     }
     if (resume && hasAnswer) base.input.push(searchRound.replay(answer))
     for (const result of results) base.input.push({ type: "function_call_output", ...result })

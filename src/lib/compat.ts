@@ -9,10 +9,9 @@ export function parseUrl(value: string): URL | undefined {
   }
 }
 
-// AbortSignal.any 需要 Safari 17.4。任一信号中止时合并信号随之中止，并沿用其原因。
+// 任一信号中止时合并信号随之中止，并沿用其原因。不用 AbortSignal.any：Safari 17.4 才有，
+// 而且 Safari 会把正在使用的合并信号当垃圾回收，点停止后请求不中断，要等服务器返回。
 export function anySignal(signals: AbortSignal[]): AbortSignal {
-  // oxlint-disable-next-line no-restricted-properties
-  if (typeof AbortSignal.any === "function") return AbortSignal.any(signals)
   const controller = new AbortController()
   for (const signal of signals) {
     if (signal.aborted) {

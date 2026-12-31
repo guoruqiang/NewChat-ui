@@ -3,6 +3,7 @@ import { getSession } from "@/lib/api/session"
 import { ownsSavedKey } from "@/features/auth/auth-store"
 import { featureEnabled, modelEffort, runMode } from "@/lib/chat-options"
 import { modelCatalog } from "@/lib/model-catalog"
+import { unfinishedIn } from "@/lib/recovery"
 import { createChatStorage } from "@/lib/storage"
 import { histories, nextTime, readSchedules, saveSchedules, threadLock, type Schedule } from "./runner"
 
@@ -30,6 +31,8 @@ async function append(account: string, threads: ThreadListRuntime, scheduled: Sc
   if (session?.accountId !== account || !ownsSavedKey(session) || !featureEnabled("schedule")) return
   const storage = createChatStorage(account)
   if ((await storage.fetch(scheduled.threadId)).custom?.locked) return
+  // 上一条回答还没取回或合并时顺延，否则新提问会接在不完整的内容后面。
+  if (await unfinishedIn(session, scheduled.threadId)) return
   const thread = await mountThread(threads, scheduled.threadId)
   if (!thread || thread.getState().isRunning) return
   // 更新最后消息时间时会写回整个 custom，先同步其他标签改动的项目、模式和置顶等信息。
@@ -40,6 +43,7 @@ async function append(account: string, threads: ThreadListRuntime, scheduled: Sc
   if (JSON.stringify(custom) !== JSON.stringify(stored.custom)) {
     await threads.getItemById(threadId).updateCustom(stored.custom)
   }
+  if (await unfinishedIn(session, scheduled.threadId, thread.getState().messages.at(-1))) return
   if (!repo?.messages.length || session !== getSession() || !ownsSavedKey(session) || !featureEnabled("schedule")) return
   const { isRunning, metadata, messages } = thread.getState()
   if (isRunning || metadata.custom?.locked || !messages.length) return

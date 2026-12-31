@@ -5,9 +5,9 @@ import { useT } from "@/i18n"
 import { countCharacters } from "@/features/attachments/limits"
 import type { Memory } from "@/lib/memories"
 import type { TaskState } from "@/runtime/tasks/state"
-import { ConfirmContext, useContextMemories } from "@/components/layout/use-context-check"
+import { ConfirmContext, useCompactReader, useContextMemories } from "@/components/layout/use-context-check"
 import { taskMode } from "@/lib/chat-options"
-import { contextCharacters, contextHistory, queueDetails, queuedQuestions, quotedText } from "@/runtime/context"
+import { contextEstimate, latestCompact, queueDetails, queuedQuestions, quotedText } from "@/runtime/context"
 import { cn } from "@/lib/utils"
 import { field, ghostButton, mono } from "./surfaces"
 import { TaskControls, taskLabel } from "./task-activity"
@@ -17,6 +17,7 @@ function QueueEntry({ item, index, memories }: { item: QueueItemState; index: nu
   const aui = useAui()
   const queue = useAuiState(s => s.composer.queue)
   const notify = useContext(ConfirmContext)
+  const reader = useCompactReader()
   const [editing, setEditing] = useState<string>()
   const controls = aui.composer.queueItem({ id: item.id })
   const text = item.parts.map(p => p.type === "text" ? p.text : "").join("")
@@ -50,9 +51,9 @@ function QueueEntry({ item, index, memories }: { item: QueueItemState; index: nu
       const { settings, project, limit } = snapshot
       const end = entry === item ? start : history.indexOf(snapshot.question)
       if (settings.contextCount && end - start >= settings.contextCount) continue
-      const count = contextCharacters(contextHistory(history.slice(0, end + 1), settings, project,
-        taskMode(snapshot.runConfig.custom?.mode), memories))
-      if (count > limit) return notify({ count, limit, send })
+      const { count, rest } = contextEstimate(history.slice(0, end + 1), limit, settings, project,
+        taskMode(snapshot.runConfig.custom?.mode), memories, { compact: latestCompact(history, reader), reader })
+      if (rest > limit) return notify({ count, limit, send })
     }
     send()
   }

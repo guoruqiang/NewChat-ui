@@ -1,5 +1,6 @@
 import { useT, countLabel, localLabel } from "@/i18n"
-import { lazy, Suspense, useRef, useState } from "react"
+import { Suspense, useRef, useState } from "react"
+import { lazyPart } from "@/lib/lazy"
 import { ChevronRightIcon, DownloadIcon, FileDownIcon, Trash2Icon, UploadIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { originalCredential, otherCredential } from "@/features/export/file-options"
@@ -12,8 +13,8 @@ import { useProjects, type Project } from "@/lib/projects"
 import type { Session } from "@/lib/types"
 import type { useChatHistory } from "@/runtime/use-chat-history"
 
-const PinSettings = lazy(() => import("@/features/lock/pin"))
-const ProjectDialog = lazy(() => import("./project-dialog"))
+const PinSettings = lazyPart(() => import("@/features/lock/pin"))
+const ProjectDialog = lazyPart(() => import("./project-dialog"))
 
 export default function DataSettings({ session, history, working, setWorking, onClear }: {
   session: Session

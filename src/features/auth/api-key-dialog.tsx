@@ -120,7 +120,7 @@ export function ApiKeyForm({ currentBase, draft, busy, onClose, onCancel }: Form
             autoComplete="off" spellCheck={false} readOnly={saving} className="h-9" placeholder="https://api.example.com" />
         ) : <output id="api-address" className="bg-muted/60 rounded-lg px-3 py-2 font-mono text-xs break-all">{address}</output>}
         <p className="text-muted-foreground text-xs leading-5">
-          {site.imageRelay && address.trim().replace(/\/+$/, "") === site.apiBase ? t("生图和改图时，密钥会经本站中继转发。图片只在中继内存中暂存，最多保留一小时。") :
+          {site.backend && address.trim().replace(/\/+$/, "") === site.apiBase ? t("提问和密钥经本站后端转发给 New API。后端不保存密钥和提问，回答加密暂存，存到本机后删除，最长保留 1 小时。") :
             changed ? t("请确认新地址可信，重新输入 API 密钥并验证。验证通过后切换接口。") :
             currentBase ? t("对话和模型按接口地址与 API 密钥分别保存在本机。") : t("API 密钥保存在本机，只发送到上方接口。")}
         </p>
@@ -130,11 +130,13 @@ export function ApiKeyForm({ currentBase, draft, busy, onClose, onCancel }: Form
   )
 }
 
-// 按 ChatGPT 登录弹窗排版：上方是 New API 登录（开启 OAuth 时走授权），下方用 API 密钥登录。
+// 按 ChatGPT 登录弹窗排版：上方是 New API 登录（开启 OAuth 时走授权），站点开启 keyLogin 时下方用 API 密钥登录。
+// 没有可跳转的登录页时始终显示密钥登录，否则无法登录。
 // 接口地址由站点指定时不显示，开放修改时才出现地址输入框。
 export function LoginDialog({ draft, onClose }: LoginProps) {
   const t = useT()
   const redirect = site.hasLoginRedirect
+  const keyLogin = site.keyLogin || !redirect
   const { input, saving, error, setError, submit } = useKeySignIn(draft, onClose)
   const [address, setAddress] = useState(site.apiBase)
 
@@ -153,29 +155,33 @@ export function LoginDialog({ draft, onClose }: LoginProps) {
             {t("登录后即可对话，并上传文件、图片等内容。")}
           </DialogDescription>
         </DialogHeader>
-        {redirect && <>
+        {redirect && (
           <Button variant="outline" className="h-[52px] w-full rounded-full text-base font-normal" onClick={signIn}>
             {site.customLoginLabel ? site.loginLabel : t("使用 New API 登录")}
           </Button>
+        )}
+        {redirect && keyLogin && (
           <div className="text-muted-foreground my-5 flex items-center gap-4 text-sm">
             <span className="bg-border h-px flex-1" />{t("或")}<span className="bg-border h-px flex-1" />
           </div>
-        </>}
-        <form className="grid gap-3" noValidate onChange={() => setError("")}
-          onSubmit={event => submit(event, site.allowApiBaseEdit ? address : site.apiBase)}>
-          {site.allowApiBaseEdit && (
-            <Input aria-label={t("接口根地址")} value={address} onChange={e => setAddress(e.target.value)}
-              autoComplete="off" spellCheck={false} readOnly={saving} placeholder={t("接口根地址，例如 https://api.example.com")}
-              className={field} />
-          )}
-          <Input ref={input} type="password" aria-label={t("API 密钥")} placeholder={t("API 密钥（sk-…）")}
-            autoComplete="off" autoCapitalize="none" spellCheck={false} readOnly={saving}
-            aria-invalid={!!error} aria-describedby={error ? "login-error" : undefined} className={field} />
-          {error && <p id="login-error" role="alert" className="text-destructive px-2 text-sm">{notice(error)}</p>}
-          <Button type="submit" disabled={saving} className="h-[52px] w-full rounded-full text-base font-normal">
-            {saving ? t("正在验证…") : t("使用 API 密钥登录")}
-          </Button>
-        </form>
+        )}
+        {keyLogin && (
+          <form className="grid gap-3" noValidate onChange={() => setError("")}
+            onSubmit={event => submit(event, site.allowApiBaseEdit ? address : site.apiBase)}>
+            {site.allowApiBaseEdit && (
+              <Input aria-label={t("接口根地址")} value={address} onChange={e => setAddress(e.target.value)}
+                autoComplete="off" spellCheck={false} readOnly={saving} placeholder={t("接口根地址，例如 https://api.example.com")}
+                className={field} />
+            )}
+            <Input ref={input} type="password" aria-label={t("API 密钥")} placeholder={t("API 密钥（sk-…）")}
+              autoComplete="off" autoCapitalize="none" spellCheck={false} readOnly={saving}
+              aria-invalid={!!error} aria-describedby={error ? "login-error" : undefined} className={field} />
+            {error && <p id="login-error" role="alert" className="text-destructive px-2 text-sm">{notice(error)}</p>}
+            <Button type="submit" disabled={saving} className="h-[52px] w-full rounded-full text-base font-normal">
+              {saving ? t("正在验证…") : t("使用 API 密钥登录")}
+            </Button>
+          </form>
+        )}
       </DialogContent>
     </Dialog>
   )

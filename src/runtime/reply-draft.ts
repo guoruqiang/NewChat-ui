@@ -4,8 +4,15 @@ import { historyErrors, onHistoryRemoval, saveReplyDraft, type ReplyDraftRecord 
 export type DraftTarget = { account: string; threadId: string; parentId: string; messageId: string }
 
 // 生成中、绘图中和搜索中的状态只在运行时有意义，不写进历史。
-const transient = new Set(["drawing", "searching"])
+const transient = new Set(["drawing", "searching", "compacting"])
 export const draftNotice = "回复未完成，已保留收到的内容。"
+export const lasting = (content: readonly ThreadAssistantMessagePart[]) =>
+  content.filter(part => !(part.type === "data" && transient.has(part.name)))
+/** 存档按断线处理，重新打开后显示已收到的内容和重试入口。 */
+export const interruptedReply = (custom?: Record<string, unknown>) => ({
+  status: { type: "incomplete", reason: "error", error: { code: "network", message: draftNotice } },
+  metadata: { custom: { ...custom, replyDraft: true } },
+})
 
 // assistant-ui 只在一轮结束时写入历史。手机切到后台后页面可能被冻结或回收，已收到的内容随内存一起丢失。
 // 生成中把这条回答单独写入本机：前台节流，后台每收到一段立即写入，页面隐藏、关闭或冻结时也立即写入。
@@ -19,7 +26,8 @@ export class ReplyDraft {
   private readonly createdAt = new Date()
   private readonly remove: () => void
   private readonly target: DraftTarget
-  private readonly delay: number
+  private delay: number
+  private relaxed = false
   private readonly flush = () => this.save()
 
   constructor(target: DraftTarget, delay = 300) {
@@ -31,18 +39,21 @@ export class ReplyDraft {
     document.addEventListener("freeze", this.flush)
   }
 
+  // 后端已接收，那里有完整内容。本机存档只在后端过期后兜底，不必逐段写入。
+  relax() {
+    this.relaxed = true
+    this.delay = 5000
+  }
+
   update(content: readonly ThreadAssistantMessagePart[], custom: Record<string, unknown>) {
     if (this.closed) return
-    const kept = content.filter(part => !(part.type === "data" && transient.has(part.name)))
+    const kept = lasting(content)
     if (!kept.length) return
-    // 存档按断线处理，重新打开后显示已收到的内容和重试入口。
     this.record = { parentId: this.target.parentId, message: {
-      id: this.target.messageId, role: "assistant", createdAt: this.createdAt, content: kept,
-      status: { type: "incomplete", reason: "error", error: { code: "network", message: draftNotice } },
-      metadata: { custom: { ...custom, replyDraft: true } },
+      id: this.target.messageId, role: "assistant", createdAt: this.createdAt, content: kept, ...interruptedReply(custom),
     } }
     // 后台的定时器可能被推迟或暂停，收到内容时直接写入。
-    if (document.visibilityState === "hidden") this.save()
+    if (document.visibilityState === "hidden" && !this.relaxed) this.save()
     else if (!this.timer) this.timer = setTimeout(this.flush, this.delay)
   }
 

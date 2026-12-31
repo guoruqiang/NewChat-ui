@@ -9,7 +9,7 @@ import { verifyBuild } from "./scripts/verify-build.ts"
 export default defineConfig({
   envDir: false,
   // Keep Vite's default exclusions and block the private development file.
-  server: { fs: { deny: [
+  server: { watch: { ignored: ["**/server/target/**"] }, fs: { deny: [
     ".env", ".env.*", "*.{crt,pem,key,p12,pfx,cer,der}", ".npmrc", ".yarnrc.yml", "**/.git/**", "config.yml",
   ] } },
   define: { __APP_VERSION__: JSON.stringify(packageInfo.version) },

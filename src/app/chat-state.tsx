@@ -1,10 +1,14 @@
 import { lockNow, pinKey, watchLock } from "@/features/lock"
-import { useEffect, useEffectEvent, useRef } from "react"
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react"
 import { useAui, useAuiEvent, useAuiState, type ThreadRuntime } from "@assistant-ui/react"
 import { authStore, isSessionExpired } from "@/features/auth/auth-store"
 import { site } from "@/config/site"
+import { viaBackend } from "@/lib/api/http"
 import { translate } from "@/i18n"
 import { useFeature } from "@/lib/chat-options"
+import { isCollecting } from "@/lib/image-progress"
+import { hideKeyboard } from "@/lib/keyboard"
+import { loadPart } from "@/lib/lazy"
 import { historyErrors, onHistoryRemoval } from "@/lib/storage"
 import { useBeginThreadSwitch } from "@/components/assistant-ui/elements/thread-switch"
 import { forgetThread, onNotification, setNotificationFailed, startAttention, useInbox, viewThread } from "@/features/attention/store"
@@ -79,7 +83,7 @@ export function ChatState({ thread, onExpired, account, temporary, viewingPage, 
     }
   }), [account, aui, begin, notify, onNavigate])
 
-  // 重新打开页面时，如果还有图片没取完，回到那个对话。用户已经开始操作就不切换。
+  // 重新打开页面时，如果还有回答或图片没取完，回到那个对话。用户已经开始操作就不切换。
   const touched = useRef(false)
   const checked = useRef(false)
   const returned = useRef<string>(undefined)
@@ -103,22 +107,23 @@ export function ChatState({ thread, onExpired, account, temporary, viewingPage, 
   useEffect(() => {
     if (loading || !returned.current || returned.current !== threadId) return
     returned.current = undefined
-    if (!window.matchMedia("(pointer: coarse)").matches) return
-    const frame = requestAnimationFrame(() => {
-      const input = document.activeElement
-      if (!touched.current && input instanceof HTMLElement && input.matches("[data-chat-input]")) input.blur()
-    })
-    return () => cancelAnimationFrame(frame)
+    return hideKeyboard(() => touched.current)
   }, [loading, threadId])
+  const session = useSyncExternalStore(authStore.subscribe, authStore.getSession)
+  const [loaded, setLoaded] = useState(false)
+  if (!loading && !loaded) setLoaded(true)
   useEffect(() => {
-    if (loading || checked.current) return
+    if (!loaded || !session || !navigator.locks || !viaBackend(session)) return
+    let stop: (() => void) | undefined
+    let closed = false
+    // 只在打开页面时自动返回一次。查不到记录时停在新对话。
+    const first = !checked.current
     checked.current = true
-    const session = authStore.getSession()
-    if (!session || !site.imageRelay || !navigator.locks || session.apiBase !== site.apiBase) return
-    // 查不到记录时停在新对话，用户仍可从列表打开原对话取图。
-    void import("@/lib/image-jobs").then(({ pendingThreads }) => pendingThreads(session))
-      .then(ids => { if (session === authStore.getSession()) returnTo(ids) }, () => {})
-  }, [loading])
+    void loadPart(() => import("@/lib/recovery")).then(({ startRecovery }) => {
+      if (!closed) stop = startRecovery(session, first ? ids => returnTo(ids) : undefined)
+    }, () => {})
+    return () => { closed = true; stop?.() }
+  }, [loaded, session])
 
   // 三个接口的 401 都走同一个过期通知。运行时卸载前优先取回用户新写的文字。
   useEffect(
@@ -146,6 +151,8 @@ export function ChatState({ thread, onExpired, account, temporary, viewingPage, 
   // runEnd 要等历史写完，错误提示却已可见。直接订阅主会话，避免快速失败时中间状态被合并。
   useEffect(() => {
     let running: { threadId: string; messageId: string } | undefined
+    // 打开页面后取回的回答，失败时在消息里重试，不把原提问放回输入框。
+    let collected: string | undefined
     return thread.subscribe(() => {
       const { messages, isLoading, threadId } = thread.getState()
       const last = messages.at(-1)
@@ -154,10 +161,12 @@ export function ChatState({ thread, onExpired, account, temporary, viewingPage, 
       if (isLoading || last?.role !== "assistant") return
       if (last.status.type === "running") {
         running = { threadId, messageId: last.id }
+        if (isCollecting(last.id)) collected = last.id
         return
       }
       if (previous?.threadId !== threadId || previous.messageId !== last.id ||
-          last.status.type !== "incomplete" || last.status.reason !== "error") return
+          last.status.type !== "incomplete" || last.status.reason !== "error" || collected === last.id ||
+          last.metadata.custom.mode === "compact") return
       if (last.content.some(p => p.type === "data" && p.name === "task" &&
           (p.data as { phase?: string })?.phase === "interrupted")) return
       const text = userText(messages)

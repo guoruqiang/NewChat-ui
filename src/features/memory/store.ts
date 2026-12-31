@@ -4,7 +4,7 @@ import { visibleText } from "@/components/assistant-ui/elements/citations"
 import { expireSession } from "@/features/auth/auth-store"
 import { serverDetail } from "@/lib/api/errors"
 import { getSession } from "@/lib/api/session"
-import { featureEnabled } from "@/lib/chat-options"
+import { autoMemory } from "@/lib/chat-options"
 import { chatStore, memoryChanges, onHistoryRemoval, prefixFor } from "@/lib/storage"
 import { ApiError, type Session } from "@/lib/types"
 import { quotedText } from "@/runtime/context"
@@ -57,7 +57,7 @@ export async function extract(run: TextRequest & { threadId: string }, messages:
   if (channel) channel.onmessage = event => {
     for (const text of event.data) excluded.add(text)
   }
-  const allowed = () => !removed && !signal.aborted && getSession() === session && featureEnabled("memory") && !locked()
+  const allowed = () => !removed && !signal.aborted && getSession() === session && autoMemory() && !locked()
   try {
     if (!allowed()) return
     const previous = await readMemories(session.accountId)

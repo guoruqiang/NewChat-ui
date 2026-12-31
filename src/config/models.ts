@@ -20,8 +20,10 @@ export const supportedVendors = families.map(family => family.vendor);
 
 // P2 中两个 Astra 代表模型均接受四档强度和自定义温度。其他型号的未测组合沿用原行为。
 const levels = ["low", "medium", "high", "xhigh", "ultra"];
-// 仅用于本机发送前提醒。P5 未给出任何模型的精确上限。
+// 历史超过这个字符数时先压缩再发送。中文一个字约占一个词元。
 export const defaultContextLimit = 120_000;
+// OpenAI 公布的上下文窗口从 GPT-5.5 起不小于 272,000 词元，给回答和工具留出余量。
+const gptContextLimit = 200_000;
 
 export function modelParameters(model?: Pick<ModelInfo, "contextLimit" | "sendTemperature" | "reasoningEfforts">) {
   const { contextLimit, sendTemperature, reasoningEfforts } = model ?? {};
@@ -73,5 +75,6 @@ export function getModelInfo(id: string): ModelInfo {
     vendor: model?.vendor ?? vendorOf(id),
     vision: gptVision || !site.visionModels.size || site.visionModels.has(id),
     ...modelParameters(model),
+    contextLimit: version && compareVersions(version, "5.5") >= 0 ? gptContextLimit : defaultContextLimit,
   };
 }

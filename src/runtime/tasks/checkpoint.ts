@@ -2,7 +2,7 @@ import type { ThreadAssistantMessagePart } from "@assistant-ui/react"
 import { onHistoryRemoval } from "@/lib/storage"
 import { taskCallPart } from "./agent-tools"
 import { saveProgress } from "./recovery"
-import { finishState, type TaskState } from "./state"
+import { childNotice, finishState, type TaskState } from "./state"
 import type { Task } from "./engine"
 
 export function interruptedContent(parts: readonly ThreadAssistantMessagePart[], current: TaskState) {
@@ -16,7 +16,7 @@ export function interruptedContent(parts: readonly ThreadAssistantMessagePart[],
       if (a.ended) continue
       a.ended = Date.now()
       a.phase = "interrupted"
-      a.error = "子任务已中断。"
+      a.error = childNotice
       for (const c of a.calls) if (!c.ended) {
         c.phase = "interrupted"
         c.ended = a.ended
@@ -40,6 +40,8 @@ export class Checkpoint {
   private writing?: Promise<void>
   private dirty = false
   private closed = false
+  private stored = false
+  private delay = 350
   private lastEvent = -1
   private imageRequests = 0
   private lastAgents = ""
@@ -63,7 +65,7 @@ export class Checkpoint {
       this.lastEvent = state.events.length
       this.lastAgents = agents
       this.save()
-    } else if (!this.timer) this.timer = setTimeout(this.flush, 350)
+    } else if (!this.timer) this.timer = setTimeout(this.flush, this.delay)
   }
 
   private save() {
@@ -90,6 +92,7 @@ export class Checkpoint {
           id: state.messageId, role: "assistant", createdAt: new Date(state.started),
           content, status, metadata: snapshot.metadata ?? { custom: {} },
         })
+        this.stored ||= saved
         // 首问的用户消息和第一轮模型请求并行启动，等历史适配器写完父消息。
         if (!saved && !state.ended && !this.timer && !this.closed) this.timer = setTimeout(this.flush, 200)
       } catch {
@@ -97,6 +100,22 @@ export class Checkpoint {
       }
     }
   }
+
+  // 每轮提交前等上一轮的工具结果写完，取回时才能接着往下合并。首问要等历史先写入提问，最多等几秒。
+  async settle() {
+    for (let i = 0; i < 20 && !this.closed; i++) {
+      this.save()
+      while (this.writing) await this.writing
+      if (this.stored || this.task.state.storageFailed) return
+      await new Promise(resolve => setTimeout(resolve, 150))
+    }
+  }
+
+  // 后端已接收，那里有完整内容。正文放慢写入，工具、审批、预算变化和画好的图片仍立即写入。
+  relax() { this.delay = 5000 }
+
+  /** 下次更新立即写入。 */
+  hurry() { this.lastEvent = -1 }
 
   async finish() {
     this.save()

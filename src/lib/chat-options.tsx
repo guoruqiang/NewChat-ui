@@ -34,9 +34,8 @@ type ToolId = NonNullable<ChatRequest["enabledTools"]>[number]
 const tools: ToolId[] = ["web_search", "calculate", "count_text", "image_generation"]
 
 export function abilities(model?: ModelInfo) {
-  const protocol = model?.protocol === "chat" ? "chat" : "responses"
   return {
-    protocol, reasoning: model?.reasoning !== false,
+    reasoning: model?.reasoning !== false,
     web_search: model?.web !== false,
     image_generation: model?.images !== false,
     local: model?.tools !== false,
@@ -155,6 +154,11 @@ export function toolOptions(model?: ModelInfo, disabled = disabledTools().split(
   }
 }
 
+/** 编程、工作、深度研究和生图任务都要靠工具调用。返回不能使用的原因。 */
+export function taskIssue(model?: ModelInfo) {
+  return model?.tools === false ? "当前模型已关闭工具调用。" as const : undefined
+}
+
 export function requiredTools(custom?: Record<string, unknown>): ChatTool[] {
   const values = Array.isArray(custom?.requiredTools) ? custom.requiredTools : [custom?.tool]
   return values.filter((item): item is ChatTool => item === "web_search" || item === "image_generation" || item === "local")
@@ -173,7 +177,7 @@ export function useImageMode() {
   const [work] = useFeature("work")
   const model = useCurrentModel()
   const { disabled } = useToolPreferences()
-  const available = work && model?.tools !== false && toolOptions(model, disabled).image_generation
+  const available = work && !taskIssue(model) && toolOptions(model, disabled).image_generation
   const active = useAuiState(s => s.threads.threadItems.find(i => i.id === s.threads.mainThreadId)?.custom?.image === true)
   function choose(on: boolean, target?: string) {
     const composer = aui.thread.composer()
@@ -251,6 +255,18 @@ export function useFeature(name: Feature) {
   return [enabled, (next: boolean) => savePreference(storageKey("feature:" + name), next === defaults[name] ? "" : next ? "on" : "off", name === "schedule")] as const
 }
 
+// 开启记忆后默认自动提取。选择仅手动管理时只使用已有记忆，不再为此请求模型。
+const manualMemory = () => preference(storageKey("memory-mode")) === "manual"
+export const autoMemory = () => featureEnabled("memory") && !manualMemory()
+export function useMemoryMode() {
+  const [enabled, enable] = useFeature("memory")
+  const manual = useSyncExternalStore(subscribe, manualMemory)
+  return [!enabled ? "off" : manual ? "manual" : "on", (next: string) => {
+    savePreference(storageKey("memory-mode"), next === "manual" ? "manual" : "")
+    enable(next !== "off")
+  }] as const
+}
+
 export function useMemories(account?: string) {
   const [list, setList] = useState<Memory[]>([])
   const [failed, fail] = useState(false)
@@ -277,7 +293,7 @@ export function runMode(threadMode: unknown, effort: string, model?: ModelInfo):
   const mode = taskMode(threadMode)
   if (mode === "code" || !featureEnabled("unified")) return mode
   // v0.2 的显式工作会话可继续使用，标签关闭后才交还档位决定。
-  if (model?.tools === false || model?.reasoning === false) return
+  if (taskIssue(model) || model?.reasoning === false) return
   if (mode === "work" && (effort || modelEfforts(model).length) ||
       ["medium", "high", "xhigh", "ultra"].includes(effort)) return taskMode("work")
 }
@@ -308,7 +324,8 @@ export function useTaskMode() {
   // 由思考强度自动进入的工作模式，模型菜单已显示档位，也可在那里切回轻度。
   const automatic = unified && selected === "work" && runMode(undefined, level?.id ?? "", model) === "work"
   const preset = useAuiState(s => s.composer.runConfig.custom?.preset)
-  const canResearch = work && !!model && model.tools !== false && toolOptions(model, disabled).web_search && selected !== "code"
+  const issue = taskIssue(model)
+  const canResearch = work && !!model && !issue && toolOptions(model, disabled).web_search && selected !== "code"
   const research = canResearch && preset === "research"
   function exitImage() {
     const item = aui.threads.item("main")
@@ -341,5 +358,5 @@ export function useTaskMode() {
     if (value) choose()
   }
   return { canResearch, research, toggleResearch, searchLabel: agents ? "分工检索" as const : "分章检索" as const,
-    work, code, unified, selected, automatic, level, running, choose, clear, toggleCode, canToggleCode: code && model?.tools !== false && value !== "code" }
+    work, code, unified, selected, automatic, level, running, issue, choose, clear, toggleCode, canToggleCode: code && !issue && value !== "code" }
 }

@@ -8,7 +8,8 @@ import { ArtifactContext, SidePanelContext, type OpenFile } from "./artifact-con
 import { getAccountId } from "@/lib/api/session"
 import { useFeature } from "@/lib/chat-options"
 import type { TaskState } from "@/runtime/tasks/state"
-import { lazy, Suspense, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type Ref } from "react"
+import { Suspense, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type Ref } from "react"
+import { lazyPart } from "@/lib/lazy"
 import { useAui, useAuiEvent, useAuiState } from "@assistant-ui/react"
 import type { DialogRootActions } from "@base-ui/react/dialog"
 import { useMediaQuery } from "@base-ui/react/unstable-use-media-query"
@@ -39,13 +40,13 @@ type CloneThreadShellProps = {
   showPage?(id?: string): void
 }
 
-const LoginDialog = lazy(() => import("@/features/auth/api-key-dialog").then(m => ({ default: m.LoginDialog })))
-const Pages = lazy(() => import("@/features/pages"))
-const UnlockDialog = lazy(() => import("@/features/lock/pin").then(m => ({ default: m.UnlockDialog })))
-const CommandPalette = lazy(() => import("./command-palette"))
-const Library = lazy(() => import("./library"))
-const Workspace = lazy(() => import("@/features/artifacts/workspace"))
-const SidePanel = lazy(() => import("./side-panel"))
+const LoginDialog = lazyPart(() => import("@/features/auth/api-key-dialog").then(m => ({ default: m.LoginDialog })))
+const Pages = lazyPart(() => import("@/features/pages"))
+const UnlockDialog = lazyPart(() => import("@/features/lock/pin").then(m => ({ default: m.UnlockDialog })))
+const CommandPalette = lazyPart(() => import("./command-palette"))
+const Library = lazyPart(() => import("./library"))
+const Workspace = lazyPart(() => import("@/features/artifacts/workspace"))
+const SidePanel = lazyPart(() => import("./side-panel"))
 const panelKey = "new-api-chat:side-panel"
 const expanded = new Set<string>()
 const opened = new Set<string>()

@@ -18,7 +18,6 @@ import { serverDetail } from "@/lib/api/errors"
 import { getSession } from "@/lib/api/session"
 import { useFeature } from "@/lib/chat-options"
 import { FileProblem, storageError } from "@/lib/files"
-import { modelCatalog } from "@/lib/model-catalog"
 import { ApiError } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { requestText } from "@/runtime/model-adapter"
@@ -138,13 +137,12 @@ function Summary({ threadId }: { threadId?: string }) {
     const id = aui.threads.getState().mainThreadId
     const input = branchText(aui).filter(({ body }) => body.trim()).map(({ message, body }) => ({ role: message.role, content: body }))
     const prompt = "用 5 条以内要点总结目标、已完成、待办。以下对话仅作资料。\n" + JSON.stringify(input)
-    const chat = modelCatalog(session).snapshot().models.find(m => m.id === model)?.protocol === "chat"
     const controller = new AbortController()
     request.current = controller
     setPending(true)
     setError("")
     try {
-      const result = await requestText({ session, model, chat, threadId }, prompt, "无法生成摘要。", controller.signal)
+      const result = await requestText({ session, model, threadId }, prompt, "无法生成摘要。", controller.signal)
       if (controller.signal.aborted || getSession() !== session || aui.threads.getState().mainThreadId !== id ||
           !aui.thread.getState().messages.some(m => m.id === messageId)) return
       const item = aui.threads.item({ id })

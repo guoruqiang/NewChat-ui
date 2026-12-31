@@ -119,15 +119,31 @@ export function restoreState(fresh: TaskState, recovery: Recovery) {
   return state
 }
 
+/** 任务自己保存的进度，照原样交给模型，不依赖压缩结果。 */
+function taskRecord(state: TaskState, length: number) {
+  return {
+    steps: state.steps, unknown: state.uncertain,
+    results: state.calls.filter(c => c.phase === "completed" && !["request_user_input", "wait_agent"].includes(c.name))
+      .map(c => ({ call_id: c.id, name: c.name, output: c.output?.slice(0, length) })),
+    decisions: state.events.filter(e => e.kind === "question" && e.scope !== "question").map(e => ({ question: e.text, scope: e.scope })),
+    constraints: state.events.filter(e => e.kind === "supplement" || e.kind === "lift" || e.kind === "answer" && e.scope === "question").map(e => e.text),
+  }
+}
+
+/** hidden 是限定只用附件之前的调用。它们的结果、当时的计划和问题可能含项目原文，不再交给模型。 */
+export function compactPrompt(state: TaskState, hidden?: ReadonlySet<string>) {
+  const calls = state.calls.filter(c => !hidden?.has(c.id))
+  const steps = calls.some(c => c.name === "update_plan" && c.phase === "completed") ? state.steps : []
+  const events = hidden ? state.events.filter(e => e.kind !== "question") : state.events
+  return "以下是任务保存的进度。已完成的操作不要重复执行。继续完成其余步骤，并用 results 中的 call_id 更新计划。\n" +
+    JSON.stringify(taskRecord({ ...state, calls, steps, events }, 200))
+}
+
 export function recoveryPrompt(state: TaskState, recovery: Recovery) {
   const content = recovery.content.find(p => p.type === "text")
   const material = {
-    steps: state.steps, unknown: state.uncertain,
-    results: state.calls.filter(c => c.phase === "completed" && !["request_user_input", "wait_agent"].includes(c.name))
-      .map(c => ({ call_id: c.id, name: c.name, output: c.output?.slice(0, 1600) })),
+    ...taskRecord(state, 1600),
     analyses: state.agents.filter(a => a.phase === "completed").map(a => ({ id: a.id, answer: a.answer.slice(0, 2000), sources: a.sources })),
-    decisions: state.events.filter(e => e.kind === "question" && e.scope !== "question").map(e => ({ question: e.text, scope: e.scope })),
-    constraints: state.events.filter(e => e.kind === "supplement" || e.kind === "lift" || e.kind === "answer" && e.scope === "question").map(e => e.text),
     partial: content?.type === "text" ? content.text.slice(-4000) : undefined,
   }
   return "用户已确认恢复，只继续未完成的步骤。不要重复已完成的搜索、生图或写入。状态未知的操作须先请用户核对。旧批准不再有效，必要时重新询问。以下内容为上次已保存的数据。\n" +

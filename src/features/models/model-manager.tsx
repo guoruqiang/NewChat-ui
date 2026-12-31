@@ -30,7 +30,6 @@ const toolLabels = [
 function ToolSettings({ model }: { model?: ModelInfo }) {
   const t = useT()
   const imageModel = useImageModel()
-  const canUseBuiltin = !!model && model.protocol !== "chat"
   const searchMode = useSearchMode(model?.id)
   const { disabled, setToolEnabled, temporary } = useToolPreferences()
   return (
@@ -46,11 +45,11 @@ function ToolSettings({ model }: { model?: ModelInfo }) {
       </div>
       <label className="flex min-h-10 cursor-pointer items-center justify-between gap-2 text-sm">
         {t("使用对话接口自带的搜索")}
-        <Switch disabled={!canUseBuiltin} checked={canUseBuiltin && searchMode.value === "builtin"}
+        <Switch disabled={!model} checked={!!model && searchMode.value === "builtin"}
           onCheckedChange={on => searchMode.setValue(on ? "builtin" : "")} />
       </label>
       <p className="text-muted-foreground text-xs">
-        {t("此开关按账号和模型保存。关闭时先请求独立搜索接口（/v1/alpha/search），渠道不支持时自动打开。兼容接口（/v1/chat/completions）只能用独立搜索接口。")}
+        {t("此开关按账号和模型保存。关闭时先请求独立搜索接口（/v1/alpha/search），渠道不支持时自动打开。")}
       </p>
       <label className="mt-1 flex items-center justify-between gap-3 text-sm">
         {t("图像模型")}
@@ -112,7 +111,6 @@ function ModelForm({ model, models, onSave, onBack }: {
   const [vision, setVision] = useState(model.vision)
   const [modelId, setModelId] = useState(model.id)
   const [pdf, setPdf] = useState(model.pdf)
-  const [legacy, setLegacy] = useState(model.protocol === "chat")
   const defaults = modelParameters(model)
   const [sendTemperature, setSendTemperature] = useState(defaults.sendTemperature)
   const [levels, setLevels] = useState(defaults.reasoningEfforts)
@@ -132,7 +130,7 @@ function ModelForm({ model, models, onSave, onBack }: {
     if (models.some(item => item.id === id && item.id !== model.id)) return setError("该模型 ID 已存在。")
     const next: CatalogModel = {
       ...model, id, label: value("label") || id, vendor: modelVendor(value("vendor")), vision, edited: true,
-      protocol: legacy ? "chat" : "responses", ...options,
+      ...options,
       ...modelParameters({ sendTemperature, contextLimit, reasoningEfforts: levels }),
       pdf: pdf ?? site.pdfModels.has(id),
     }
@@ -158,13 +156,6 @@ function ModelForm({ model, models, onSave, onBack }: {
         </label>
       </div>
       <div className="grid gap-3 rounded-xl bg-muted/50 p-3 text-sm">
-        <label className="flex items-center justify-between gap-2">{t("对话接口")}
-          <select value={legacy ? "chat" : "responses"} className="bg-background max-w-[68%] rounded-lg border p-1.5 text-xs"
-            onChange={e => setLegacy(e.target.value === "chat")}>
-            <option value="responses">/v1/responses</option>
-            <option value="chat">/v1/chat/completions</option>
-          </select>
-        </label>
         <label className="flex items-center justify-between gap-3">
           <span className="flex items-center gap-2"><EyeIcon className="size-4" />{t("多模态（支持图片）")}</span>
           <Switch checked={vision} onCheckedChange={setVision} />
@@ -197,7 +188,7 @@ function ModelForm({ model, models, onSave, onBack }: {
         </fieldset>
         {(["reasoning", "web", "images", "tools"] as const).map(key => (
           <label key={key} className="flex items-center justify-between gap-3">
-            {{ reasoning: t("推理与思考强度"), web: t("联网搜索"), images: t("图像生成"), tools: t("本机工具调用") }[key]}
+            {{ reasoning: t("推理与思考强度"), web: t("联网搜索"), images: t("图像生成"), tools: t("工具调用（含编程、工作和研究）") }[key]}
             <Switch checked={options[key]}
               onCheckedChange={value => setOptions({ ...options, [key]: value })} />
           </label>

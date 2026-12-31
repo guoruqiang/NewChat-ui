@@ -17,7 +17,8 @@ import type { FunctionCall } from "./tools"
 type Usage = ChatDelta["usage"]
 export type ImagePost = (body: object, signal: AbortSignal, meta: ImageMeta) => Promise<Response>
 export type ImageEndpoints = {
-  relay?(body: object, meta: ImageMeta, task: ImageTask): Promise<ChatDelta | undefined>
+  /** 有后端时提供，生成和编辑都改走它。 */
+  job?(body: object, meta: ImageMeta, task: ImageTask): Promise<ChatDelta>
   generate: ImagePost
   edit: ImagePost
   finish?(body: object, usage?: Usage, svg?: { model: string; usage: Usage }): Promise<void> | undefined
@@ -317,15 +318,15 @@ async function sendImage(task: ImageTask, options: ChatRequest, endpoints: Image
         ...animation && { frame_count: String(animation.frame_count), frame_duration_ms: String(animation.frame_duration_ms) },
         ...stream && { stream: "true", partial_images: "2" } }, mask)
     : { ...fields, n: 1, ...author && { svg: { model: author } }, ...animation, ...stream && { stream: true, partial_images: 2 } }
-  const relayed = await endpoints.relay?.(body, meta, task)
-  if (relayed) return relayed
+  // 有后端时按编号暂存，断线或关闭页面后仍能取回，也不受本页的等待时限影响。
+  if (endpoints.job) return endpoints.job(body, meta, task)
   const timeout = AbortSignal.timeout(600_000)
   const signal = anySignal([options.signal, timeout])
   let result
   try {
     signal.throwIfAborted()
     const response = await (images?.length ? endpoints.edit : endpoints.generate)(body, signal, meta)
-    result = await parseImage(response, signal, key, stream ? options.imageMessageId ?? options.imageReply?.messageId : undefined)
+    result = await parseImage(response, signal, key, stream ? options.imageMessageId ?? options.reply?.messageId : undefined)
     signal.throwIfAborted()
     return await restoreRegion(imageResult(result, meta), images?.[0], mask)
   } catch (error) {

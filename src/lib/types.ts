@@ -47,7 +47,6 @@ export interface ModelInfo {
   label: string
   vendor: string
   vision: boolean
-  protocol?: "responses" | "chat"
   reasoning?: boolean
   reasoningEfforts?: readonly string[]
   sendTemperature?: boolean
@@ -71,6 +70,8 @@ export type WireContent<WithFiles extends boolean = false> =
 export interface WireMessage {
   role: "system" | "user" | "assistant"
   content: WireContent
+  /** 官方压缩的结果，此时 content 为空。kept 是它前面紧挨着的用户原话条数，original 是被代替的原文。 */
+  compaction?: import("./api/compaction").Compaction & { kept: number; original(): WireMessage[] }
 }
 
 export type TaskMode = "work" | "code"
@@ -107,7 +108,8 @@ export interface ChatRequest {
   model: string
   messages: WireMessage[]
   temperature?: number
-  protocol?: ModelInfo["protocol"]
+  /** 新请求都用 Responses。旧版用聊天补全接口开始的回答和任务仍按原接口接着做完。 */
+  protocol?: "responses" | "chat"
   effort?: string
   tool?: ChatTool
   signal: AbortSignal
@@ -128,11 +130,23 @@ export interface ChatRequest {
   imageTarget?: string
   imagePreview?: boolean
   imageMessageId?: string
-  imageReply?: { parentId: string; messageId: string }
+  /** 回答写进哪条消息。有后端时凭它在关闭页面后取回。 */
+  reply?: {
+    parentId: string; messageId: string
+    /** 工作模式的子任务编号。 */
+    agentId?: string
+    custom?: Record<string, unknown>
+    /** 每轮提交前调用。普通聊天返回已累计的内容，工作模式等检查点写完。 */
+    prepare?(): Promise<import("@/runtime/reply-content").SavedReply | void>
+    /** 后端已接收，此后关闭页面也会继续生成。 */
+    accepted?(): void
+  }
   imageTotal?: number
   editableImages?: readonly { id?: string; imageId?: string; current?: boolean; image: string; role: "user" | "assistant" }[]
   /** 渠道没有独立搜索接口时，直接用对话接口自带的搜索。 */
   builtinSearch?: boolean
+  /** 只压缩历史，不回答。input 是工作任务的原始记录，代替 messages。 */
+  compact?: { input?: object[] }
   /** 本次提问发现独立搜索接口不可用，通知界面记住。 */
   onSearchMode?: (mode: "builtin") => void
 }
@@ -148,6 +162,7 @@ export interface ChatDelta {
   searching?: string
   drawing?: boolean
   previewUrl?: string
+  compaction?: import("./api/compaction").Compaction
 }
 
 export interface Balance {

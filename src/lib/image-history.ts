@@ -1,13 +1,13 @@
 import type { ThreadAssistantMessage, ThreadAssistantMessagePart, ThreadMessage } from "@assistant-ui/react"
 import { promisifyRequest } from "idb-keyval"
 import { imageRefs } from "@/runtime/image-refs"
+import { interruptedReply } from "@/runtime/reply-draft"
 import { partFor, type TaskState } from "@/runtime/tasks/state"
 import { picturePart } from "./image-data"
 import type { ImageJob } from "./image-jobs"
-import { withReplyDraft } from "./reply-drafts"
-import { chatStore, messageChanges, prefixFor, replyDraftKey, type ReplyDraftRecord } from "./storage"
-
-type Repo = { headId?: string; messages: { parentId: string | null; message: ThreadMessage }[] }
+import { mergeMessage, type Repo } from "./merge-history"
+import { replyKey, type ReplyJob } from "./reply-jobs"
+import { prefixFor } from "./storage"
 
 function completeCall(content: ThreadAssistantMessagePart[], job: ImageJob, label?: string) {
   const part = content.find(p => p.type === "data" && p.name === "task")
@@ -49,65 +49,39 @@ function completeCall(content: ThreadAssistantMessagePart[], job: ImageJob, labe
   }
 }
 
-// 只修改与原问题相连的回答。保持其他分支和原来的 head，避免用户切换分支后被抢回。
-function attach(repo: Repo, job: ImageJob) {
+// 图片编号按所在分支从头数起。
+function labelOf(repo: Repo, job: ImageJob, content: readonly ThreadAssistantMessagePart[]) {
   const byId = new Map(repo.messages.map(item => [item.message.id, item]))
-  if (byId.get(job.parentId)?.message.role !== "user") return false
-  const existing = byId.get(job.messageId)
-  if (existing && (existing.parentId !== job.parentId || existing.message.role !== "assistant")) return false
-  const message: ThreadAssistantMessage = existing?.message as ThreadAssistantMessage ?? {
-    id: job.messageId, role: "assistant", createdAt: new Date(job.created), metadata: { custom: {} },
-    status: { type: "complete", reason: "stop" }, content: [],
+  const branch: ThreadMessage[] = []
+  let parent: string | null = job.parentId
+  while (parent && branch.length < byId.size) {
+    const entry = byId.get(parent)
+    if (!entry) break
+    branch.unshift(entry.message)
+    parent = entry.parentId
   }
-  const content = [...message.content]
-  const present = content.some(p => p.type === "image" && p.providerMetadata?.newchat?.job === job.id)
-  if (!present && job.image) content.push(picturePart(job.image, job.meta))
-  if (!present && job.activity) content.push({ type: "data", name: "activity", data: job.activity })
-  if (job.callId) {
-    let label: string | undefined
-    if (job.image) {
-      const branch: ThreadMessage[] = []
-      let parent: string | null = job.parentId
-      while (parent && branch.length < byId.size) {
-        const entry = byId.get(parent)
-        if (!entry) break
-        branch.unshift(entry.message)
-        parent = entry.parentId
-      }
-      label = imageRefs(branch, content).find(ref => ref.meta?.job === job.id)?.id
-    }
-    completeCall(content, job, label)
-  }
-  const custom = { ...message.metadata.custom }
-  const draft = !!custom.replyDraft
-  delete custom.replyDraft
-  const updated = { ...message, content, metadata: { ...message.metadata, custom },
-    status: draft ? { type: "complete" as const, reason: "stop" as const } : message.status }
-  if (existing) existing.message = updated
-  else repo.messages.push({ parentId: job.parentId, message: updated })
-  if (repo.headId === job.parentId) repo.headId = job.messageId
-  return true
+  return imageRefs(branch, content).find(ref => ref.meta?.job === job.id)?.id
 }
 
 export async function mergeImage(account: string, job: ImageJob) {
-  const prefix = prefixFor(account)
-  const key = prefix + "messages:" + job.threadId
-  const draftKey = replyDraftKey(account, job.threadId)
-  const saved = await chatStore("readwrite", async store => {
-    const done = promisifyRequest(store.transaction)
-    const raw = await promisifyRequest<string | undefined>(store.get(key))
-    const draft = await promisifyRequest<ReplyDraftRecord | undefined>(store.get(draftKey))
-    const own = draft?.message.id === job.messageId
-    const source = own ? withReplyDraft(raw, draft) : raw
-    if (!source) return false
-    const repo: Repo = JSON.parse(source)
-    if (!attach(repo, job)) return false
-    store.put(JSON.stringify(repo), key)
-    if (own) store.delete(draftKey)
-    store.delete(prefix + "relay:" + job.threadId + ":" + job.id)
-    await done
-    return true
+  return mergeMessage(account, job, async (existing, { store, repo }) => {
+    // 普通聊天的文字还没取回时只放图片，状态和存档标记留给文字合并时决定。
+    const reply = await promisifyRequest<ReplyJob | undefined>(store.get(replyKey(account, job)))
+    const waiting = reply && !reply.task ? reply : undefined
+    const message: ThreadAssistantMessage = existing ?? {
+      id: job.messageId, role: "assistant", createdAt: new Date(job.created), content: [],
+      ...waiting ? interruptedReply(waiting.custom) : { metadata: { custom: {} }, status: { type: "complete", reason: "stop" } },
+    } as unknown as ThreadAssistantMessage
+    const content = [...message.content]
+    if (!content.some(p => p.type === "image" && p.providerMetadata?.newchat?.job === job.id)) {
+      if (job.image) content.push(picturePart(job.image, job.meta))
+      if (job.activity) content.push({ type: "data", name: "activity", data: job.activity })
+    }
+    if (job.callId) completeCall(content, job, job.image ? labelOf(repo, job, content) : undefined)
+    store.delete(prefixFor(account) + "relay:" + job.threadId + ":" + job.id)
+    if (waiting) return { ...message, content }
+    const { replyDraft, ...custom } = message.metadata.custom
+    return { ...message, content, metadata: { ...message.metadata, custom },
+      status: replyDraft ? { type: "complete", reason: "stop" } : message.status }
   })
-  if (saved) messageChanges.dispatchEvent(new CustomEvent(account, { detail: job.threadId }))
-  return saved
 }

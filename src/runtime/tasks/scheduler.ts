@@ -4,7 +4,7 @@ import { ApiError, type ChatDelta, type ChatRequest, type WireMessage } from "@/
 import { taskMaterials } from "../context"
 import { Driver } from "./driver"
 import { invalid, success, type Outcome, type Values } from "./plan"
-import { clean, limits, publicError, publicSource, type Agent, type Invocation, type TaskInput, type TaskState } from "./state"
+import { childNotice, clean, limits, publicError, publicSource, type Agent, type Invocation, type TaskInput, type TaskState } from "./state"
 import { anySignal } from "@/lib/compat"
 
 type Job = {
@@ -17,6 +17,7 @@ type Hooks = {
   changed(): void
   allowed(name: string): boolean
   fatal(error: ApiError): void
+  reply(): ChatRequest["reply"]
 }
 
 const badId = "任务编号无效或超出分工上限。"
@@ -159,7 +160,9 @@ export class Scheduler {
     this.closed = true
     this.queue.length = 0
     this.hooks.signal.removeEventListener("abort", this.cancel)
-    for (const id of this.jobs.keys()) this.close(id)
+    // 离开页面或到达时限时，正在进行的一轮留在后端，之后还能取回。
+    if (this.hooks.signal.reason?.detach) for (const job of this.jobs.values()) this.settle(job, "interrupted", childNotice)
+    else for (const id of this.jobs.keys()) this.close(id)
   }
 
   private async wait(args: Values): Promise<Outcome> {
@@ -207,8 +210,9 @@ export class Scheduler {
         { type: "text", text }, ...m.images.map(url => ({ type: "image_url" as const, image_url: { url } })),
       ] : text })
     }
+    const reply = this.hooks.reply()
     const options: ChatRequest = {
-      protocol: request.protocol, model: request.model, temperature: request.temperature, effort: request.effort,
+      reply: reply && { ...reply, agentId: agent.id }, protocol: request.protocol, model: request.model, temperature: request.temperature, effort: request.effort,
       threadId: this.input.temporary ? undefined : this.input.threadId,
       signal, messages, searchId: crypto.randomUUID(), builtinSearch: request.builtinSearch,
       requiredTools: this.state.preset === "research" && web ? ["web_search"] : [],

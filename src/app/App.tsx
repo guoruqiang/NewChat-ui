@@ -1,4 +1,5 @@
-import { lazy, Suspense, type Ref, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { Suspense, type Ref, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { lazyPart } from "@/lib/lazy"
 import {
   AssistantRuntimeProvider,
   type ChatModelAdapter, type LocalRuntimeOptions,
@@ -13,15 +14,15 @@ import { ThreadSwitchContext, type BeginThreadSwitch } from "@/components/assist
 import { CloneThreadShell } from "@/components/layout/clone-thread-shell"
 import { SettingsContext, type SettingsRequest } from "@/components/layout/settings-context"
 import { useBalance } from "@/features/account/use-balance"
-import { modelCatalog } from "@/lib/model-catalog"
 import { ModelPreference, useStoredModel } from "@/lib/model-preference"
 import { site } from "@/config/site"
 import { createAttachmentAdapter } from "@/features/attachments/adapter"
 import { authStore, expireSession, getOAuthDraft, isSessionExpired } from "@/features/auth/auth-store"
 import { RestoreDraft } from "@/features/auth/restore-draft"
 import { ProjectContext, useProjectDirectory } from "@/lib/projects"
-import { createChatStorage, historyErrors } from "@/lib/storage"
-import { savedEffort, savePreference, Options, useFeature } from "@/lib/chat-options"
+import { createChatStorage } from "@/lib/storage"
+import { isCollecting } from "@/lib/image-progress"
+import { autoMemory, savedEffort, savePreference, Options, useFeature } from "@/lib/chat-options"
 import type { Session } from "@/lib/types"
 import { rememberQueued } from "@/runtime/context"
 import { createFollowUps, createModelAdapter, modelForRun, type TextRequest } from "@/runtime/model-adapter"
@@ -29,9 +30,10 @@ import { withChatErrors } from "./chat-errors"
 import { histories, ScheduleContext, threadLock, useScheduleRunner } from "@/features/schedule/runner"
 import { ChatState } from "./chat-state"
 import { createSpeechAdapters } from "./speech"
+import { useCollected } from "./use-collected"
 import "@/styles/chat.css"
 
-const SettingsDialog = lazy(() => import("@/components/layout/settings-dialog"))
+const SettingsDialog = lazyPart(() => import("@/components/layout/settings-dialog"))
 
 // 每个已挂载的会话只观察自己的运行时。队列还有下一问时不能销毁它。
 function useTaskQueue(model: ChatModelAdapter, adapters: LocalRuntimeOptions["adapters"], temporary = false) {
@@ -44,12 +46,12 @@ function useTaskQueue(model: ChatModelAdapter, adapters: LocalRuntimeOptions["ad
   // runStart 只通知已开始；适配器收到本轮 runConfig，包含定时检查指定的模型。
   const adapter = useMemo<ChatModelAdapter>(() => ({
     run(options) {
+      if (options.runConfig.custom?.mode === "compact") return model.run(options)
       const selected = modelForRun(options)
       suggestion?.start(selected)
       const session = authStore.getSession()
       if (memory && !temporary && selected && session && !aui.threadListItem.getState().custom?.locked) {
-        const chat = modelCatalog(session).snapshot().models.find(m => m.id === selected)?.protocol === "chat"
-        memoryRun.current = { session, model: selected, chat }
+        memoryRun.current = { session, model: selected }
       }
       return model.run(options)
     },
@@ -57,35 +59,7 @@ function useTaskQueue(model: ChatModelAdapter, adapters: LocalRuntimeOptions["ad
   const runtime = useLocalRuntime(adapter, { adapters: { ...adapters, suggestion }, unstable_enableMessageQueue: enabled })
   const thread = runtime.thread
   const history = useRuntimeAdapters()?.history
-  useEffect(() => {
-    if (temporary || !history || !site.imageRelay || !navigator.locks) return
-    const session = authStore.getSession()
-    if (!session || session.apiBase !== site.apiBase) return
-    const controller = new AbortController()
-    const { signal } = controller
-    let checked = false
-    let running = false
-    const ready = () => !signal.aborted && !thread.getState().isLoading && !thread.getState().isRunning &&
-      authStore.getSession() === session
-    const recover = () => {
-      if (thread.getState().isRunning) { running = true; checked = false }
-      if (!ready() || checked) return
-      const id = aui.threadListItem.getState().remoteId
-      if (!id) return
-      checked = true
-      // 运行时先结束，历史适配器稍后才把图片合入。不要把刚显示的图片再次当作刷新恢复。
-      const finished = running ? thread.getState().messages.at(-1) : undefined
-      running = false
-      void import("@/lib/image-jobs").then(({ recoverImages }) => recoverImages(session, id, signal, async () => {
-        if (!ready()) return
-        const repo = await history.load()
-        if (ready() && repo.messages.length && aui.threadListItem.getState().remoteId === id) thread.import(repo)
-      }, finished)).catch(() => { if (!signal.aborted) historyErrors.dispatchEvent(new Event("error")) })
-    }
-    const stop = thread.subscribe(recover)
-    recover()
-    return () => { stop(); controller.abort() }
-  }, [aui, history, temporary, thread])
+  useCollected(thread, temporary)
   useEffect(() => {
     if (!history || temporary || !navigator.locks || !site.features.schedule) return
     const id = aui.threadListItem.getState().id
@@ -109,7 +83,7 @@ function useTaskQueue(model: ChatModelAdapter, adapters: LocalRuntimeOptions["ad
       const pending = memoryRun.current
       memoryRun.current = undefined
       const threadId = aui.threadListItem.getState().remoteId
-      if (!pending || !threadId || locked()) return
+      if (!pending || !threadId || locked() || !autoMemory()) return
       const { messages } = thread.getState()
       void import("@/features/memory/store").then(({ extract }) =>
         extract({ ...pending, threadId }, messages, controller.signal, locked))
@@ -120,7 +94,7 @@ function useTaskQueue(model: ChatModelAdapter, adapters: LocalRuntimeOptions["ad
   useEffect(() => thread.subscribe(() => {
     const { messages, isRunning } = thread.getState()
     const last = messages.at(-1)
-    setEnabled(thread.composer.getState().queue.length > 0 || isRunning && last?.role === "assistant" &&
+    setEnabled(thread.composer.getState().queue.length > 0 || isRunning && last?.role === "assistant" && !isCollecting(last.id) &&
       last.content.some(part => part.type === "data" && part.name === "task"))
   }), [thread])
   return runtime

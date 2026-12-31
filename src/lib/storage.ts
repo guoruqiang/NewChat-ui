@@ -9,6 +9,8 @@ import { quotedText } from "@/runtime/quoted-text"
 export const memoryChanges = new EventTarget()
 export const messageChanges = new EventTarget()
 export const historyErrors = new EventTarget()
+/** 回答已生成，但没能写进本机。后端还留着，腾出空间后可以重试。 */
+export const unsaved = () => historyErrors.dispatchEvent(new CustomEvent("error", { detail: "unsaved" }))
 const removals = new EventTarget()
 
 export function onHistoryRemoval(account: string, thread: string | undefined, cancel: () => void) {
@@ -36,7 +38,7 @@ async function write(key: string, value?: string) {
       // 先停止生成中的存档，再删除会话和未合并的存档，避免删除后又被写回。
       removals.dispatchEvent(new Event(key))
       await del(replyDraftKey(match[1], match[2]), chatStore)
-      await (await import("./image-jobs")).removeImageJobs(match[1], match[2])
+      await removeJobs(match[1], match[2])
     }
     if (match && (value === undefined || value.includes('"fileId":') || value.includes('"scanPages":'))) {
       const { writeMessages } = await import("./files")
@@ -53,6 +55,24 @@ async function write(key: string, value?: string) {
   // 清理失败只会留下一份被会话覆盖的旧存档，不影响本次写入。
   await settleReplyDraft(match[1], match[2], value).catch(() => {})
   if (value.includes('"job":')) await (await import("./image-jobs")).settleImages(match[1], match[2], value).catch(() => {})
+  if (settledReplies.size) await settleReplies(value).catch(() => {})
+}
+
+// 已完整读完的回答，键为消息编号。最终内容写进历史后逐个调用，删除待取记录和后端的副本。
+export const settledReplies = new Map<string, (() => Promise<void>)[]>()
+async function settleReplies(value: string) {
+  const { messages }: { messages: { message: ReplyDraftRecord["message"] }[] } = JSON.parse(value)
+  for (const { message } of messages) {
+    const list = settledReplies.get(message.id)
+    if (!list || message.metadata?.custom?.replyDraft) continue
+    settledReplies.delete(message.id)
+    await Promise.all(list.map(forget => forget()))
+  }
+}
+
+async function removeJobs(account: string, thread?: string) {
+  const [images, replies] = await Promise.all([import("./image-jobs"), import("./reply-jobs")])
+  await Promise.all([images.removeImageJobs(account, thread), replies.removeReplies(account, thread)])
 }
 
 export const storage: AsyncStorageLike = {
@@ -158,7 +178,7 @@ export async function clearChatStorage(accountId: string): Promise<void> {
   const { forgetDrafts } = await import("./files")
   const prefix = prefixFor(accountId)
   removals.dispatchEvent(new Event(prefix))
-  await (await import("./image-jobs")).removeImageJobs(accountId)
+  await removeJobs(accountId)
   // 同一事务内删除账号的整个键区间，避免枚举后又写入新的原件。
   await chatStore("readwrite", store => {
     store.delete(IDBKeyRange.bound(prefix, prefix + "\uffff"))

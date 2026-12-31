@@ -1,7 +1,8 @@
 import { setLanguage, useLanguage, useT, type Language } from "@/i18n"
-import { lazy, Suspense, useRef, useState } from "react"
+import { Suspense, useRef, useState } from "react"
+import { lazyPart } from "@/lib/lazy"
 import {
-  ClockIcon, BrainIcon, ChartColumnIcon, BotIcon, BoxesIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CircleUserRoundIcon,
+  ClockIcon, BrainIcon, ChartColumnIcon, BoxesIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CircleUserRoundIcon,
   DatabaseIcon, InfoIcon, MessageSquareIcon, SettingsIcon, XIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -16,7 +17,7 @@ import type { useBalance } from "@/features/account/use-balance"
 import { AssistantPicker } from "@/features/assistants/assistant-picker"
 import { ApiKeyForm } from "@/features/auth/api-key-dialog"
 import { OAuthKeyPicker } from "@/features/auth/oauth-key-picker"
-import { siteFeature, useFeature, useSendWhileRunning } from "@/lib/chat-options"
+import { siteFeature, useFeature, useMemoryMode, useSendWhileRunning } from "@/lib/chat-options"
 import { getSession } from "@/lib/api/session"
 import { setNotificationFailed, useNotificationFailed } from "@/features/attention/store"
 import type { Session } from "@/lib/types"
@@ -25,16 +26,16 @@ import { useChatHistory } from "@/runtime/use-chat-history"
 import { categories, type SettingsCategory, type SettingsRequest } from "./settings-context"
 import { setTheme, useThemePreference } from "./theme"
 
-const ModelManager = lazy(() => import("@/features/models/model-manager"))
-const DataSettings = lazy(() => import("./data-settings"))
-const StorageRow = lazy(() => import("./library").then(m => ({ default: m.StorageRow })))
-const Memories = lazy(() => import("@/features/memory/settings"))
-const Schedules = lazy(() => import("@/features/schedule/settings"))
-const Usage = lazy(() => import("@/features/usage/settings"))
-const AboutSettings = lazy(() => import("./about-settings"))
+const ModelManager = lazyPart(() => import("@/features/models/model-manager"))
+const DataSettings = lazyPart(() => import("./data-settings"))
+const StorageRow = lazyPart(() => import("./library").then(m => ({ default: m.StorageRow })))
+const Memories = lazyPart(() => import("@/features/memory/settings"))
+const Schedules = lazyPart(() => import("@/features/schedule/settings"))
+const Usage = lazyPart(() => import("@/features/usage/settings"))
+const AboutSettings = lazyPart(() => import("./about-settings"))
 
 const icons = {
-  general: SettingsIcon, account: CircleUserRoundIcon, models: BoxesIcon, chat: MessageSquareIcon, assistants: BotIcon,
+  general: SettingsIcon, account: CircleUserRoundIcon, models: BoxesIcon, chat: MessageSquareIcon,
   personalization: BrainIcon, usage: ChartColumnIcon, schedule: ClockIcon, data: DatabaseIcon, about: InfoIcon,
 }
 
@@ -98,11 +99,11 @@ function NotificationSetting() {
 
 function MemoryChoice() {
   const t = useT()
-  const [memory, setMemory] = useFeature("memory")
+  const [mode, setMode] = useMemoryMode()
   return <div>
-    <Choice label={t("记忆")} value={memory ? "on" : "off"}
-      choices={{ on: t("开启"), off: t("停用") }} onChange={value => setMemory(value === "on")} />
-    <p className="text-muted-foreground pb-3 text-sm">{t("开启后每轮会多调用一次模型，消耗额度。")}</p>
+    <Choice label={t("记忆")} value={mode} choices={{ on: t("开启"), manual: t("仅手动管理"), off: t("停用") }} onChange={setMode} />
+    <p className="text-muted-foreground pb-3 text-sm">{t(mode === "manual" ? "只使用下面保存的记忆，不会自动提取，也不多调用模型。" :
+      "开启后每轮会多调用一次模型，消耗额度。")}</p>
   </div>
 }
 
@@ -173,7 +174,6 @@ function GeneralSettings() {
           choices={{ on: t("开启"), off: t("停用") }} onChange={value => setStatusAsk(value === "on")} />
         <p className="text-muted-foreground pb-3 text-sm">{t("每次询问进度会额外调用一次模型，消耗额度。")}</p>
       </div>}
-      {siteFeature("memory") && <MemoryChoice />}
       {siteFeature("suggestions") && <div>
         <Choice label={t("追问建议")} value={suggestions ? "on" : "off"}
           choices={{ on: t("开启"), off: t("停用") }} onChange={value => setSuggestions(value === "on")} />
@@ -240,11 +240,12 @@ function KeySetting({ session, busy, onClose }: { session: Session; busy: boolea
 export default function SettingsDialog({ session, request, balance, onClose }: SettingsProps) {
   const t = useT()
   const history = useChatHistory(session.accountId)
-  const [category, setCategory] = useState(request.category)
-  const [visited, setVisited] = useState<SettingsCategory[]>([request.category])
+  const first = request.category === "assistants" ? "personalization" : request.category
+  const [category, setCategory] = useState<SettingsCategory>(first)
+  const [visited, setVisited] = useState<SettingsCategory[]>([first])
   const content = useRef<HTMLDivElement>(null)
   const popup = useRef<HTMLDivElement>(null)
-  const editingChat = category === "chat" || category === "assistants"
+  const editingChat = category === "chat" || category === "personalization"
   const [showList, setShowList] = useState(false)
   const [working, setWorking] = useState(false)
   const [clearing, setClearing] = useState(false)
@@ -255,6 +256,11 @@ export default function SettingsDialog({ session, request, balance, onClose }: S
     setCategory(next)
     setShowList(false)
   }
+
+  const memories = category === "personalization" && <div className="mt-5 border-t first:mt-0 first:border-t-0">
+    {siteFeature("memory") && <MemoryChoice />}
+    <Memories session={session} />
+  </div>
 
   if (clearing) return <HistoryConfirmation action="clear" accountId={session.accountId} onClose={onClose} />
 
@@ -307,16 +313,14 @@ export default function SettingsDialog({ session, request, balance, onClose }: S
               {visited.includes("models") && (
                 <div hidden={category !== "models"}><ModelManager key={session.keyId} session={session} /></div>
               )}
-              {(visited.includes("chat") || visited.includes("assistants")) && (
+              {request.memory && memories}
+              {(visited.includes("chat") || visited.includes("personalization")) && (
                 <div hidden={!editingChat}>
                   <AssistantPicker onClose={onClose}
                     section={category === "chat" ? "对话设置" : request.customPrompt ? "自定义提示词" : "选择助手"} />
                 </div>
               )}
-              {category === "personalization" && <>
-                {siteFeature("memory") && <MemoryChoice />}
-                <Memories session={session} />
-              </>}
+              {!request.memory && memories}
               {category === "schedule" && <Schedules />}
               {category === "usage" && <Usage session={session} />}
               {category === "data" && <StorageRow account={session.accountId} busy={working} onNavigate={onClose} />}

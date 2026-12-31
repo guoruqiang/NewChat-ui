@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**
 
-A web chat client for [New API](https://github.com/QuantumNous/new-api). Chats stay on the device. The browser contacts New API directly. Docker enables a same-origin image relay by default so you can retrieve images after a refresh or a network interruption. Static hosting also works.
+A web chat client for [New API](https://github.com/QuantumNous/new-api). Chats stay on the device. The Docker image includes a small Rust backend: switch chats, lock your phone or close the page after asking, and the reply is in place when you return. Unfinished tasks continue on their own. Static hosting also works.
 
 ![Desktop](docs/design/desktop.png)
 
@@ -14,6 +14,8 @@ A web chat client for [New API](https://github.com/QuantumNous/new-api). Chats s
 - **Code**: write new code, or attach files and review changes one by one. Run Python and JavaScript in the browser.
 - **Organize**: projects, library, pages, full-text search, pinning, memory, and temporary chats.
 - **Sign in**: OAuth, a New API chat preset, or an API key.
+- **Long chats**: near the model's limit, earlier messages are compacted automatically with OpenAI's own compaction. You can also type `/compact`. The original messages stay in place. This needs an OpenAI model on the Responses API.
+- **Close the page safely**: the backend finishes receiving the current turn. Come back within an hour and it is filled in, without sending the request again.
 - Works on mobile, in dark mode, in Simplified Chinese and English. Interrupted replies keep the text already received.
 
 You can also ask for images in regular chat. Supported channels can return PNG, JPEG, WebP, SVG or GIF. The browser sanitizes SVGs before saving them and uses the first frame of a GIF for edits. Availability, permissions and prices depend on the provider.
@@ -36,11 +38,13 @@ Requires Docker and Compose.
    docker compose up -d
    ```
 
-Serve the site over HTTPS in production and allow its origin in New API. See the [deployment guide](docs/DEPLOY.md) (Chinese) for OAuth, version pinning, static hosting, and rollback.
+Serve the site over HTTPS in production. See the [deployment guide](docs/DEPLOY.md) (Chinese) for the reverse proxy, OAuth, version pinning, and static hosting.
+
+To upgrade from v0.4.0, run step 3 again. Your existing `docker-compose.yml` and `.env` keep working. Add the data volume from the new Compose file so that replies still waiting to be collected survive when the container is recreated.
 
 The site name defaults to NewChat-ui. Set `CHAT_SITE_NAME` to change it, then run `docker compose up -d` again.
 
-If your New API base is a same-origin path, set `RELAY_UPSTREAM` to the New API root URL reachable from the container. Without it, images go directly to New API. Users can turn off image previews under **Settings → General**. Set `CHAT_IMAGE_PREVIEW=false` to disable previews site-wide, independently of the relay.
+If `CHAT_API_BASE` is blank or a same-origin path, set `API_UPSTREAM` to the New API root URL reachable from the container. Without it, the browser contacts New API directly and replies cannot be collected after the page closes. Users can turn off image previews under **Settings → General**. Set `CHAT_IMAGE_PREVIEW=false` to disable them site-wide.
 
 > `CHAT_*` settings are visible to the browser. Never put an API key in `.env`.
 
@@ -63,10 +67,10 @@ Use `npm run typecheck` to check types, `npm run build` to build into `dist/`, a
 ## Data and privacy
 
 - API keys and conversations are stored in the user's browser. Export a backup in **Settings → Data** before changing devices.
-- For image generation and edits, the relay forwards the API key, prompt and reference images to the configured New API instance. It keeps the result in memory until the browser confirms receipt or for one hour after generation, whichever comes first. It writes no request data to disk or logs. Set `CHAT_IMAGE_RELAY=false` to disable it.
+- With Docker, prompts, context and the API key pass through this site's backend to your New API instance. The backend does not store or log the key or the prompt. Replies are encrypted, deleted as soon as the browser has saved them, and kept for one hour at most. Temporary chats are forwarded without being stored.
 - Prompts and attachments are sent to your New API instance and its providers. Their retention policies apply.
 - Higher effort levels, subagents, deep research and Create image can make multiple calls. Create image allows up to 8 results and 12 image requests per question, with up to 3 requests at once. Vision models also receive thumbnails, which may incur input charges.
-- The relay only recovers images that were already submitted. After a refresh or relaunch, the app returns to the chat with an image still pending. Open locked or archived chats yourself. Temporary chats do not survive a refresh. A server restart, expiration or loss of local records can prevent recovery.
+- While the page is closed, the backend finishes only the current turn, not the remaining steps of a task. After a relaunch, the app returns to the chat with a pending reply. Open locked or archived chats yourself. Replies cannot be collected in temporary chats, after one hour, with a different key, or once browser data is cleared.
 
 ## Acknowledgements
 

@@ -1,4 +1,5 @@
 "use client"
+import { lazyPart } from "@/lib/lazy"
 
 import { readBranch } from "@/features/export/use-export-markdown"
 import { PageContext } from "@/features/pages/context"
@@ -25,7 +26,7 @@ import { composerResets, useBeginThreadSwitch } from "./thread-switch"
 import { getAccountId, getSession } from "@/lib/api/session"
 import { useProjects, type Project } from "@/lib/projects"
 import { useAttention } from "@/features/attention/store"
-import { useFeature, useTools } from "@/lib/chat-options"
+import { useFeature } from "@/lib/chat-options"
 import {
   AuiIf,
   ThreadListItemMorePrimitive,
@@ -44,7 +45,7 @@ import {
   TrashIcon,
 } from "lucide-react"
 import {
-  forwardRef, lazy, Suspense, useContext,
+  forwardRef, Suspense, useContext,
   Fragment,
   useEffect,
   useMemo,
@@ -55,10 +56,10 @@ import {
   type FC,
 } from "react"
 
-const ScheduleDialog = lazy(() => import("@/features/schedule/settings").then(m => ({ default: m.ScheduleDialog })))
-const ProjectDialog = lazy(() => import("@/components/layout/project-dialog"))
-const MoveThread = lazy(() => import("@/components/layout/project-dialog").then(m => ({ default: m.MoveThread })))
-const Library = lazy(() => import("@/components/layout/library"))
+const ScheduleDialog = lazyPart(() => import("@/features/schedule/settings").then(m => ({ default: m.ScheduleDialog })))
+const ProjectDialog = lazyPart(() => import("@/components/layout/project-dialog"))
+const MoveThread = lazyPart(() => import("@/components/layout/project-dialog").then(m => ({ default: m.MoveThread })))
+const Library = lazyPart(() => import("@/components/layout/library"))
 
 export const ThreadList: FC<{ onNavigate?(): void; onSearchContent?(): void }> = ({ onNavigate, onSearchContent }) => {
   const t = useT()
@@ -310,8 +311,7 @@ export function ThreadListActions({ collapsed = false, onNavigate }: { collapsed
   const { projects, current, error } = useProjects()
   const [editing, edit] = useState<Project | "new">()
   const pages = useContext(PageContext)
-  const [panel, setPanel] = useState<"资料库" | "工具">()
-  const { choose, enabled } = useTools()
+  const [panel, setPanel] = useState<"资料库" | "图像" | "工具">()
   const signedIn = !!getAccountId()
   function openProject(id: string) {
     const { newThreadId, mainThreadId } = aui.threads.getState()
@@ -333,11 +333,10 @@ export function ThreadListActions({ collapsed = false, onNavigate }: { collapsed
       <Button
         variant="ghost"
         type="button"
-        disabled={!signedIn || !enabled.image_generation}
-        onClick={() => { pages?.close(); choose("image_generation") }}
-        data-close-drawer
+        disabled={!signedIn}
+        onClick={() => setPanel("图像")}
         aria-label={t("图像")}
-        title={enabled.image_generation ? t("创建图像") : t("当前模型未启用图像生成")}
+        title={t("图像")}
         className={cn(
           "h-8 justify-start rounded-md text-sm font-normal disabled:pointer-events-auto disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent",
           row,

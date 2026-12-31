@@ -1,0 +1,58 @@
+{
+  "text": {
+    "CHAT_SITE_NAME": "siteName",
+    "CHAT_API_BASE": "apiBase",
+    "CHAT_LOGIN_URL": "loginUrl",
+    "CHAT_LOGIN_LABEL": "loginLabel",
+    "CHAT_OAUTH_BASE": "oauthBase",
+    "CHAT_OAUTH_CLIENT_ID": "oauthClientId",
+    "CHAT_CONSOLE_URL": "consoleUrl",
+    "CHAT_APP_URL": "appUrl",
+    "CHAT_DEFAULT_MODEL": "defaultModel",
+    "CHAT_QUOTA_DISPLAY_TYPE": "quotaDisplayType",
+    "CHAT_SVG_MODEL": "svgModel",
+    "CHAT_IMAGE_MODEL": "imageModel"
+  },
+  "number": {
+    "CHAT_MAX_FILE_MB": "maxFileMB",
+    "CHAT_MAX_QUESTION_MB": "maxQuestionMB",
+    "CHAT_MAX_STORAGE_MB": "maxStorageMB",
+    "CHAT_QUOTA_PER_UNIT": "quotaPerUnit",
+    "CHAT_USD_EXCHANGE_RATE": "usdExchangeRate",
+    "CHAT_MAX_PDF_MB": "maxPdfMB",
+    "CHAT_MAX_PDF_PAGES": "maxPdfPages",
+    "CHAT_MAX_SCAN_PAGES": "maxScanPages",
+    "CHAT_MAX_DOCUMENT_CHARS": "maxDocumentChars"
+  },
+  "flag": {
+    "CHAT_OAUTH_ENABLED": "oauthEnabled",
+    "CHAT_OAUTH_ON_PRESET": "oauthOnPreset",
+    "CHAT_KEY_LOGIN": "keyLogin",
+    "CHAT_ALLOW_API_BASE_EDIT": "allowApiBaseEdit"
+  },
+  "feature": {
+    "CHAT_DICTATION": "dictation",
+    "CHAT_VOICE_MODE": "voiceMode",
+    "CHAT_READ_ALOUD": "readAloud",
+    "CHAT_PAGES": "pages",
+    "CHAT_SCHEDULE": "schedule",
+    "CHAT_RUN_CODE": "runCode",
+    "CHAT_WIDGETS": "widgets",
+    "CHAT_IMAGE_PREVIEW": "imagePreview",
+    "CHAT_AUTO_OPEN": "autoOpen",
+    "CHAT_SUMMARY": "summary",
+    "CHAT_STATUS_ASK": "statusAsk",
+    "CHAT_MEMORY": "memory",
+    "CHAT_SUGGESTIONS": "suggestions",
+    "CHAT_NOTIFY": "notify",
+    "CHAT_UNIFIED": "unified",
+    "CHAT_WORK_MODE": "work",
+    "CHAT_CODE_MODE": "code",
+    "CHAT_AGENTS": "agents",
+    "CHAT_OFFICE_EXPORT": "office"
+  },
+  "list": {
+    "CHAT_VISION_MODELS": "visionModels",
+    "CHAT_PDF_MODELS": "pdfModels"
+  }
+}

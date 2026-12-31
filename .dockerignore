@@ -11,11 +11,12 @@
 !public/**
 !scripts/dev-config.ts
 !scripts/public-config.ts
-!scripts/public-env.ts
 !scripts/verify-build.ts
-!deploy/serve-config.mjs
-!deploy/start.mjs
-!scripts/image-relay.ts
+!scripts/precompress.mjs
+!server/
+!server/**
+server/target
+server/tests
 **/.env
 **/.env.*
 **/config.yml

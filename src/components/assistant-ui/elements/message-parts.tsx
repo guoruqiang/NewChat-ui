@@ -1,7 +1,8 @@
 import { activity } from "@/i18n/notices"
 import { countLabel, useT } from "@/i18n"
 import { MessagePrimitive, TextMessagePartProvider, useAuiState } from "@assistant-ui/react"
-import { lazy, Suspense, useSyncExternalStore } from "react"
+import { Suspense, useSyncExternalStore } from "react"
+import { lazyPart } from "@/lib/lazy"
 import { imagePreviews, previewNotice, subscribePreviews } from "@/lib/api/image-preview"
 import { sourceLink } from "@/lib/api/search"
 import { getSession } from "@/lib/api/session"
@@ -9,8 +10,8 @@ import { visibleText } from "./citations"
 import { MarkdownText } from "./deferred-markdown"
 import { ReasoningContent, ReasoningRoot, ReasoningText, ReasoningTrigger } from "./reasoning.aui"
 
-const TaskActivity = lazy(() => import("./task-activity"))
-const GeneratedImage = lazy(() => import("./generated-image"))
+const TaskActivity = lazyPart(() => import("./task-activity"))
+const GeneratedImage = lazyPart(() => import("./generated-image"))
 const legacySearch = "正在搜索："
 
 // 历史消息里的来源在正文后面。按用途读取，避免依赖来源和思考块是否相邻。
@@ -80,6 +81,16 @@ export function ImagePreviews() {
   </div>
 }
 
+function Compacting() {
+  const t = useT()
+  const status = useAuiState(s => s.message.status)
+  const stopped = status?.type === "incomplete" && status.reason === "cancelled"
+  if (status?.type !== "running" && !stopped) return null
+  return <p role="status" className="text-muted-foreground mt-1 text-sm">
+    {t(stopped ? "已停止压缩，对话没有改变。" : "正在压缩此前的对话…")}
+  </p>
+}
+
 export function AssistantParts() {
   const complete = useAuiState(s => s.message.status?.type === "complete")
   const t = useT()
@@ -105,6 +116,7 @@ export function AssistantParts() {
           if (part.type === "image") return <Suspense><GeneratedImage image={part.image} /></Suspense>
           if (part.type === "data" && part.name === "drawing" && part.status.type === "running")
             return <p role="status" className="text-muted-foreground mt-1 text-sm">{t("正在生成图像")}</p>
+          if (part.type === "data" && part.name === "compacting") return <Compacting />
           if (part.type !== "data" || part.name !== "activity" || typeof part.data !== "string") return null
           if (part.data === previewNotice) return <Suspense><GeneratedImage /></Suspense>
           if (part.data.startsWith(legacySearch) || part.data === "正在生成图像" && part.status.type !== "running") return null

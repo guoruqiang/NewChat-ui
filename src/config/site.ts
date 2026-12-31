@@ -87,6 +87,7 @@ export function parseSite(data: unknown, origin: string) {
     return value === true
   }
   const allowApiBaseEdit = flag("allowApiBaseEdit")
+  const keyLogin = flag("keyLogin")
   const login = text("loginUrl")
   const loginUrl = login ? endpoint(login, origin) : apiBase
   const oauthEnabled = flag("oauthEnabled")
@@ -122,6 +123,7 @@ export function parseSite(data: unknown, origin: string) {
     customLoginLabel: !!text("loginLabel"),
     apiBase,
     allowApiBaseEdit,
+    keyLogin,
     cleanupLegacyWorker: config.cleanupLegacyWorker === true,
     loginUrl,
     oauth,
@@ -139,7 +141,8 @@ export function parseSite(data: unknown, origin: string) {
     quotaPerUnit: positive("quotaPerUnit", 500_000),
     quotaDisplayType: currency,
     usdExchangeRate: positive("usdExchangeRate", 1),
-    imageRelay: config.imageRelay === true,
+    // 由本站后端在运行时写入，静态站点没有这一项。
+    backend: flag("backend"),
     svgModel: text("svgModel"),
     imageModel: text("imageModel") || "gpt-image-2.6-flare",
     pdfModels: new Set<string>(pdfModels.map(id => id.trim())),

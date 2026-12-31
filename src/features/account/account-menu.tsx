@@ -1,5 +1,6 @@
 import { useT } from "@/i18n"
-import { lazy, Suspense, useRef, useState, type ReactNode } from "react"
+import { Suspense, useRef, useState, type ReactNode } from "react"
+import { lazyPart } from "@/lib/lazy"
 import {
   BookOpenIcon, CircleUserRoundIcon, KeyboardIcon, LifeBuoyIcon, LogOutIcon,
   SettingsIcon, SmileIcon, WalletIcon,
@@ -21,8 +22,8 @@ import { BalanceItem, BalanceSummary } from "./balance"
 
 type Panel = "个人资料" | "使用指南" | "键盘快捷键" | "退出登录"
 
-const HistoryConfirmation = lazy(() => import("./history-confirmation"))
-const AccountDetails = lazy(() => import("./account-details"))
+const HistoryConfirmation = lazyPart(() => import("./history-confirmation"))
+const AccountDetails = lazyPart(() => import("./account-details"))
 
 function AccountIdentity({ username, summary, collapsed, compact }: {
   username?: string
@@ -106,7 +107,7 @@ function SignedInMenu({ session, collapsed }: { session: Session; collapsed: boo
           </DropdownMenuSub>
           <DropdownMenuSeparator className="mx-2 my-2" />
           <DropdownMenuGroup>
-            <DropdownMenuItem onClick={() => settings.open({ category: "assistants", finalFocus: trigger })}>
+            <DropdownMenuItem onClick={() => settings.open({ category: "personalization", finalFocus: trigger })}>
               <SmileIcon />{t("个性化")}
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => setPanel("个人资料")}>

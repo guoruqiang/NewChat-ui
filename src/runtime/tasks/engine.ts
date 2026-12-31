@@ -1,8 +1,6 @@
 import { imageTools, picturePart } from "@/lib/image-data"
 import type { ChatModelRunResult, ThreadAssistantMessagePart } from "@assistant-ui/react"
-import { loadArtifact } from "@/features/artifacts/store"
-import { versionOf } from "@/features/artifacts/types"
-import { ApiError, type ChatDelta } from "@/lib/types"
+import { ApiError, type ChatDelta, type ChatRequest } from "@/lib/types"
 import { apiClient } from "@/lib/api/client"
 import { getSession } from "@/lib/api/session"
 import { authStore } from "@/features/auth/auth-store"
@@ -14,17 +12,24 @@ import { agentTools, delegation, taskCallPart } from "./agent-tools"
 import { Scheduler } from "./scheduler"
 import { Checkpoint } from "./checkpoint"
 import { isFileTool, TaskFiles } from "./files"
-import { holdTask, recoveryPrompt, restoreState, scopeError, scopeOf } from "./recovery"
+import { compactPrompt, holdTask, recoveryPrompt, restoreState, scopeError, scopeOf } from "./recovery"
 import { register } from "./active"
 import { runCode, executeCode } from "./run-code"
 import { askUser, Interaction, questionScopes } from "./interaction"
 import { Driver } from "./driver"
-import { applyPlan, chartPrompt, citedReport, delegationRule, imagePrompt, invalid, researchPrompt, updatePlan, workPrompt } from "./plan"
+import { checkResult } from "./finish"
+import { applyPlan, chartPrompt, delegationRule, imagePrompt, invalid, researchPrompt, updatePlan, workPrompt } from "./plan"
 import {
   budgetError, clean, finishState, initialState, limits, publicError, publicSource,
   type Phase, type TaskEvent, type TaskInput, type TaskState,
 } from "./state"
 import { anySignal } from "@/lib/compat"
+import { compactionItem } from "@/lib/api/compaction"
+import { compactInput, wireSize } from "../compact"
+import { keepQuestions, keptLimit } from "../context"
+
+// 到达时限时，正在生成的一轮留在后端，之后照常取回，由用户决定是否继续。
+const timeUp = () => Object.assign(budgetError(), { detach: true })
 
 export class Task {
   readonly input: TaskInput
@@ -37,19 +42,33 @@ export class Task {
   private readonly changed: () => void
   private readonly extra: ThreadAssistantMessagePart[] = []
   private answer = ""
+  checkpoint?: Checkpoint
 
   constructor(input: TaskInput, changed: () => void) {
     this.input = input
     this.agents = input.preset !== "image" && !input.revision && featureEnabled("agents")
     this.state = input.recovery ? restoreState(initialState(input), input.recovery) : initialState(input)
     if (input.recovery) this.extra.push(...input.recovery.content.filter(p => p.type === "image" || p.type === "source"))
+    if (input.notice) this.extra.push({ type: "data", name: "activity", data: input.notice })
     this.changed = changed
     this.signal = anySignal([input.request.signal, this.controller.signal])
     this.scheduler = new Scheduler(input, this.state, {
+      reply: () => this.reply(),
       signal: this.signal, check: () => this.check(), changed, allowed: name => this.interaction.allowed(name),
       fatal: error => this.controller.abort(error),
     })
     this.interaction = new Interaction(input, this.state, this.scheduler, this.signal, changed)
+  }
+
+  private reply(): ChatRequest["reply"] {
+    const { messageId, parentId } = this.state
+    return this.input.temporary ? undefined : {
+      messageId, parentId, prepare: async () => { await this.checkpoint?.settle() },
+      accepted: () => {
+        this.checkpoint?.relax()
+        this.input.request.reply?.accepted?.()
+      },
+    }
   }
 
   warnStorage() {
@@ -66,7 +85,7 @@ export class Task {
     await this.interaction.ready()
     this.signal.throwIfAborted()
     if (getSession() !== this.input.session) throw new DOMException("会话已切换", "AbortError")
-    if (Date.now() - this.state.started >= limits.taskMs) throw budgetError()
+    if (Date.now() - this.state.started >= limits.taskMs) throw timeUp()
   }
 
   event(event: Omit<TaskEvent, "at">) {
@@ -86,7 +105,10 @@ export class Task {
       const link = publicSource(delta.source, session)
       if (link) this.extra.push({ type: "source", sourceType: "url", id: link.url, ...link })
     }
-    if (delta.image) this.extra.push(picturePart(delta.image, delta.imageMeta))
+    if (delta.image) {
+      this.extra.push(picturePart(delta.image, delta.imageMeta))
+      this.checkpoint?.hurry()
+    }
     if (delta.previewUrl) {
       rememberPreview(session, threadId, messageId, delta.previewUrl)
       this.extra.push({ type: "data", name: "activity", data: previewNotice })
@@ -100,7 +122,7 @@ export class Task {
       ...this.state.calls.map(call => taskCallPart(call, this.state.agents)), ...this.extra,
     ]
     if (this.answer) content.push({ type: "text", text: clean(this.answer, this.input.session) })
-    const metadata = { custom: { mode: this.state.mode, preset: this.state.preset, imageTarget: this.state.targetId, imageModel: this.state.imageModel, imageOptions: this.state.imageOptions, effort: this.state.effort } }
+    const metadata = { custom: { mode: this.state.mode, preset: this.state.preset, imageTarget: this.state.targetId, imageModel: this.state.imageModel, imageOptions: this.state.imageOptions, effort: this.state.effort, compact: this.input.compact } }
     return this.state.phase === "cancelled"
       ? { content, metadata, status: { type: "incomplete", reason: "cancelled" } } : { content, metadata }
   }
@@ -111,7 +133,7 @@ export class Task {
     const unsubscribe = authStore.subscribe(() => {
       if (getSession() !== session) this.controller.abort(Object.assign(new DOMException("会话已切换", "AbortError"), { detach: true }))
     })
-    const deadline = setTimeout(() => this.controller.abort(budgetError()), limits.taskMs)
+    const deadline = setTimeout(() => this.controller.abort(timeUp()), limits.taskMs)
     const options = {
       ...request, signal: this.signal, enabledTools: state.enabled,
       imageBudget: state.imageBudget,
@@ -123,7 +145,7 @@ export class Task {
         if (result) (call.images ??= {})[result.index] = result.id
         this.changed()
       },
-      imageReply: this.input.temporary ? undefined : { messageId: state.messageId, parentId: state.parentId },
+      reply: this.reply(),
       effort: state.effort, requiredTools: this.input.recovery ? [] : request.requiredTools,
     }
     const files = new TaskFiles(this.input, state)
@@ -143,6 +165,9 @@ export class Task {
       state.calls.some(c => c.name === "web_run" && c.phase === "completed") || state.agents.some(a => a.sources.length)
     let restricted: ReadonlySet<string> | undefined
     let retained: object[] | undefined
+    // 与 request.messages 逐条对应。裁剪和压缩会改变消息位置，按首轮的原对象辨认。
+    let original: object[] | undefined
+    let compactable = true
     const agents = this.agents ? agentTools : []
     const driver = new Driver(state, session, options, {
       get declarations() {
@@ -163,6 +188,7 @@ export class Task {
         this.event({ kind, callId: call.id, stepId: call.stepId })
       },
       openRound: (wire, priorScope) => {
+        original ??= wire.slice(1, request.messages.length + 1)
         // store:false 会逐轮重发历史。当范围缩到附件时，舍弃可能含项目原文的回放和旧工具结果。
         // 对两种协议都保留其已编码的本轮问题、用户助手设置、最近限制和确实完成的调用编号。
         // 撤销后可按原范围重新读取资料。再次限定时重新清理此后读入的内容。
@@ -177,10 +203,10 @@ export class Task {
         if (narrowed && (externalSources() || state.calls.some(c => c.name === "run_code"))) {
           // 第一次裁剪后消息位置已改变。再次限定时仍保留原先的设置与本轮问题。
           if (!retained) {
-            const current = wire[request.messages.length]
+            const current = original.at(-1)
             if (!current || request.messages.at(-1)?.role !== "user") throw new ApiError("server", scopeError)
             retained = request.messages.flatMap((m, i) =>
-              m.role === "system" && !(i === 0 && m.content === project?.instructions) ? [wire[i + 1]] : [])
+              m.role === "system" && !(i === 0 && m.content === project?.instructions) ? [original![i]] : [])
             retained.push(current)
           }
           const constraints = state.events.filter(e => e.kind === "supplement" || e.kind === "lift" || e.kind === "answer").map(e => e.text)
@@ -196,6 +222,29 @@ export class Task {
         if (this.answer) this.event({ kind: "note", text: clean(this.answer, session) })
         this.answer = ""
         this.event({ kind: "request" })
+      },
+      // 多轮工具结果会越积越多。设置、项目资料和用户的提问保留原文，其余换成官方压缩的结果。
+      compact: async wire => {
+        const limit = this.input.contextLimit
+        if (!limit || !compactable || wireSize(wire) <= limit) return
+        const files = project && !project.review && project.files.length ? request.messages.findIndex(m => m.role !== "system") : -1
+        const fixed = wire.filter((item, i) => !i || "role" in item && item.role === "system" || files >= 0 && item === original?.[files])
+        const question = original?.at(-1)
+        const asked = wire.filter(item => original?.includes(item) && item !== question && !fixed.includes(item))
+        const kept = [...fixed, ...keepQuestions(asked, keptLimit(limit)), ...question && wire.includes(question) ? [question] : []]
+        if (wireSize(wire) - wireSize(kept) < limit / 4) return
+        const before = wire.slice(1)
+        try {
+          // 加密推理只有当时的上游能读，不随压缩请求发送。
+          const result = await compactInput({ model: state.model, signal: this.signal, threadId: this.input.temporary ? undefined : state.threadId },
+            [], wire.filter(item => !("type" in item && item.type === "reasoning")))
+          wire.splice(0, wire.length, ...kept, compactionItem(result, kept.slice(1), () => before), { role: "user", content: compactPrompt(state, restricted) })
+          this.event({ kind: "note", text: "历史较长，已压缩较早的步骤。" })
+        } catch (error) {
+          if (this.signal.aborted || error instanceof ApiError && error.kind === "auth") throw error
+          compactable = false
+          this.event({ kind: "note", text: "压缩没有成功，已按原文继续。" + publicError(error, session) })
+        }
       },
       review: async () => {
         await this.check()
@@ -243,32 +292,18 @@ export class Task {
       }
       driver.signal.throwIfAborted()
       await this.check()
-      if (state.preset === "research") {
-        const report = state.artifacts?.findLast(file => file.kind === "markdown")
-        if (!report) throw new ApiError("server", "深度研究未生成 Markdown 报告。")
-        if (!state.steps.length) throw new ApiError("server", "深度研究缺少章节计划。")
-        const sources = new Set(this.extra.flatMap(p => p.type === "source" && p.sourceType === "url" ? [p.url] : []))
-        for (const agent of state.agents) if (agent.phase === "completed")
-          for (const source of agent.sources) sources.add(source.url)
-        if (!sources.size) throw new ApiError("server", "深度研究未取得可核实的检索来源。")
-        const version = versionOf(await loadArtifact(state, report.id), report.version)
-        await this.check()
-        if (!citedReport(version.text, sources)) throw new ApiError("server", "研究报告缺少与检索来源对应的编号引用。")
-      }
-      if (state.partial && !state.artifacts?.length) throw new ApiError("server", "本次修改未生成新版本。")
-      if (!this.answer.trim() && !this.extra.some(part => part.type === "image")) {
-        throw new ApiError("server", "模型未返回可显示的内容，请重试。")
-      }
-      if (state.steps.some(s => s.phase !== "completed") ||
-          state.preset === "research" && state.calls.findLast(c => c.name === updatePlan.name)?.phase === "failed" ||
-          state.calls.findLast(c => c.name === "write_file" || c.name === "propose_change")?.phase === "failed") phase = "failed"
+      phase = await checkResult(state, this.answer, this.extra)
+      await this.check()
     } catch (cause) {
       const error = cause instanceof ApiError && cause.status === 401 ? cause :
         driver.signal.aborted ? driver.signal.reason : cause
-      if (driver.signal.aborted && !(error instanceof ApiError) || isAbortError(error)) phase = getSession() === session ? "cancelled" : "interrupted"
+      if (driver.signal.aborted && !(error instanceof ApiError) || isAbortError(error)) {
+        // 离开页面或换号不是用户停止，回来后还要接着做。
+        phase = getSession() === session && !driver.signal.reason?.detach ? "cancelled" : "interrupted"
+      }
       else {
         phase = error instanceof TypeError || error instanceof ApiError &&
-          (error.kind === "network" || error instanceof IncompleteResponse) ? "interrupted" : "failed"
+          (error.kind === "network" || error instanceof IncompleteResponse || "detach" in error) ? "interrupted" : "failed"
         failure = error
       }
     } finally {
@@ -306,7 +341,7 @@ export async function* runTask(input: TaskInput): AsyncGenerator<ChatModelRunRes
   })
   const release = input.recovery?.release ?? (input.temporary ? () => {} : await holdTask(task.state.id))
   const unregister = register(task)
-  if (input.persistent && !input.temporary) checkpoint = new Checkpoint(task)
+  if (input.persistent && !input.temporary) checkpoint = task.checkpoint = new Checkpoint(task)
   const pending = task.run().catch(reason => { error = reason }).finally(async () => {
     await checkpoint?.finish()
     done = true

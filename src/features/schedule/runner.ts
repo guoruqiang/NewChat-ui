@@ -114,27 +114,53 @@ export function useScheduleRunner(account: string, threads: ThreadListRuntime) {
       return current?.accountId === account && ownsSavedKey(current)
     }
     if (!enabled || !navigator.locks || !active()) return
+    let checked = Date.now()
     const tick = () => {
+      checked = Date.now()
       if (preference(key(account))) void checkDue(account, threads, false).catch(failed)
     }
     // 首个标签独占至关闭，其他标签排队接手，不把已到期或正在顺延的检查算作错过。
     const name = "schedule-open:" + account
     const controller = new AbortController()
     const life = new Promise<void>(done => controller.signal.onabort = () => done())
-    let timer: number | undefined
+    // 只有一个标签计时。后台标签可能被系统冻结，所以切到前台的标签直接接管，被接管的排队等它关闭。
+    let attempt: AbortController | undefined
+    let leading = false
+    const lead = (steal: boolean) => {
+      attempt?.abort()
+      if (controller.signal.aborted) return
+      const current = attempt = new AbortController()
+      const { signal } = current
+      void navigator.locks.request(name + ":timer", steal ? { steal } : { signal }, () => new Promise<void>(done => {
+        if (signal.aborted) return done()
+        leading = true
+        const timer = window.setInterval(tick, 60_000)
+        signal.addEventListener("abort", () => { leading = false; window.clearInterval(timer); done() })
+        // 接手时离本页上次检查已满一分钟就立即检查。刚打开的标签先等一分钟，不打断用户操作。
+        if (Date.now() - checked >= 60_000) tick()
+      })).catch(error => {
+        if (signal.aborted) return
+        current.abort()
+        // 只有被其他标签接管时才重新排队。页面关闭时请求会立刻报错，再重试就是死循环，Safari 会卡住整个标签页。
+        if (error.name === "AbortError") lead(false)
+      })
+    }
+    const front = () => { if (attempt && !leading && document.visibilityState === "visible") lead(true) }
+    document.addEventListener("visibilitychange", front)
     // 串行完成首次计数再开表。第一页写入失败并释放存活锁后，第二页必须自己计数。
     void navigator.locks.request(name + ":start", {}, () => new Promise<void>((ready, reject) => {
       void navigator.locks.request(name, { ifAvailable: true }, async lock => {
         if (lock && !controller.signal.aborted) await checkDue(account, threads, true)
         ready()
         if (controller.signal.aborted) return
-        timer = window.setInterval(tick, 60_000)
+        lead(document.visibilityState === "visible")
         return lock ? life : navigator.locks.request(name, () => life)
       }).catch(reject)
     })).catch(failed)
     const close = () => {
       controller.abort()
-      window.clearInterval(timer)
+      attempt?.abort()
+      document.removeEventListener("visibilitychange", front)
       window.removeEventListener("storage", changed)
     }
     const changed = () => { if (!active()) close() }

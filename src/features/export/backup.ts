@@ -39,9 +39,10 @@ function parts(value: unknown, role: string) {
         title: typeof part.title === "string" ? part.title : url.host }
     }
     // 已停止时残留的进度标记按旧备份结构导出。
-    if (part.type === "data" && role === "assistant" && (part.name === "drawing" || part.name === "searching")) {
+    if (part.type === "data" && role === "assistant" && (part.name === "drawing" || part.name === "searching" || part.name === "compacting")) {
       check(typeof part.data === "string")
-      return { type: part.type, name: "activity", data: part.name === "drawing" ? "正在生成图像" : "正在搜索：" + part.data }
+      return { type: part.type, name: "activity", data: part.name === "drawing" ? "正在生成图像" :
+        part.name === "compacting" ? "已停止压缩，对话没有改变。" : "正在搜索：" + part.data }
     }
     if (part.type === "data" && part.name === "activity" && role === "assistant") {
       check(typeof part.data === "string")

@@ -1,4 +1,5 @@
-import { lazy, Suspense, useId, useLayoutEffect, useRef, useState } from "react"
+import { Suspense, useId, useLayoutEffect, useRef, useState } from "react"
+import { lazyPart } from "@/lib/lazy"
 import { getFileDataURL } from "@assistant-ui/core/internal"
 import { GripVerticalIcon, MoreHorizontalIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -18,7 +19,7 @@ import { blockLabels, emptyBlock } from "./blocks"
 import { rewrite } from "./rewrite"
 import { validPageImage, type Block } from "./store"
 
-const Code = lazy(() => import("@/components/assistant-ui/elements/shiki-highlighter").then(m => ({ default: m.SyntaxHighlighter })))
+const Code = lazyPart(() => import("@/components/assistant-ui/elements/shiki-highlighter").then(m => ({ default: m.SyntaxHighlighter })))
 const types = Object.keys(blockLabels) as Block["type"][]
 type Selected = { id: string; text: string; range: Revision; replace(text: string): void }
 
@@ -71,7 +72,7 @@ export default function Editor({ blocks, update }: { blocks: Block[]; update(nex
     work(true)
     fail("")
     try {
-      const text = await rewrite({ session, model: model.id, chat: model.protocol === "chat" },
+      const text = await rewrite({ session, model: model.id },
         selected.text, selected.range, instruction, controller.signal)
       if (controller.signal.aborted) return
       if (session !== getSession() || current.current !== blocks) return fail(t("页面已更改，请重新操作。"))
