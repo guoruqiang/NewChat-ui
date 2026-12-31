@@ -22,7 +22,7 @@ import { apiError, emptyResultError, isAbortError, isCallFailure, readJson, serv
 import { ApiError, type ChatRequest, type Session, type TaskMode } from "@/lib/types"
 import { rememberPreview } from "@/lib/api/image-preview"
 import type { TaskState } from "./tasks/state"
-import { compactPlan, contextEstimate, contextHistory, contextSettings, latestCompact, reviewPrompt, takeContext, type Compact } from "./context"
+import { compactPlan, compactReader, contextEstimate, contextHistory, contextSettings, keptLimit, latestCompact, reviewPrompt, takeContext, type Compact } from "./context"
 import { ReplyContent } from "./reply-content"
 import { ReplyDraft } from "./reply-draft"
 
@@ -41,7 +41,7 @@ function recentText(messages: readonly ThreadMessage[], count = messages.length)
   return input
 }
 
-const compactedNotice = "已压缩此前的对话，之后的回答以摘要为准。"
+const compactedNotice = "已压缩此前的对话。"
 
 export function modelForRun({ runConfig, context }: Pick<Parameters<ChatModelAdapter["run"]>[0], "runConfig" | "context">) {
   return runConfig.custom?.scheduled && typeof runConfig.custom.model === "string"
@@ -78,19 +78,20 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
     try {
       if (!model) throw new ApiError("model", "请先选择可用模型。")
       if (snapshot && snapshot.model !== model) throw new ApiError("model", "模型已切换，请确认后重试。")
-      let compact = latestCompact(messages, runConfig.custom?.compact)
+      const reader = compactReader(session, selected ?? undefined)
+      let compact = latestCompact(messages, reader, runConfig.custom?.compact)
       async function compress(until: string, task?: TaskMode): Promise<Compact> {
-        if (!session || !model) throw new ApiError("auth", "请先登录。")
-        const { summarize } = await import("./compact")
+        if (!reader) throw new ApiError("server", "只有使用 Responses 接口的 OpenAI 模型支持压缩。")
+        const { compactHistory } = await import("./compact")
         const older = messages.slice(0, messages.findIndex(m => m.id === until) + 1)
-        return { until, text: await summarize({ session, model, protocol: enabled.protocol, threadId: threadId || undefined, signal: abortSignal },
-          contextHistory(older, { contextCount: settings.contextCount }, undefined, task, [], compact)) }
+        return { ...reader, until, kept: keptLimit(contextLimit), ...await compactHistory({ model: reader.model, threadId: threadId || undefined, signal: abortSignal },
+          contextHistory(older, { contextCount: settings.contextCount }, undefined, task, [], compact), contextLimit), at: Date.now() }
       }
       const compacting = [{ type: "data" as const, name: "compacting", data: "" }]
-      // 用户要求压缩时没有新问题，只留下摘要和一行说明。
+      // 用户要求压缩时没有新问题，只留下压缩结果和一行说明。
       if (runConfig.custom?.mode === "compact") {
         const task = taskMode(runConfig.custom.from)
-        const plan = compactPlan(messages, contextLimit, task)
+        const plan = compactPlan(messages, task, compact)
         yield { metadata: { custom: { mode: "compact", from: task } }, content: compacting }
         if (!plan) throw new ApiError("server", "没有可以压缩的内容。")
         compact = await compress(plan.until, task)
@@ -131,8 +132,8 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       // 用户在提醒后选择照样发送时不压缩。渠道已拒绝过长的请求时必须压缩。只按字数判断时，能省下的太少就不压缩，压缩失败也照原样发送。
       const force = runConfig.custom?.compact === true
       const { count, rest, plan } = isolated ? { count: 0, rest: 0 }
-        : force ? { count: 0, rest: 0, plan: compactPlan(messages.slice(0, -1), 0, selectedMode, compact) }
-        : contextEstimate(messages, contextLimit, settings, project, selectedMode, memories, { compact, keepAll: !!runConfig.custom?.keepAll })
+        : force ? { count: 0, rest: 0, plan: compactPlan(messages.slice(0, -1), selectedMode, compact) }
+        : contextEstimate(messages, contextLimit, settings, project, selectedMode, memories, { compact, reader: runConfig.custom?.keepAll ? undefined : reader })
       const chosenEffort = enabled.reasoning && effort && reasoningEfforts.includes(effort) ? effort : undefined
       // 与出错时写入的字段一致，重新打开后重试仍沿用原提问的必用工具和模式。
       const custom: Record<string, unknown> = { mode: "chat", effort: chosenEffort, requiredTools: required, preset: runConfig.custom?.preset }
@@ -207,7 +208,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
         await draft?.close()
         yield* runTask({
           reviewDiff, folder: !reviewDiff && selectedMode === "code" ? snapshot?.folder : undefined,
-          mode: selectedMode, preset, ...grant, compact, notice, contextLimit, request, session, project, messages: scope, temporary: !projectId, persistent: !!getThreadId, recovery,
+          mode: selectedMode, preset, ...grant, compact, notice, contextLimit: reader && contextLimit, request, session, project, messages: scope, temporary: !projectId, persistent: !!getThreadId, recovery,
           threadId: unstable_threadId || getThreadId?.() || messages[0]?.id || crypto.randomUUID(),
           messageId: unstable_assistantMessageId || crypto.randomUUID(),
         })

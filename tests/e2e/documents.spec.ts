@@ -704,7 +704,8 @@ for (const question of ["go", "go-go"]) {
     await box.press("Enter")
     await expect(page.getByText(api.reply)).toBeVisible()
     await waitForSavedReply(page, api.reply)
-    await setLimit(page, 3)
+    // 此前的对话都能压缩，上限要比新问题还短才会提醒。
+    await setLimit(page, 1)
     await page.reload()
     await expect(page.getByRole("combobox")).toBeVisible()
     await box.fill("新对话里的草稿")

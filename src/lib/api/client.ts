@@ -5,6 +5,7 @@ import { authStore, expireSession } from "@/features/auth/auth-store";
 import { readOAuthQuota } from "@/features/auth/oauth";
 import { ApiError, type ApiClient, type ChatDelta, type Balance, type Session } from "@/lib/types";
 import type { ImageEndpoints } from "./images";
+import { compactionHeaders } from "./compaction";
 import { isAbortError } from "./errors";
 import { listModels, readData, requestWithKey, viaBackend } from "./http";
 
@@ -68,7 +69,7 @@ export const apiClient: ApiClient = {
         pending = options.model;
       }
       const response = jobs && chat ? await jobs.send(path, body) : await requestWithKey(current, path, {
-        method: "POST", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+        method: "POST", signal, headers: { "Content-Type": "application/json", ...compactionHeaders(body) }, body: JSON.stringify(body),
       });
       if (session !== authStore.getSession()) throw new DOMException("会话已切换", "AbortError");
       return response;
@@ -103,7 +104,9 @@ export const apiClient: ApiClient = {
         yield { drawing: false, ...result };
         return;
       }
-      const stream = options.protocol === "chat"
+      const stream = options.compact
+        ? (await import("./responses")).compactResponses(options, post("/v1/responses"))
+        : options.protocol === "chat"
         ? (await import("./chat-completions")).streamChatCompletions(options, post("/v1/chat/completions"), search, images, finish)
         : (await import("./responses")).streamResponses(options, post("/v1/responses"), search, images, finish);
       for await (const delta of stream) {

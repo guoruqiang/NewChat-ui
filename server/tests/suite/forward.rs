@@ -32,6 +32,13 @@ async fn 只转发需要的地址() {
         assert!(status == 404 && text.contains("backend_error"), "{path} {status}");
     }
     assert_eq!(server.mock.count(), 5);
+    // 压缩用的会话编号和声明要送到上游，其他自带的请求头不送。
+    let request = server.http.post(format!("{}/backend/api/v1/responses", server.url)).bearer_auth(KEY).body("{}");
+    let request = request.header("session-id", "s1").header("x-codex-beta-features", "remote_compaction_v2");
+    request.header("x-other", "1").send().await.unwrap();
+    let headers = server.mock.seen.lock().unwrap().last().unwrap().headers.clone();
+    assert_eq!((&headers["session-id"], &headers["x-codex-beta-features"]), (&"s1".parse().unwrap(), &"remote_compaction_v2".parse().unwrap()));
+    assert!(!headers.contains_key("x-other"));
     let answer = server.http.get(format!("{}/backend/api/v1/models", server.url)).send().await.unwrap();
     assert_eq!(answer.status(), 400);
     let answer = server.http.get(format!("{}/backend/other", server.url)).send().await.unwrap();

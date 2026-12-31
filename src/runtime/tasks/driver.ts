@@ -14,7 +14,7 @@ type Hooks = {
   report(delta: ChatDelta): void
   changed(call?: Invocation): void
   openRound(input: object[], priorScope?: ReadonlySet<string>): void
-  /** 历史过长时原地换成摘要。 */
+  /** 历史过长时原地压缩。 */
   compact?(input: object[]): Promise<void>
   review(): Promise<boolean>
   instructions(): string[]

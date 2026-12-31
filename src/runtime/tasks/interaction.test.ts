@@ -1,4 +1,5 @@
 import { expect, test, vi } from "vitest"
+import { site } from "@/config/site"
 import { add, call, deferred, mockTurns, spawn, taskInput, turn, wait } from "@/test/tasks"
 import { createChatStorage } from "@/lib/storage"
 import { Task } from "./engine"
@@ -213,47 +214,49 @@ test.each(["responses", "chat"] as const)("%s 仅附件、解除、再次限定�
   }
 })
 
-test.each(["responses", "chat"] as const)("%s 压缩较早的步骤时保留项目资料，此后限定附件仍会清除项目内容和摘要", async protocol => {
-  const input = await taskInput(protocol)
+const sealed = (data: string) => Response.json({ output: [{ type: "compaction", id: "cmp", encrypted_content: data }] })
+
+test("压缩较早的步骤时保留项目资料，此后限定附件仍会清除项目内容和压缩结果", async () => {
+  const input = await taskInput("responses", { model: site.defaultModel })
   input.temporary = true
   input.contextLimit = 3000
   input.project = { id: "p", name: "示例", instructions: "项目约定甲", files: [{ name: "项目档案.txt", text: "项目数据" }] }
   input.request.messages = contextHistory(input.messages, { systemPrompt: "简短回答" }, input.project)
   const pending = deferred<Response>()
-  const bodies = scripted(turn(protocol, [call("count_text", "long", { text: "乙".repeat(4000) })]),
-    turn(protocol, "摘要含项目数据"), pending.promise, turn(protocol, "完成"))
+  const bodies = scripted(turn("responses", [call("count_text", "long", { text: "乙".repeat(4000) })]),
+    sealed("密文含项目"), pending.promise, turn("responses", "完成"))
   const task = new Task(input, () => {})
   const run = task.run()
   await vi.waitFor(() => expect(bodies).toHaveLength(3))
-  for (const text of ["项目约定甲", "简短回答", "项目档案.txt", "请核实", "摘要含项目数据"]) expect(bodies[2]).toContain(text)
+  for (const text of ["项目约定甲", "简短回答", "项目档案.txt", "请核实", "密文含项目"]) expect(bodies[2]).toContain(text)
   expect(bodies[2]).not.toContain("乙乙")
   expect(task.interaction.supplement("只用附件")).toBe(true)
-  pending.resolve(turn(protocol, [call("count_text", "next", { text: "一" })]))
+  pending.resolve(turn("responses", [call("count_text", "next", { text: "一" })]))
   await run
   expect(task.state.phase).toBe("completed")
   expect(bodies[3]).toContain("请核实")
   expect(bodies[3]).toContain("简短回答")
-  expect(bodies[3]).not.toMatch(/项目约定甲|项目档案|项目数据/)
+  expect(bodies[3]).not.toMatch(/项目约定甲|项目档案|项目数据|密文含项目/)
 })
 
-test.each(["responses", "chat"] as const)("%s 限定附件后再压缩，附上的任务进度不含此前读到的项目内容和计划", async protocol => {
-  const input = await taskInput(protocol)
+test("限定附件后再压缩，附上的任务进度不含此前读到的项目内容和计划", async () => {
+  const input = await taskInput("responses", { model: site.defaultModel })
   input.temporary = true
   input.contextLimit = 3000
   input.project = { id: "p", name: "示例", instructions: "", files: [{ name: "档案.txt", text: "项目数据" }] }
   const pending = deferred<Response>()
   const plan = (id: string, title: string) => call("update_plan", id, { steps: [{ id: "s", title, status: "in_progress" }] })
-  const bodies = scripted(turn(protocol, [plan("p1", "核对项目数据"), call("read_file", "old", { file_id: "F1" })]), pending.promise,
-    turn(protocol, [plan("p2", "核对附件"), call("count_text", "long", { text: "乙".repeat(4000) })]), turn(protocol, "字数已统计"), turn(protocol, "完成"))
+  const bodies = scripted(turn("responses", [plan("p1", "核对项目数据"), call("read_file", "old", { file_id: "F1" })]), pending.promise,
+    turn("responses", [plan("p2", "核对附件"), call("count_text", "long", { text: "乙".repeat(4000) })]), sealed("限定后密文"), turn("responses", "完成"))
   const task = new Task(input, () => {})
   const run = task.run()
   await vi.waitFor(() => expect(bodies).toHaveLength(2))
   expect(bodies[1]).toContain("项目数据")
   expect(task.interaction.supplement("只用附件")).toBe(true)
-  pending.resolve(turn(protocol, [call("count_text", "next", { text: "一" })]))
+  pending.resolve(turn("responses", [call("count_text", "next", { text: "一" })]))
   await run
   expect(bodies).toHaveLength(5)
-  for (const text of ["字数已统计", "核对附件", "只用附件", "long"]) expect(bodies[4]).toContain(text)
+  for (const text of ["限定后密文", "核对附件", "只用附件", "long"]) expect(bodies[4]).toContain(text)
   expect(bodies[3] + bodies[4]).not.toMatch(/项目数据/)
 })
 

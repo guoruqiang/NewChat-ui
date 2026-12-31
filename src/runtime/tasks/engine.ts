@@ -24,8 +24,9 @@ import {
   type Phase, type TaskEvent, type TaskInput, type TaskState,
 } from "./state"
 import { anySignal } from "@/lib/compat"
-import { summarize, transcript, wireSize } from "../compact"
-import { summaryText } from "../context"
+import { compactionItem } from "@/lib/api/compaction"
+import { compactInput, wireSize } from "../compact"
+import { keepQuestions, keptLimit } from "../context"
 
 // 到达时限时，正在生成的一轮留在后端，之后照常取回，由用户决定是否继续。
 const timeUp = () => Object.assign(budgetError(), { detach: true })
@@ -219,19 +220,22 @@ export class Task {
         this.answer = ""
         this.event({ kind: "request" })
       },
-      // 多轮工具结果会越积越多。设置、项目资料和本轮问题保留原文，其余换成摘要。
+      // 多轮工具结果会越积越多。设置、项目资料和用户的提问保留原文，其余换成官方压缩的结果。
       compact: async wire => {
         const limit = this.input.contextLimit
         if (!limit || !compactable || wireSize(wire) <= limit) return
         const files = project && !project.review && project.files.length ? request.messages.findIndex(m => m.role !== "system") : -1
-        const kept = wire.filter((item, i) => !i || "role" in item && item.role === "system" ||
-          item === original?.at(-1) || files >= 0 && item === original?.[files])
-        const older = wire.filter(item => !kept.includes(item))
-        if (wireSize(older) < limit / 4) return
+        const fixed = wire.filter((item, i) => !i || "role" in item && item.role === "system" || files >= 0 && item === original?.[files])
+        const question = original?.at(-1)
+        const asked = wire.filter(item => original?.includes(item) && item !== question && !fixed.includes(item))
+        const kept = [...fixed, ...keepQuestions(asked, keptLimit(limit)), ...question && wire.includes(question) ? [question] : []]
+        if (wireSize(wire) - wireSize(kept) < limit / 4) return
+        const before = wire.slice(1)
         try {
-          const text = await summarize({ session, model: state.model, protocol: state.protocol, signal: this.signal,
-            threadId: this.input.temporary ? undefined : state.threadId }, transcript([original!.at(-1)!, ...older]))
-          wire.splice(0, wire.length, ...kept, { role: "user", content: summaryText(text) + "\n\n" + compactPrompt(state, restricted) })
+          // 加密推理只有当时的上游能读，不随压缩请求发送。
+          const result = await compactInput({ model: state.model, signal: this.signal, threadId: this.input.temporary ? undefined : state.threadId },
+            [], wire.filter(item => !("type" in item && item.type === "reasoning")))
+          wire.splice(0, wire.length, ...kept, compactionItem(result, kept.slice(1), () => before), { role: "user", content: compactPrompt(state, restricted) })
           this.event({ kind: "note", text: "历史较长，已压缩较早的步骤。" })
         } catch (error) {
           if (this.signal.aborted || error instanceof ApiError && error.kind === "auth") throw error

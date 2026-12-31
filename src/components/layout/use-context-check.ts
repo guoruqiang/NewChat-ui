@@ -9,7 +9,7 @@ import { getSession } from "@/lib/api/session"
 import { featureEnabled, getImageModel, getImageOptions, modelEffort, requiredTools, runMode, taskMode, toolOptions, useImageMode, useCurrentModel, useEffort, useFeature, useMemories, useTaskMode } from "@/lib/chat-options"
 import { modelCatalog } from "@/lib/model-catalog"
 import { readProjects, useProjects, type Project } from "@/lib/projects"
-import { compactPlan, contextCharacters, contextEstimate, contextHistory, contextSettings, draftMessage, latestCompact, queuedQuestions, rememberContext, sameDraft } from "@/runtime/context"
+import { compactPlan, compactReader, contextCharacters, contextEstimate, contextHistory, contextSettings, draftMessage, latestCompact, queuedQuestions, rememberContext, sameDraft } from "@/runtime/context"
 import type { TaskState } from "@/runtime/tasks/state"
 
 export type ContextNotice = { count: number; limit: number; send(): void }
@@ -23,6 +23,11 @@ export function useContextMemories() {
   return useMemories(memory && !temporary && !locked ? getSession()?.accountId : undefined).list
 }
 
+/** 当前模型能否使用官方压缩。 */
+export function useCompactReader() {
+  return compactReader(getSession(), useCurrentModel())
+}
+
 export function useContextUsage(instructions?: string) {
   const messages = useAuiState(s => s.thread.messages)
   const draft = useAuiState(s => s.composer)
@@ -31,7 +36,8 @@ export function useContextUsage(instructions?: string) {
   const image = useImageMode()
   const list = useContextMemories()
   const limit = useCurrentModel()?.contextLimit ?? defaultContextLimit
-  const history = contextHistory([...messages, ...queuedQuestions(draft.queue), draftMessage(draft)], contextSettings(false), current, research || image.active ? "work" : selected, list)
+  const compact = latestCompact(messages, useCompactReader())
+  const history = contextHistory([...messages, ...queuedQuestions(draft.queue), draftMessage(draft)], contextSettings(false), current, research || image.active ? "work" : selected, list, compact)
   return { used: contextCharacters(history, instructions), limit }
 }
 
@@ -41,10 +47,10 @@ export function useCompact() {
   const { selected, research } = useTaskMode()
   const image = useImageMode()
   const from = research || image.active ? "work" : selected
-  const limit = useCurrentModel()?.contextLimit ?? defaultContextLimit
+  const reader = useCompactReader()
   function ready() {
     const { messages, isRunning, isDisabled } = aui.thread.getState()
-    return !isRunning && !isDisabled && !!compactPlan(messages, limit, from)
+    return !!reader && !isRunning && !isDisabled && !!compactPlan(messages, from, latestCompact(messages, reader))
   }
   function start() {
     const parentId = aui.thread.getState().messages.at(-1)?.id
@@ -150,8 +156,9 @@ export function useContextCheck(action: "send" | "queue" | "edit" | "reload" | "
     const settings = contextSettings(recentOnly)
     const limit = info?.contextLimit ?? defaultContextLimit
     // 压缩较早的对话后能放下就直接发送，由运行时先压缩。
+    const reader = compactReader(session, info)
     const { count, rest } = contextEstimate(history, limit, settings, project, selected, memories,
-      { compact: latestCompact(history, original?.compact), instructions: folder?.instructions, keepAll: recentOnly })
+      { compact: latestCompact(history, reader, original?.compact), instructions: folder?.instructions, reader: recentOnly ? undefined : reader })
 
     const send = (keepAll = recentOnly) => {
       if (!current()) return

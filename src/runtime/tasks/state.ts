@@ -35,9 +35,9 @@ export type TaskEvent = {
 }
 export type TaskInput = {
   reviewDiff?: boolean
-  /** 本轮采用的摘要和压缩说明。 */
+  /** 本轮采用的压缩结果和说明。 */
   compact?: import("../context").Compact; notice?: string
-  /** 历史超过这个字符数时压缩较早的步骤。 */
+  /** 历史超过这个字符数时压缩较早的步骤。模型不支持压缩时不传。 */
   contextLimit?: number
   folder?: import("@/features/workspace-folder/folder").Folder
   preset?: Preset

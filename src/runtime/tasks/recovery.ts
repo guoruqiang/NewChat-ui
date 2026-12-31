@@ -119,7 +119,7 @@ export function restoreState(fresh: TaskState, recovery: Recovery) {
   return state
 }
 
-/** 任务自己保存的进度，照原样交给模型，不靠摘要转述。 */
+/** 任务自己保存的进度，照原样交给模型，不依赖压缩结果。 */
 function taskRecord(state: TaskState, length: number) {
   return {
     steps: state.steps, unknown: state.uncertain,

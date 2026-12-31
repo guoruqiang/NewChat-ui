@@ -251,6 +251,7 @@ location /backend/ {
 
 - **对话接口**默认为 `POST /v1/responses`。请确认反向代理支持该路径、流式输出和跨域请求。仅提供旧接口的模型可在「设置 → 模型 → 编辑模型 → 对话接口」中选 `/v1/chat/completions`。前端不会自动切换并重发。
 - **模型能力**可逐个设置。思考强度依次为轻度、中、高、极高和 Ultra，旧值 `auto` 按默认轻度处理。Ultra 需要逐模型勾选。模型具备相应能力时，Responses 请求携带 `reasoning.effort` 并请求摘要，兼容接口使用 `reasoning_effort`，流式请求带 `stream_options.include_usage`。本机按请求使用的文本或图像模型分别统计用量。接口未返回用量时只记请求次数，计费以 New API 控制台为准。两种对话接口都可自动调用网页搜索、图像生成与编辑、本机工具，也可从加号菜单指定本次必用的工具。实际支持的档位、摘要和工具由渠道决定。搜索、生图和多轮工具调用可能额外计费。本机工具只处理计算和字数统计，结果会回传给模型。
+- **压缩长对话**用 OpenAI 官方的压缩，只支持 Responses 接口的 OpenAI 模型，渠道的上游也要支持。New API 需要保留默认的「渠道亲和性」规则 `codex cli trace`，它负责传递压缩声明，并让同一对话固定使用一个渠道。关掉它或上游不支持时，压缩会失败并显示原因，普通聊天不受影响。
 - **图像接口**　有后端且使用站点配置的地址时经后端转发，其余情况由浏览器直接访问 `apiBase` 下的生成、编辑路径。详见[图像渠道与参数](#图像渠道与参数)。
 - **图片保存**优先读取 `data[0].b64_json`。若渠道只返回 HTTPS 地址，浏览器会单独下载，不携带密钥。请让图片服务器允许本站跨域读取，并把可信的图片来源加入 CSP 的 `connect-src` 和 `img-src`。下载失败时只在本次登录的当前页面预览，刷新后仅保留未保存提示。
 - **数据留存**由部署方核对 New API 和上游的日志与存储设置。前端请求携带 `store: false`，每次从本机组装上下文。临时聊天只在页面内存中使用，关闭后不进入本机历史或备份。本轮获准使用的项目指令和文件正文会占用上下文和额度，锁定对话不附带项目资料和记忆。删除项目会保留原对话。
@@ -324,7 +325,7 @@ CHAT_OAUTH_CLIENT_ID=your-public-client-id
 ## 3. 发布静态文件
 
 1. 将 `dist/` 的全部内容发布到站点根目录，包括 `index.html`、`config.json`、`widget.html`、`runner.html`、`assets/` 和 `pyodide/`。保留 PDF 工作线程、字符映射和公式字体的文件名与目录结构。
-2. 使用 HTTPS。若聊天页和 New API 同源，请确保服务器将接口请求交给已有的 New API 服务，避免这些请求落到静态页面的 SPA 回退规则。跨域时，由 New API 允许聊天页的源、`GET`、`POST`、预检请求，以及 `Authorization` 和 `Content-Type` 请求头。
+2. 使用 HTTPS。若聊天页和 New API 同源，请确保服务器将接口请求交给已有的 New API 服务，避免这些请求落到静态页面的 SPA 回退规则。跨域时，由 New API 允许聊天页的源、`GET`、`POST`、预检请求，以及 `Authorization`、`Content-Type`、`session-id` 和 `x-codex-beta-features` 请求头，后两个用于压缩长对话。
 3. 使用 [Nginx 模板](../deploy/nginx.conf) 时，将 `<CHAT_HOST>`、`<CERTIFICATE>`、`<PRIVATE_KEY>` 和 `<WEB_ROOT>` 分别换成站点主机名、证书链路径、私钥路径和发布目录。将模板放在 `http` 块中。若已有站点配置，可合入对应的响应头和静态资源规则。
 4. 模板的 CSP 默认只允许同源接口和同源嵌入。跨域时，在 `connect-src 'self'` 后加上聊天 API 的源，启用 OAuth 时还要加上授权服务器的源。开启预设授权时，在 `frame-src 'self'` 后加上授权服务器的源。控制台需要嵌入聊天页时，在主页面、`/widget.html` 和 `/runner.html` 三处 `frame-ancestors 'self'` 后都加上控制台的源。只填写协议、主机和必要的端口。保留 `worker-src 'self'` 供 PDF 解析使用。两个沙箱入口的策略见下文，不能套用主页面的响应头。
 5. 检查配置并重载 Nginx。后续发布请保留上一版文件，回退时一并恢复静态资源、站点配置和控制台预设。

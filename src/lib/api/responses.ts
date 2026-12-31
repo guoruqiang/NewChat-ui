@@ -1,6 +1,7 @@
 import { parseUsage } from "@/features/usage/store"
 import { IncompleteResponse } from "./errors"
-import { ApiError, type ChatDelta, type ChatRequest } from "@/lib/types"
+import { ApiError, type ChatDelta, type ChatRequest, type WireMessage } from "@/lib/types"
+import { compactionItem, compactionKey, compactionParams, compactionTrigger, isUnreadable, restoreOriginal } from "./compaction"
 import { localImage, type ImageEndpoints } from "./images"
 import { apiError, emptyResultError, isAbortError, isCallFailure, isFailure, limitError, networkError, readJson, ReportedNetworkError, responseError, toolError, type FailureFields } from "./errors"
 import { sourceLink } from "./search"
@@ -18,6 +19,7 @@ type Item = FailureFields & {
   summary?: { text?: string }[]
   /** 渠道自己画的图，base64。 */
   result?: string | null
+  encrypted_content?: string
 }
 type Event = FailureFields & {
   type?: string
@@ -32,21 +34,64 @@ type Event = FailureFields & {
   response?: FailureFields & { output?: Item[]; usage?: unknown }
 }
 
+function inputItems(messages: readonly WireMessage[]) {
+  const input: object[] = []
+  for (const { role, content, compaction } of messages) input.push(compaction
+    ? compactionItem(compaction, input.slice(Math.max(0, input.length - compaction.kept)), () => inputItems(compaction.original()))
+    : { role, content: typeof content === "string" ? content : content.map(part =>
+      part.type === "text" ? { type: "input_text", text: part.text } :
+        { type: "input_image", image_url: part.image_url.url }) })
+  return input
+}
+
 function baseBody(options: ChatRequest) {
   const { messages, model, temperature, effort } = options
-  const input: object[] = messages.map(({ role, content }) => ({
-    role, content: typeof content === "string" ? content : content.map(part =>
-      part.type === "text" ? { type: "input_text", text: part.text } :
-        { type: "input_image", image_url: part.image_url.url }),
-  }))
   return {
-    model, input, stream: true, store: false, temperature,
+    model, input: inputItems(messages), stream: true, store: false, temperature,
     reasoning: effort ? { effort, summary: "auto" } : undefined,
   }
 }
 
 export function responseBody(options: ChatRequest) {
   return { ...baseBody(options), ...createToolRun(options).parameters() }
+}
+
+/** 发送一轮。压缩结果读不了时上游没有执行，换回原文再发一次，此后的轮次也用原文。 */
+async function submit(post: Post, body: { input: object[] }, input = body.input) {
+  const send = () => post({ ...body, ...compactionParams(compactionKey(body.input)) })
+  try {
+    return await send()
+  } catch (error) {
+    if (!isUnreadable(error) || !restoreOriginal(input)) throw error
+    if (body.input !== input) restoreOriginal(body.input)
+    return send()
+  }
+}
+
+/** 官方压缩。上游没有执行压缩、直接回答时不返回结果。 */
+export async function* compactResponses(options: ChatRequest, post: Post): AsyncGenerator<ChatDelta> {
+  const base = baseBody(options)
+  if (options.compact?.input) base.input = [...options.compact.input]
+  const fresh = crypto.randomUUID()
+  // 历史里已有压缩结果时沿用它的编号，否则换了上游就读不了。
+  const key = () => compactionKey(base.input) ?? fresh
+  const res = await submit(body => post({ ...body, ...compactionParams(key()), input: [...base.input, compactionTrigger] }), base)
+  let done = false
+  for await (const event of events(res, options.signal)) {
+    const { type, response } = event
+    const usage = parseUsage(response?.usage)
+    if (usage) yield { usage }
+    if (type === "error" || type === "response.failed" || isFailure(event) || isFailure(response)) throw apiError(response ?? event, res.status, event)
+    // 已经开始写正文，说明当成了普通提问。不必等它写完。
+    if (type === "response.output_text.delta") return
+    for (const item of [event.item, ...response?.output ?? []]) {
+      if (done || item?.type !== "compaction" || !item.encrypted_content || type === "response.output_item.added") continue
+      done = true
+      yield { compaction: { key: key(), id: item.id, data: item.encrypted_content } }
+    }
+    if (type === "response.completed") return
+  }
+  throw new IncompleteResponse("server", "压缩未完整返回，请重试。", res.status)
 }
 
 async function* events(res: Response, signal: AbortSignal, received?: (bytes: number) => void): AsyncGenerator<Event> {
@@ -432,7 +477,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
     const body = { ...base, input: tools.replay(base.input), ...params }
     const offeredSearch = "tools" in body && Array.isArray(body.tools) && body.tools.some(tool => tool.type === "web_search")
     try {
-      res = await post(body)
+      res = await submit(post, body, base.input)
       const collected = trackOutput(res.status)
       for await (const event of events(res, signal, task?.received)) {
         // 缺失类型可出现在元数据帧。类型损坏时先检查明确拒绝，再阻止关联工具使用旧参数。

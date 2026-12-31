@@ -6,8 +6,14 @@ use axum::{
 use std::time::Duration;
 use tokio::sync::watch;
 
-/// 只转发这些请求头。浏览器带来的其他内容不会送到上游。
-const FORWARDED: [header::HeaderName; 3] = [header::AUTHORIZATION, header::CONTENT_TYPE, header::ACCEPT];
+/// 只转发这些请求头。浏览器带来的其他内容不会送到上游。最后两项用于官方的对话压缩：固定会话，声明支持。
+const FORWARDED: [header::HeaderName; 5] = [
+    header::AUTHORIZATION,
+    header::CONTENT_TYPE,
+    header::ACCEPT,
+    header::HeaderName::from_static("session-id"),
+    header::HeaderName::from_static("x-codex-beta-features"),
+];
 const FROM: &str = "x-forwarded-for";
 
 pub struct Upstream {

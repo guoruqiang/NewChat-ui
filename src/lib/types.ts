@@ -71,6 +71,8 @@ export type WireContent<WithFiles extends boolean = false> =
 export interface WireMessage {
   role: "system" | "user" | "assistant"
   content: WireContent
+  /** 官方压缩的结果，此时 content 为空。kept 是它前面紧挨着的用户原话条数，original 是被代替的原文。 */
+  compaction?: import("./api/compaction").Compaction & { kept: number; original(): WireMessage[] }
 }
 
 export type TaskMode = "work" | "code"
@@ -143,6 +145,8 @@ export interface ChatRequest {
   editableImages?: readonly { id?: string; imageId?: string; current?: boolean; image: string; role: "user" | "assistant" }[]
   /** 渠道没有独立搜索接口时，直接用对话接口自带的搜索。 */
   builtinSearch?: boolean
+  /** 只压缩历史，不回答。input 是工作任务的原始记录，代替 messages。 */
+  compact?: { input?: object[] }
   /** 本次提问发现独立搜索接口不可用，通知界面记住。 */
   onSearchMode?: (mode: "builtin") => void
 }
@@ -158,6 +162,7 @@ export interface ChatDelta {
   searching?: string
   drawing?: boolean
   previewUrl?: string
+  compaction?: import("./api/compaction").Compaction
 }
 
 export interface Balance {

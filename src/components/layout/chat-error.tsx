@@ -8,7 +8,7 @@ import {
 } from "@assistant-ui/react"
 import { isAssistantError } from "@assistant-ui/core"
 import { errorHints } from "@/app/chat-errors"
-import { useContextCheck } from "./use-context-check"
+import { useCompactReader, useContextCheck } from "./use-context-check"
 import { site } from "@/config/site"
 import { AuthNotice } from "@/features/auth/auth-notice"
 import { isPartialRevision } from "@/features/artifacts/grant"
@@ -60,7 +60,8 @@ function MessageErrorDetail() {
   const code = error?.code
   const retry = useContextCheck(code === "context" ? "recent" : "retry")
   const compact = useContextCheck("compact")
-  const canCompact = useAuiState(s => code === "context" && s.message.index > 1 && s.message.metadata.custom.mode !== "compact")
+  const reader = useCompactReader()
+  const canCompact = useAuiState(s => !!reader && code === "context" && s.message.index > 1 && s.message.metadata.custom.mode !== "compact")
   if (!failed) return null
   return (
     <ErrorPrimitive.Root className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200">

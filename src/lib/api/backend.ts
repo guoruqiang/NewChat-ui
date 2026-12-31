@@ -5,7 +5,7 @@ import { isAbortError, LostReply, networkError, responseError } from "./errors"
 export type JobKind = "responses" | "chat" | "image" | "edit"
 export type Job = {
   id: string; kind: JobKind; apiKey: string; signal: AbortSignal
-  body: string | FormData
+  body: string | FormData; headers?: Record<string, string>
   /** 回答已进行到一半。断网时还没有发出，等联网后再发，不立刻报错。 */
   patient?: boolean
 }
@@ -39,7 +39,7 @@ function sizeOf(body: string | FormData) {
 }
 
 /** 提交一次，从不重发。返回是否确定已受理。后端明确没有受理时抛出原因，此时没有产生费用。 */
-export async function submitJob({ id, kind, apiKey, signal, body, patient }: Job) {
+export async function submitJob({ id, kind, apiKey, signal, body, headers, patient }: Job) {
   signal.throwIfAborted()
   while (navigator.onLine === false) {
     if (!patient) throw networkError(undefined)
@@ -51,7 +51,7 @@ export async function submitJob({ id, kind, apiKey, signal, body, patient }: Job
   try {
     const response = await fetch(jobUrl(id, "?kind=" + kind), {
       ...known, method: "PUT", body, signal: anySignal([signal, stalled.signal]),
-      headers: { Authorization: "Bearer " + apiKey, ...typeof body === "string" && { "Content-Type": "application/json" } },
+      headers: { ...headers, Authorization: "Bearer " + apiKey, ...typeof body === "string" && { "Content-Type": "application/json" } },
     })
     const state = stateOf(response)
     if (response.status === 202 && state) return true

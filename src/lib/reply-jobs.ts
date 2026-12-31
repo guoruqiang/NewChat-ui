@@ -2,6 +2,7 @@ import { promisifyRequest } from "idb-keyval"
 import { addUsage, recordUsage, usageChanges } from "@/features/usage/store"
 import type { SavedReply } from "@/runtime/reply-content"
 import { dropJob, requestJob } from "./api/backend"
+import { compactionHeaders } from "./api/compaction"
 import { responseError } from "./api/errors"
 import { getSession } from "./api/session"
 import { anySignal } from "./compat"
@@ -149,7 +150,7 @@ export function trackReply(session: Session, options: ChatRequest) {
     task?.hold?.()
     let received = false
     try {
-      const response = await requestJob({ id: job.id, kind, apiKey: session.apiKey, signal: active, body: JSON.stringify(body), patient: !!last }, {
+      const response = await requestJob({ id: job.id, kind, apiKey: session.apiKey, signal: active, headers: compactionHeaders(body), body: JSON.stringify(body), patient: !!last }, {
         accepted: reply.accepted,
         failed: gone => { current.outcome = gone ? "gone" : "unreachable" },
       })

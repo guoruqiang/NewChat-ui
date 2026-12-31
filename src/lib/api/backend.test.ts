@@ -61,6 +61,11 @@ test("提交并取回，状态、类型和正文与上游一致，只请求一�
   expect(await collectJob(input.id, input.apiKey, signal(), { sure: true })).toBeUndefined()
 })
 
+test("压缩用的会话编号随提问送到上游，不能替换密钥", async () => {
+  await (await requestJob(job({ headers: { "session-id": "s1", Authorization: "Bearer other" } }))).text()
+  expect(backend.calls.at(-1)!.headers).toMatchObject({ "session-id": "s1", authorization: "Bearer sk-contract" })
+})
+
 test("表单原样送到上游，带上分隔符", async () => {
   backend.answer(call => call.res.writeHead(200, { "content-type": "application/json" }).end("{}"))
   const body = new FormData()
