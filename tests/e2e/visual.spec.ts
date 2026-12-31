@@ -3,7 +3,7 @@ import { png } from "../../src/test/office"
 import { button, closeFile, edit, exportAll, pick, writeFile } from "./artifact-fixtures"
 import { openComposerMenu, selectCategory } from "./controls"
 import { embeddedChat, home, site, test, useContainerPolicy, waitForSavedReply } from "./mock-api"
-import { ask, calculate, call, completions, join, latch, responses, setup, shot, spawn, turn, useCompletions } from "./task-fixtures"
+import { ask, calculate, call, completions, join, latch, messagesOf, responses, setup, shot, spawn, turn, useCompletions } from "./task-fixtures"
 
 const chart = JSON.stringify({ type: "bar", title: "Field trial", x: ["2024", "2025", "2026"],
   series: [{ name: "Wheat", data: [28, 44, 38] }, { name: "Corn", data: [52, 42, 59] }] })
@@ -186,8 +186,7 @@ for (const protocol of ["responses", "chat"] as const) test.describe(protocol + 
     })
     await page.route(mobile ? completions : responses, async route => {
       const raw = route.request().postData()!
-      const { input, messages } = JSON.parse(raw)
-      const items = input ?? messages
+      const items = messagesOf(JSON.parse(raw))
       if (items[0].content.includes("只读子智能体")) {
         const title = items[1].content
         const first = !children.some(request => request.includes(title))

@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test"
 import { test, waitForSavedReply } from "./mock-api"
 import { openComposerMenu, selectCategory } from "./controls"
-import { ask, call, completions, join, latch, responses, setup, shot, spawn, turn, useCompletions } from "./task-fixtures"
+import { ask, call, completions, join, latch, messagesOf, responses, setup, shot, spawn, turn, useCompletions } from "./task-fixtures"
 import { button, download, writeFile } from "./artifact-fixtures"
 
 test.use({ features: { unified: false, autoOpen: false } })
@@ -57,7 +57,7 @@ for (const width of [1280, 390]) test.describe("联调矩阵 " + width, () => {
       await page.route(protocol === "responses" ? responses : completions, async route => {
         const raw = route.request().postData()!
         const body = JSON.parse(raw)
-        const input = body.input ?? body.messages
+        const input = messagesOf(body)
         if (input[0].content.includes("只读子智能体")) {
           workers.push(raw)
           await entry.ready

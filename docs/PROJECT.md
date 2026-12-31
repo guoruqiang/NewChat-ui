@@ -72,7 +72,7 @@ New API 聊天预设使用本站地址加 `#key={key}&url={address}`。控制台
 | 用途 | 接口 | 要点 |
 |---|---|---|
 | 模型列表 | `GET /v1/models` | 只返回该令牌可用的模型。每项有 `id`、`owned_by`、`supported_endpoint_types`（字符串数组）。若提供端点列表，接受 `openai`、`openai-response`、`openai-responses` 或 `responses`，过滤掉绘图、向量、重排 |
-| 默认对话 | `POST /v1/responses` | `stream: true`、`store: false`。输入使用 `input` 和 `input_image`，按需传 `reasoning.effort` 或工具。解析正文、摘要、引用、图像和函数调用，检查完成事件 |
+| 默认对话 | `POST /v1/responses` | `stream: true`、`store: false`。输入使用 `input` 和 `input_image`，按需传 [`instructions`](#系统说明放在哪里)、`reasoning.effort` 或工具。解析正文、摘要、引用、图像和函数调用，检查完成事件 |
 | 兼容对话 | `POST /v1/chat/completions` | `stream: true`，SSE。正文在 `choices[0].delta.content`，思考过程在 `choices[0].delta.reasoning_content`。图片用 `image_url` 内容块 |
 | 生成图片 | `POST /v1/images/generations` | JSON，每请求一张。按需指定 `output_format`、`svg.model` 或 GIF 的 `frame_count` 与 `frame_duration_ms` |
 | 编辑图片 | `POST /v1/images/edits` | 表单。单张用 `image`，多张按主图优先顺序重复 `image[]`，框选附 PNG 遮罩。SVG 编写模型用 `svg[model]` |
@@ -98,6 +98,18 @@ New API 聊天预设使用本站地址加 `#key={key}&url={address}`。控制台
 | 其他 | `server` | 显示接口返回的 `message` |
 
 每个模型默认走 Responses，可在「设置 → 模型」里显式改为兼容接口。不跨接口自动重发。两种请求均带 `store: false`。Chat Completions 流式请求通过 `stream_options.include_usage` 请求用量，返回值用于本机统计，计费以 New API 控制台为准。New API 和模型服务的日志留存由部署方另行确认。
+
+#### 系统说明放在哪里
+
+`instructions` 只用于 OpenAI 模型的 Responses 接口，其他厂商仍用系统消息。有的上游在缺少这个字段时会塞进自己的默认说明，约 4,000 词元。
+
+| 情况 | 发送什么 |
+|---|---|
+| 用户选了助手、写了系统提示词，或有记忆和项目说明 | 原文放进 `instructions`，不再作为系统消息 |
+| 工作任务和子任务 | 任务说明在前，用户的提示词在后 |
+| 以上都没有，轻度思考 | 不带 |
+| 以上都没有，思考强度为中及以上 | 一句简短说明：「你是通用聊天助手，遵循系统消息和用户的要求。」 |
+| 压缩请求和之后的提问 | 在上面内容的后面加一句，要求记住已确定的事实和用户的要求 |
 
 ### 3.3 任务、分工和恢复
 
@@ -128,7 +140,7 @@ New API 聊天预设使用本站地址加 `#key={key}&url={address}`。控制台
 | 没压缩过的对话 | 以上都不带，照常切换渠道 |
 
 - `session-id` 和 `prompt_cache_key` 是同一个随机编号。New API 按它把会话固定在一个渠道上，默认 1 小时，每次请求续期。换了上游，密文就读不了。
-- `instructions` 写明要记住已确定的事实和用户的要求。不带时，有的上游会塞进自己的默认说明，压缩后容易漏掉前面的内容。
+- `instructions` 里要写明记住已确定的事实和用户的要求。不带时，压缩后容易漏掉前面的内容。
 - 被当成普通提问，或上游返回 5xx 时，再请求一次。
 
 **压缩什么、保留什么**

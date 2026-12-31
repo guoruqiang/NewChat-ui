@@ -85,7 +85,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
         const { compactHistory } = await import("./compact")
         const older = messages.slice(0, messages.findIndex(m => m.id === until) + 1)
         return { ...reader, until, kept: keptLimit(contextLimit), ...await compactHistory({ model: reader.model, threadId: threadId || undefined, signal: abortSignal },
-          contextHistory(older, { contextCount: settings.contextCount }, undefined, task, [], compact), contextLimit), at: Date.now() }
+          contextHistory(older, { contextCount: settings.contextCount, systemPrompt: settings.systemPrompt }, undefined, task, [], compact), contextLimit), at: Date.now() }
       }
       const compacting = [{ type: "data" as const, name: "compacting", data: "" }]
       // 用户要求压缩时没有新问题，只留下压缩结果和一行说明。

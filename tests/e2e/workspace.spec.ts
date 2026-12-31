@@ -30,8 +30,8 @@ test("本机项目的指令和文档随提问发送，刷新保留归属，移�
   expect(api.chats).toHaveLength(0)
   await ask(page, "一共有多少份？")
   await expect(page.getByText(reply)).toBeVisible()
-  expect(JSON.parse(api.chats[0])).toMatchObject({ store: false, input: [
-    { role: "system", content: "请逐条整理" }, { role: "user", content: expect.stringContaining("小麦样本有三十份") },
+  expect(JSON.parse(api.chats[0])).toMatchObject({ store: false, instructions: "请逐条整理", input: [
+    { role: "user", content: expect.stringContaining("小麦样本有三十份") },
     { role: "user", content: "一共有多少份？" },
   ] })
   await page.reload()
@@ -178,9 +178,7 @@ test("手机创建项目、从已有对话切回项目和关闭联网", async ({
   await page.getByRole("button", { name: "关闭搜索网页" }).click()
   await ask(page, "写提纲")
   await expect.poll(() => api.chats.length).toBe(2)
-  expect(JSON.parse(api.chats[1]).input).toEqual([
-    { role: "system", content: "请归纳重点" }, { role: "user", content: "写提纲" },
-  ])
+  expect(JSON.parse(api.chats[1])).toMatchObject({ instructions: "请归纳重点", input: [{ role: "user", content: "写提纲" }] })
 })
 
 test("退出临时聊天恢复原对话和草稿，临时消息和附件未写入备份", async ({ page, api }) => {

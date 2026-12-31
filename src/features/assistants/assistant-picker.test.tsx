@@ -189,9 +189,7 @@ test("修改设置后，同一对话的下一次请求使用新提示词、温�
   await waitFor(() => expect(chats).toHaveLength(2))
   expect(chats[1].body).toMatchObject({
     temperature: 0.4,
-    input: [
-      { role: "system", content: assistants[3].systemPrompt },
-      { role: "user", content: "第二条" },
-    ],
+    instructions: assistants[3].systemPrompt,
+    input: [{ role: "user", content: "第二条" }],
   })
 })

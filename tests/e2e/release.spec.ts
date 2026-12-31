@@ -4,7 +4,7 @@ import { testConfig } from "../../src/test/site"
 import { action, button, closeFile, download, edit, exportAll, openFile, panel, pick, proposed, restoreAll, writeFile } from "./artifact-fixtures"
 import { openComposerMenu, selectCategory } from "./controls"
 import { mockOAuth, oauthBase, site, storage, test, useContainerPolicy, waitForSavedReply } from "./mock-api"
-import { ask, calculate, call, completions, responses, selectMode, setup, shot, turn, useCompletions } from "./task-fixtures"
+import { ask, calculate, call, completions, messagesOf, responses, selectMode, setup, shot, turn, useCompletions } from "./task-fixtures"
 
 test.use({ features: { unified: false } })
 
@@ -51,7 +51,7 @@ for (const protocol of ["responses", "chat"] as const) {
       call("wait_agent", "wait", { agent_ids: ["A1"] })], [writeFile("简报.md", "write", "观测摘要")], "已保存简报。"]
     await page.route(endpoint, async route => {
       const body = route.request().postDataJSON()
-      const input = body.input ?? body.messages
+      const input = messagesOf(body)
       if (input[0].content.includes("只读子智能体")) {
         const child = "已核实 sk-from-oauth · https://reports.example.test/path?access_token=mock-private"
         if (protocol === "chat") return route.fulfill(turn(protocol, child))

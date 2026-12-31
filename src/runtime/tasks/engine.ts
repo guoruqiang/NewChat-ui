@@ -105,7 +105,10 @@ export class Task {
       const link = publicSource(delta.source, session)
       if (link) this.extra.push({ type: "source", sourceType: "url", id: link.url, ...link })
     }
-    if (delta.image) this.extra.push(picturePart(delta.image, delta.imageMeta))
+    if (delta.image) {
+      this.extra.push(picturePart(delta.image, delta.imageMeta))
+      this.checkpoint?.hurry()
+    }
     if (delta.previewUrl) {
       rememberPreview(session, threadId, messageId, delta.previewUrl)
       this.extra.push({ type: "data", name: "activity", data: previewNotice })

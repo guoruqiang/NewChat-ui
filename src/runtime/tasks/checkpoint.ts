@@ -111,8 +111,11 @@ export class Checkpoint {
     }
   }
 
-  // 后端已接收，那里有完整内容。正文放慢写入，工具、审批和预算变化仍立即写入。
+  // 后端已接收，那里有完整内容。正文放慢写入，工具、审批、预算变化和画好的图片仍立即写入。
   relax() { this.delay = 5000 }
+
+  /** 下次更新立即写入。 */
+  hurry() { this.lastEvent = -1 }
 
   async finish() {
     this.save()

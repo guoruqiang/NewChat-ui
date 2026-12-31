@@ -40,6 +40,24 @@ test("默认 Responses 请求无存储、无强制调用及推理覆盖，按需
   })
 })
 
+test("开头的系统消息放进 instructions，没有时轻度不带、思考量大时带简短说明，其他厂商照旧", async () => {
+  const send = async (values: Partial<ChatRequest>) => {
+    const post = vi.fn(async (_body: object) => new Response(sse([completed(final)])))
+    for await (const _ of streamResponses({ ...question(), ...values }, post)) { /* 读完 */ }
+    return JSON.parse(JSON.stringify(post.mock.calls[0][0])) as { instructions?: string; input: object[] }
+  }
+  const user = { role: "user" as const, content: "试验" }, system = (content: string) => ({ role: "system" as const, content })
+  for (const effort of [undefined, "low"]) expect(await send({ effort })).not.toHaveProperty("instructions")
+  for (const effort of ["medium", "high", "xhigh", "ultra"]) expect((await send({ effort })).instructions).toBe("你是通用聊天助手，遵循系统消息和用户的要求。")
+  const messages = [system("项目说明"), system("只给结论"), user, system("后来的补充"), user]
+  for (const effort of ["low", "high"]) {
+    expect(await send({ effort, messages })).toMatchObject({ instructions: "项目说明\n\n只给结论", input: [user, messages[3], user] })
+  }
+  const other = await send({ model: "deepseek-chat", effort: "high", messages })
+  expect(other).not.toHaveProperty("instructions")
+  expect(other.input).toEqual(messages)
+})
+
 test("本机计算仅回传函数输出和本轮必要的上下文，不用远端会话编号", async () => {
   const bodies: string[] = []
   const chunks = []

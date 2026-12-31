@@ -444,7 +444,8 @@ for (const red of [true, false]) test("多图已有一张落库，刷新后" + (
   }
   respond("绿", 200, { data: [{ b64_json: colors[1] }] })
   await expect(picture(page)).toHaveCount(1)
-  await expect.poll(async () => JSON.stringify(await get())).toContain(colors[1])
+  // 画好的图片立即写入，不等正文每 5 秒一次的保存。
+  await expect.poll(async () => JSON.stringify(await get()), { timeout: 2000 }).toContain(colors[1])
   await expect.poll(async () => (await images(page)).filter(item => item.image).length).toBe(1)
   await page.reload()
   await expect(page.getByText("正在取回图片")).toBeVisible()

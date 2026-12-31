@@ -86,6 +86,17 @@ test("手动压缩后只发送用户原话、官方压缩结果和新问题，�
   expect(bodies.map(body => read(body).prompt_cache_key)).toEqual([key, key, key, key])
 })
 
+test("压缩请求和之后的提问都带上用户自己的提示词，不改动内容", async () => {
+  const chat = await open(1000, round("1", "一", "二"))
+  saveChatSettings(chat.session.accountId, { systemPrompt: "只用英文回答" })
+  const bodies = mockTurns("responses", sealed("密文"), "ok")
+  await chat.compact()
+  await chat.ask("三")
+  expect(sent(bodies[0])).toEqual([user("一"), reply("二"), trigger])
+  expect(sent(bodies[1])).toEqual([user("一"), item("密文"), user("三")])
+  for (const body of bodies) expect(read(body).instructions).toMatch(/^只用英文回答\n\n对话中已经确定的事实/)
+})
+
 test("没有压缩过的对话不带会话编号和说明", async () => {
   const chat = await open(1000, [])
   const bodies = mockTurns("responses", "好的")
@@ -244,13 +255,14 @@ test("工作任务的工具结果过多时压缩较早的步骤，保留设置�
   expect(bodies[1]).toContain("乙乙")
   expect(bodies[1]).not.toContain("思考密文")
   const next = sent(bodies[2])
-  expect(next.slice(1)).toEqual([{ role: "system", content: "用中文" }, user("先前的问题"), user("请核实"), item("密文"),
+  expect(next).toEqual([user("先前的问题"), user("请核实"), item("密文"),
     { role: "user", content: expect.stringContaining('"call_id":"long"') }])
-  expect(next[0].role).toBe("system")
+  // 任务说明和用户的设置在前，压缩用的说明在后。
+  for (const index of [1, 2]) expect(read(bodies[index]).instructions).toMatch(/^处理用户委派的工作[^]*用中文\n\n对话中已经确定的事实/)
   expect(read(bodies[2]).prompt_cache_key).toBe(read(bodies[1]).prompt_cache_key)
   // 中途读不了时换回原来的步骤继续，不丢失也不重复。
   const restored = sent(bodies[4])
-  expect(restored.slice(1, 5)).toEqual([{ role: "system", content: "用中文" }, user("先前的问题"), reply("先前的回答"), user("请核实")])
+  expect(restored.slice(0, 3)).toEqual([user("先前的问题"), reply("先前的回答"), user("请核实")])
   expect(bodies[4].match(/"call_id":"long"/g)).toHaveLength(2)
   expect(restored.filter(value => value.type === "compaction")).toEqual([])
   expect(state.calls.map(c => c.phase)).toEqual(["completed", "completed"])

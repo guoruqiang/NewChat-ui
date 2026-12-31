@@ -2,13 +2,10 @@ import { ApiError } from "@/lib/types"
 
 export const compactionTrigger = { type: "compaction_trigger" }
 
-// Codex 每次都带 instructions。不带时有的上游会塞进自己的默认说明，压缩后只记得最后一条。
-const instructions = "你是通用聊天助手，遵循系统消息和用户的要求。对话中已经确定的事实（人名、数字、日期、编号、名称）和用户的要求，无论出自哪一方、出现在多早，都要完整记住，之后会用到。"
+/** 压缩请求和之后带着压缩结果的请求都加上这段说明，否则压缩后容易漏掉前面的内容。 */
+export const rememberPrompt = "对话中已经确定的事实（人名、数字、日期、编号、名称）和用户的要求，无论出自哪一方、出现在多早，都要完整记住，之后会用到。"
 
-/** 压缩请求和之后带着压缩结果的请求都要加的参数，上游按编号固定会话。 */
-export const compactionParams = (key?: string) => key ? { prompt_cache_key: key, instructions } : {}
-
-/** 与上面的参数配套的请求头。压缩请求另外声明支持官方压缩，不带时常被当成普通提问。 */
+/** 固定会话用的请求头，与 prompt_cache_key 相同。压缩请求另外声明支持官方压缩，不带时常被当成普通提问。 */
 export function compactionHeaders(body: { prompt_cache_key?: string; input?: object[] }): Record<string, string> {
   if (!body.prompt_cache_key) return {}
   return { "session-id": body.prompt_cache_key, ...body.input?.at(-1) === compactionTrigger && { "x-codex-beta-features": "remote_compaction_v2" } }

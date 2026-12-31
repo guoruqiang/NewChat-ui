@@ -170,8 +170,8 @@ test("真实运行时将正文和附件传给适配器，按本轮设置组装�
   expect(chats[0].body).toMatchObject({
     model: site.defaultModel,
     temperature: 0,
+    instructions: "简要回答",
     input: [
-      { role: "system", content: "简要回答" },
       { role: "user", content: [
         { type: "input_text", text: "介绍样本" },
         { type: "input_image", image_url: image },

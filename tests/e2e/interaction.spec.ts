@@ -2,7 +2,7 @@ import { expect, type Page } from "@playwright/test"
 import { openComposerMenu, selectCategory } from "./controls"
 import { test, waitForSavedReply } from "./mock-api"
 import {
-  ask, call, completions, join, latch, plan, question, responses, setup, shot, spawn, turn, useCompletions,
+  ask, call, completions, join, latch, plan, question, responses, setup, shot, spawn, turn, useCompletions, messagesOf,
 } from "./task-fixtures"
 
 test.use({ features: { unified: false } })
@@ -31,7 +31,7 @@ for (const width of [1280, 390]) for (const color of ["light", "dark"] as const)
     await page.route(protocol === "responses" ? responses : completions, async route => {
       const raw = route.request().postData()!
       const req = JSON.parse(raw)
-      const input = req.input ?? req.messages
+      const input = messagesOf(req)
       if (input[0].content.includes("只读子智能体")) {
         const name = input[1].content
         if (!raw.includes(addition)) {
@@ -132,10 +132,10 @@ for (const width of [1280, 390]) {
     let count = 0
     const parent: string[] = []
     await page.route(responses, async route => {
-      const req = route.request().postDataJSON()
-      if (req.input[0].content.includes("只读子智能体")) {
+      const input = messagesOf(route.request().postDataJSON())
+      if (input[0].content.includes("只读子智能体")) {
         count++
-        if (req.input[1].content === "停止这项") await waiting.ready
+        if (input[1].content === "停止这项") await waiting.ready
         return route.fulfill(turn("responses", "独立分析完成"))
       }
       parent.push(route.request().postData()!)
@@ -229,7 +229,8 @@ test("任务等待时更改语言保留答复和草稿，界面用英文，工�
   expect(requests).toHaveLength(2)
   const before = JSON.parse(requests[0])
   const after = JSON.parse(requests[1])
-  expect(after.input[0]).toEqual(before.input[0])
+  expect(after.instructions).toBe(before.instructions)
+  expect(before.instructions).toContain("处理用户委派的工作")
   expect(after.tools.find((t: { name: string }) => t.name === "update_plan"))
     .toEqual(before.tools.find((t: { name: string }) => t.name === "update_plan"))
   expect(requests[1]).toContain("用户已拒绝，禁止执行该操作。材料已足够")

@@ -1,7 +1,8 @@
+import { vendorOf } from "@/config/models"
 import { parseUsage } from "@/features/usage/store"
 import { IncompleteResponse } from "./errors"
 import { ApiError, type ChatDelta, type ChatRequest, type WireMessage } from "@/lib/types"
-import { compactionItem, compactionKey, compactionParams, compactionTrigger, isUnreadable, restoreOriginal } from "./compaction"
+import { compactionItem, compactionKey, compactionTrigger, isUnreadable, rememberPrompt, restoreOriginal } from "./compaction"
 import { localImage, type ImageEndpoints } from "./images"
 import { apiError, emptyResultError, isAbortError, isCallFailure, isFailure, limitError, networkError, readJson, ReportedNetworkError, responseError, toolError, type FailureFields } from "./errors"
 import { sourceLink } from "./search"
@@ -56,9 +57,30 @@ export function responseBody(options: ChatRequest) {
   return { ...baseBody(options), ...createToolRun(options).parameters() }
 }
 
-/** 发送一轮。压缩结果读不了时上游没有执行，换回原文再发一次，此后的轮次也用原文。 */
-async function submit(post: Post, body: { input: object[] }, input = body.input) {
-  const send = () => post({ ...body, ...compactionParams(compactionKey(body.input)) })
+const defaultPrompt = "你是通用聊天助手，遵循系统消息和用户的要求。"
+
+/**
+ * 开头的系统消息放进 instructions。OpenAI 的部分上游在缺少它时会塞进自己的默认说明，约 4,000 词元。
+ * 没有系统消息时，轻度思考不带，思考量更大或对话压缩过时带一句简短说明。其他厂商仍用系统消息。
+ */
+function withInstructions({ input, ...body }: { input: object[] }, { model, effort }: ChatRequest, key?: string) {
+  const items = input as { role?: string; content?: unknown }[]
+  const lead = vendorOf(model) === "OpenAI" ? items.findIndex(item => item.role !== "system" || typeof item.content !== "string") : 0
+  const parts = items.slice(0, Math.max(0, lead)).map(item => item.content as string)
+  if (!parts.length && (key || vendorOf(model) === "OpenAI" && effort && effort !== "low")) parts.push(defaultPrompt)
+  if (key) parts.push(rememberPrompt)
+  return { ...body, input: input.slice(Math.max(0, lead)), instructions: parts.join("\n\n") || undefined, prompt_cache_key: key }
+}
+
+/**
+ * 发送一轮。压缩结果读不了时上游没有执行，换回原文再发一次，此后的轮次也用原文。
+ * 带 fresh 时请上游压缩，历史里已有压缩结果就沿用它的编号，否则换了上游就读不了。
+ */
+async function submit(post: Post, body: { input: object[] }, options: ChatRequest, { input = body.input, fresh }: { input?: object[]; fresh?: string } = {}) {
+  const send = () => {
+    const next = withInstructions(body, options, compactionKey(body.input) ?? fresh)
+    return post(fresh ? { ...next, input: [...next.input, compactionTrigger] } : next)
+  }
   try {
     return await send()
   } catch (error) {
@@ -73,9 +95,7 @@ export async function* compactResponses(options: ChatRequest, post: Post): Async
   const base = baseBody(options)
   if (options.compact?.input) base.input = [...options.compact.input]
   const fresh = crypto.randomUUID()
-  // 历史里已有压缩结果时沿用它的编号，否则换了上游就读不了。
-  const key = () => compactionKey(base.input) ?? fresh
-  const res = await submit(body => post({ ...body, ...compactionParams(key()), input: [...base.input, compactionTrigger] }), base)
+  const res = await submit(post, base, options, { fresh })
   let done = false
   for await (const event of events(res, options.signal)) {
     const { type, response } = event
@@ -87,7 +107,7 @@ export async function* compactResponses(options: ChatRequest, post: Post): Async
     for (const item of [event.item, ...response?.output ?? []]) {
       if (done || item?.type !== "compaction" || !item.encrypted_content || type === "response.output_item.added") continue
       done = true
-      yield { compaction: { key: key(), id: item.id, data: item.encrypted_content } }
+      yield { compaction: { key: compactionKey(base.input) ?? fresh, id: item.id, data: item.encrypted_content } }
     }
     if (type === "response.completed") return
   }
@@ -477,7 +497,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
     const body = { ...base, input: tools.replay(base.input), ...params }
     const offeredSearch = "tools" in body && Array.isArray(body.tools) && body.tools.some(tool => tool.type === "web_search")
     try {
-      res = await submit(post, body, base.input)
+      res = await submit(post, body, options, { input: base.input })
       const collected = trackOutput(res.status)
       for await (const event of events(res, signal, task?.received)) {
         // 缺失类型可出现在元数据帧。类型损坏时先检查明确拒绝，再阻止关联工具使用旧参数。

@@ -80,3 +80,8 @@ export async function setLimit(page: Page, limit: number) {
   await settings.getByRole("button", { name: "保存模型" }).click()
   await settings.getByRole("button", { name: "关闭", exact: true }).click()
 }
+
+/** 发给模型的全部消息。Responses 接口开头的系统消息在 instructions 里，两种接口统一成一个列表。 */
+export function messagesOf(body: { instructions?: string; input?: object[]; messages?: object[] }) {
+  return [...body.instructions ? [{ role: "system", content: body.instructions }] : [], ...body.input ?? body.messages ?? []] as any[]
+}

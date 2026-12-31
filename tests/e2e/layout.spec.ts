@@ -644,7 +644,7 @@ test("从加号选择助手、取消或保存自定义提示词，草稿与后�
   await expect(box).toHaveValue("帮我润色这段话")
   await box.press("Enter")
   await expect(page.getByText(reply)).toBeVisible()
-  expect(JSON.parse(api.chats[0]).input[0]).toEqual({ role: "system", content: assistants[0].systemPrompt })
+  expect(JSON.parse(api.chats[0]).instructions).toBe(assistants[0].systemPrompt)
 
   const prompt = page.getByRole("region", { name: "个性化", exact: true })
   await box.fill("再短一点")
@@ -661,7 +661,7 @@ test("从加号选择助手、取消或保存自定义提示词，草稿与后�
   }
   await box.press("Enter")
   await expect(page.getByText(reply)).toHaveCount(2)
-  expect(JSON.parse(api.chats[1]).input[0]).toEqual({ role: "system", content: "只输出修改后的句子。" })
+  expect(JSON.parse(api.chats[1]).instructions).toBe("只输出修改后的句子。")
   await page.mouse.move(1, 1)
   await page.screenshot({ path: info.outputPath("chat-dark.png"), animations: "disabled" })
 })
@@ -692,7 +692,7 @@ test("手机上保存助手设置后限制发送的上下文，导出仍保留�
     await expect(page.getByText(reply)).toHaveCount(index + 1)
     expect(JSON.parse(api.chats[index])).toMatchObject({
       temperature: 0,
-      input: [{ role: "system", content: "只给出结论。" }, { role: "user", content: question }],
+      instructions: "只给出结论。", input: [{ role: "user", content: question }],
     })
   }
   await checkWidth(page)

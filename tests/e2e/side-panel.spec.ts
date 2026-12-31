@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test"
 import { home, test, waitForSavedReply } from "./mock-api"
 import { button, closeFile, panel, pick, writeFile } from "./artifact-fixtures"
-import { ask, call, join, latch, plan, responses, setup, shot, spawn, turn } from "./task-fixtures"
+import { ask, call, join, latch, messagesOf, plan, responses, setup, shot, spawn, turn } from "./task-fixtures"
 import { openComposerMenu } from "./controls"
 
 test.use({ features: { autoOpen: false } })
@@ -14,7 +14,7 @@ for (const stopFirst of [true, false]) {
     let main = 0
     const children: string[] = []
     await page.route(responses, async route => {
-      const input = route.request().postDataJSON().input
+      const input = messagesOf(route.request().postDataJSON())
       if (input[0].content.includes("只读子智能体")) {
         const title = input[1].content
         children.push(title)

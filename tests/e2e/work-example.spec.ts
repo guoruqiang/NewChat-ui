@@ -2,7 +2,7 @@ import { mkdir, writeFile as writeBytes } from "node:fs/promises"
 import { expect } from "@playwright/test"
 import JSZip from "jszip"
 import { test, waitForSavedReply } from "./mock-api"
-import { ask, call, completions, join, latch, responses, setup, shot, spawn, turn, useCompletions } from "./task-fixtures"
+import { ask, call, completions, join, latch, messagesOf, responses, setup, shot, spawn, turn, useCompletions } from "./task-fixtures"
 import { action, button, closeFile, download, edit, history, openFile, panel, pick, writeFile } from "./artifact-fixtures"
 
 test.use({ features: { unified: false, autoOpen: false } })
@@ -53,7 +53,7 @@ for (const width of [1280, 390]) for (const color of ["light", "dark"] as const)
     await page.route(protocol === "responses" ? responses : completions, async route => {
       const raw = route.request().postData()!
       const body = JSON.parse(raw)
-      const input = body.input ?? body.messages
+      const input = messagesOf(body)
       if (input[0].content.includes("只读子智能体")) {
         if (!raw.includes(addition)) {
           agents.push(raw)

@@ -5,7 +5,7 @@ import type { Phrase } from "../../src/i18n/zh-CN"
 import { button, directory, download, proposed, selectAnswer, writeFile } from "./artifact-fixtures"
 import { openComposerMenu, selectCategory } from "./controls"
 import { site, storage, test, waitForSavedReply } from "./mock-api"
-import { ask, calculate, call, completions, join, latch, plan, question, responses, setup, shot, spawn, turn } from "./task-fixtures"
+import { ask, calculate, call, completions, join, latch, messagesOf, plan, question, responses, setup, shot, spawn, turn } from "./task-fixtures"
 
 const en = { ...base, ...moreEnglish }
 
@@ -58,8 +58,7 @@ for (const language of ["zh-CN", "en"]) for (const width of [1280, 390]) for (co
       const main: string[] = []
       await page.route(endpoint, async route => {
         const raw = route.request().postData()!
-        const { input, messages } = JSON.parse(raw)
-        const items = input ?? messages
+        const items = messagesOf(JSON.parse(raw))
         if (items[0].content.includes("只读子智能体")) {
           children.push(items[1].content)
           await workers.ready
