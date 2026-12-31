@@ -10,7 +10,6 @@ import { taskMode } from "@/lib/chat-options"
 import { contextEstimate, latestCompact, queueDetails, queuedQuestions, quotedText } from "@/runtime/context"
 import { cn } from "@/lib/utils"
 import { field, ghostButton, mono } from "./surfaces"
-import { TaskControls, taskLabel } from "./task-activity"
 
 function QueueEntry({ item, index, memories }: { item: QueueItemState; index: number; memories: Memory[] }) {
   const t = useT()
@@ -90,18 +89,16 @@ export default function MessageQueue({ task, disabled, primary }: {
   const queueOnly = !!attachments.length || quotedText(text, quote).length > 4000
   const action = "rounded-full border px-3 py-2 disabled:opacity-50"
   const active = "bg-primary text-primary-foreground"
+  const drafting = task && !task.ended && (!!text.trim() || !!attachments.length)
+  if (!drafting && !queue.length) return null
   return <div data-slot="message-queue" className="flex min-w-0 flex-col gap-1 px-2 pt-1">
-    {task && <div role="group" aria-label={t("任务进度")} className="flex items-center gap-2 text-sm">
-      <span className="min-w-0 flex-1 truncate">{taskLabel(task)}</span>
-      <TaskControls task={task} compact />
-    </div>}
     {!!queue.length && <>
       <span className={cn(mono, "text-muted-foreground")}>{t("待发送 · {n}", { n: queue.length })}</span>
       <ul className="flex max-h-32 flex-col gap-1 overflow-auto">
         {queue.map((item, index) => <QueueEntry key={item.id} item={item} index={index} memories={memories} />)}
       </ul>
     </>}
-    {task && !task.ended && (!!text.trim() || !!attachments.length) && <div className="flex flex-wrap gap-1 text-xs">
+    {drafting && <div className="flex flex-wrap gap-1 text-xs">
       {!task.finalRound && !research && <button type="submit" name="supplement"
         className={cn(action, primary === "supplement" ? active : "hover:bg-muted")}
         disabled={!text.trim() || queueOnly}>{t("补充当前任务")}</button>}

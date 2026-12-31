@@ -228,7 +228,9 @@ test("流中报错保留已有的思考和正文，界面能读到错误分类",
   const thread = renderThread(site.defaultModel)
   act(() => { thread.append("问题") })
   await waitFor(() => expect(thread.getState().messages.at(-1)).toMatchObject({
-    content: [{ type: "reasoning", text: "前提" }, { type: "text", text: "部分回答" }],
+    // 用时从提问算到正文开始。
+    content: [{ type: "reasoning", text: "前提", timing: { startedAt: expect.any(Number), completedAt: expect.any(Number) } },
+      { type: "text", text: "部分回答" }],
     status: {
       type: "incomplete",
       reason: "error",

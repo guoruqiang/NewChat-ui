@@ -104,6 +104,23 @@ test("搜索来源去重，拒绝脚本链接，不重复输出最终文本和�
     { searching: "" }, { reasoning: "摘要" }, { text: "回答" }])
 })
 
+test("思考摘要换段和换轮时空一行，同一段的分片直接相连", async () => {
+  const think = (delta: string, summary_index: number) =>
+    ({ type: "response.reasoning_summary_text.delta", item_id: "r", output_index: 0, summary_index, delta })
+  const read = async (...rounds: object[][]) => {
+    const post = vi.fn()
+    for (const round of rounds) post.mockResolvedValueOnce(new Response(sse(round)))
+    let text = ""
+    for await (const chunk of streamResponses({ ...question(), enabledTools: ["calculate"] }, post)) text += chunk.reasoning ?? ""
+    return text
+  }
+  const sum = { ...call, namespace: undefined, name: "calculate", arguments: '{"a":1,"b":2,"operation":"add"}' }
+  const last = [think("第三段", 0), { type: "response.output_text.delta", delta: "3" }, completed()]
+  expect(await read([think("第一", 0), think("段", 0), think("第二段", 1), completed(sum)], last)).toBe("第一段\n\n第二段\n\n第三段")
+  // 渠道不逐段发送时，从完成帧读取。
+  expect(await read([completed({ type: "reasoning", id: "r", summary: [{ text: "甲" }, { text: "乙" }] }, final)])).toBe("甲\n\n乙")
+})
+
 test("非流式返回的图像只接受本地内容，未实际联网时给出提示", async () => {
   const post = async () => Response.json({ output: [
     { type: "function_call", name: "generate_image", call_id: "draw", arguments: '{"prompt":"圆点"}' },

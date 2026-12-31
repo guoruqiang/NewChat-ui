@@ -28,7 +28,7 @@ export function interruptedContent(parts: readonly ThreadAssistantMessagePart[],
   return [
     { type: "data" as const, name: "task", data: state },
     ...state.calls.map(call => taskCallPart(call, state.agents)),
-    ...parts.filter(p => p.type !== "tool-call" && !(p.type === "data" && p.name === "task")),
+    ...parts.filter(p => p.type !== "tool-call" && !(p.type === "data" && (p.name === "task" || p.name === "searching"))),
   ]
 }
 

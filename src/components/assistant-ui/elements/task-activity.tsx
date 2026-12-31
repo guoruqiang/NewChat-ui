@@ -1,26 +1,27 @@
 import { imageTools } from "@/lib/image-data"
 import { ResearchReport } from "@/features/research/report"
 import { ArtifactCards } from "@/features/artifacts/cards"
-import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react"
+import { lazy, Suspense, useContext, useEffect, useRef, useState, type ReactNode } from "react"
 import { SidePanelContext } from "@/components/layout/artifact-context"
-import { useAui, useAuiState } from "@assistant-ui/react"
-import { countLabel, number, translate, useT, type Phrase } from "@/i18n"
+import { useAuiState } from "@assistant-ui/react"
+import { countLabel, translate, useT, type Phrase } from "@/i18n"
 import { activity } from "@/i18n/notices"
-import { clean, publicError, type TaskState } from "@/runtime/tasks/state"
+import { clean, publicError, type Phase, type TaskState } from "@/runtime/tasks/state"
 import { requestText } from "@/runtime/model-adapter"
 import { expireSession } from "@/features/auth/auth-store"
 import { ApiError } from "@/lib/types"
 import { useFeature } from "@/lib/chat-options"
 import { readResult } from "@/features/runner/result"
 import { unavailable } from "@/features/runner/fallback"
-import { RunActivity, type RunActivityEntry } from "./run-activity"
 import { AgentPlan, phases, stepProgress } from "./agent-plan"
 import { AgentStatus } from "./agent-status.aui"
 import { ApprovalCard } from "./approval-card"
 import { activeTask } from "@/runtime/tasks/active"
 import { getSession } from "@/lib/api/session"
+import { useReplyCollecting } from "@/lib/image-progress"
+import { visibleText } from "./citations"
 import TaskRecovery from "./task-recovery"
-import { stopCurrentTask } from "./task-controls"
+import { Sources, sourcesOf, Thinking, Thought, thoughtSeconds, useThoughtLabel } from "./thinking"
 
 const TerminalBlock = lazy(() => import("./terminal-block").catch(unavailable))
 const labels = {
@@ -35,12 +36,15 @@ function chapters(done: number, total: number) {
   return total === 1 ? translate("已完成 {done}/1 章", { done }) : translate("已完成 {done}/{total} 章", { done, total })
 }
 
-export function taskLabel({ steps, phase, preset }: TaskState, done = steps.filter(s => s.phase === "completed").length) {
-  const current = phase === "running" && steps.find(s => s.phase === "running")?.title
-  const title = current || translate(phase === "failed" && steps.length > done ? "未完成" : phases[phase])
-  if (!steps.length) return title
-  if (preset !== "research") return title + " · " + stepProgress(done, steps.length)
-  return (phase === "completed" ? "" : title + " · ") + chapters(done, steps.length)
+/** 生成中说明当前在做什么。没有正常完成时说明状态，有步骤时附上完成数量。 */
+function taskLabel({ steps, calls, preset }: TaskState, phase: Phase, done: number, searching: boolean) {
+  const busy = phase === "running" || phase === "waiting"
+  const call = calls.findLast(c => !c.ended && c.name !== "update_plan")?.name
+  const doing: Phrase = searching || call === "web_run" ? "正在搜索" : call && imageTools.includes(call) ? "正在生成图像"
+    : call && Object.hasOwn(labels, call) ? labels[call as keyof typeof labels] : "思考中"
+  const title = busy && steps.find(s => s.phase === "running")?.title ||
+    translate(busy ? doing : phase === "failed" && steps.length > done ? "未完成" : phases[phase])
+  return !steps.length ? title : title + " · " + (preset === "research" ? chapters : stepProgress)(done, steps.length)
 }
 
 function ProgressQuestion({ task }: { task: TaskState }) {
@@ -99,102 +103,124 @@ function LastReceived() {
   return <span>{seconds < 60 ? t("{n} 秒前收到内容", { n: seconds }) : t("{n} 分钟前收到内容", { n: Math.floor(seconds / 60) })}</span>
 }
 
-export function TaskControls({ task, compact }: { task: TaskState; compact?: boolean }) {
+/** 暂停和进度询问收在详情里。暂停后要能直接继续，按钮显示在外面。 */
+function TaskControls({ task }: { task: TaskState }) {
   const t = useT()
-  const aui = useAui()
   const live = activeTask(task.id, getSession())
   if (!live || task.ended) return null
   const paused = task.phase === "paused"
   return <div className="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">
-    {!task.question && <button type="button" className="hover:bg-muted rounded-full border px-3 py-2"
+    {!task.question && <button type="button" autoFocus={paused} className="hover:bg-muted rounded-full border px-3 py-2"
       onClick={() => paused ? live.interaction.resume() : live.interaction.pause()}>
-      {compact ? t(paused ? "继续" : "暂停") : t(paused ? "继续任务" : "暂停任务")}
+      {t(paused ? "继续任务" : "暂停任务")}
     </button>}
-    <button type="button" className="hover:bg-muted rounded-full px-3 py-2"
-      onClick={() => stopCurrentTask(aui, task.id)}>{t(compact ? "停止" : "全部停止")}</button>
-    {!compact && task.phase === "running" && <LastReceived />}
-    {!compact && task.phase === "running" && <ProgressQuestion key={task.id} task={task} />}
-    {!compact && paused && task.inFlight > 0 && <span>{t("仍有 {n} 个请求在途", { n: task.inFlight })}</span>}
+    {task.phase === "running" && <LastReceived />}
+    {task.phase === "running" && <ProgressQuestion key={task.id} task={task} />}
+    {paused && task.inFlight > 0 && <span>{t("仍有 {n} 个请求在途", { n: task.inFlight })}</span>}
   </div>
 }
 
 export default function TaskActivity({ data }: { data: unknown }) {
   const t = useT()
+  const named = useThoughtLabel()
   const showPanel = useContext(SidePanelContext)
-  const [open, setOpen] = useState(false)
   const active = useAuiState(s => s.message.status?.type === "running")
+  const parts = useAuiState(s => s.message.parts)
+  const failed = useAuiState(s => s.message.status?.type === "incomplete" && s.message.status.reason === "error")
+  const collecting = useReplyCollecting(useAuiState(s => s.message.id))
   const task = data as TaskState
   const { steps, calls, events } = task
   const live = active && activeTask(task.id, getSession())
-  const phase = !active && !task.ended ? "interrupted" : task.phase
+  // 取回时任务在后端继续，本机保存的状态仍是中断。
+  const phase = active && collecting ? "running" : !active && !task.ended ? "interrupted" : task.phase
   const running = phase === "running"
+  const answered = parts.some(p => p.type === "text" && !!p.text.trim()) && steps.every(s => s.phase === "completed")
+  const busy = (running || phase === "waiting") && !answered
+  const sources = sourcesOf(parts)
+  const thought = events.findLastIndex(e => e.kind === "thought")
   const completed = steps.filter(s => s.phase === "completed").length
-  const entries: RunActivityEntry[] = []
+  const entries: { id: string; content: ReactNode }[] = []
   const attempted = calls.some(c => c.name === "run_code")
   let ran = false
-  if (steps.length) entries.push({ id: "plan", kind: "commentary", label: "", content: task.preset === "research"
+  if (steps.length) entries.push({ id: "plan", content: task.preset === "research"
     ? <ResearchReport steps={steps} running={running} progress={chapters(completed, steps.length)} />
     : <AgentPlan steps={steps} running={running} /> })
-  if (task.agents.length) entries.push({ id: "agents", kind: "tool", label: "", content: <>
+  if (task.agents.length) entries.push({ id: "agents", content: <>
     <AgentStatus task={task} />
     <button type="button" className="text-muted-foreground mt-2 text-xs hover:underline"
       onClick={() => showPanel(task.id)}>{t("在右侧栏查看")}</button>
   </> })
   for (const [index, event] of events.entries()) {
     const id = String(index)
+    if (event.kind === "thought" && event.text) {
+      entries.push({ id, content: <Thought text={event.text} active={busy && index === thought} /> })
+    }
     if (event.kind === "note" && event.text) {
-      entries.push({ id, kind: "commentary", label: "", content: <p className="whitespace-pre-wrap">{activity(event.text)}</p> })
+      entries.push({ id, content: <p className="whitespace-pre-wrap">{activity(event.text)}</p> })
     }
     if ((event.kind === "supplement" || event.kind === "question" || event.kind === "answer") && event.text) {
       const label = event.kind === "supplement" ? t("你已补充") : event.kind === "question" ? t("向你提问") : t("你已答复")
-      entries.push({ id, kind: "commentary", label: "", content:
+      entries.push({ id, content:
         <p className="whitespace-pre-wrap"><span className="text-muted-foreground">{label} · </span>
           {event.kind === "answer" ? activity(event.text) : event.text}</p> })
     }
     if (event.kind === "lift") {
-      entries.push({ id, kind: "commentary", label: "", content: <p className="text-muted-foreground">{t("已撤销限定")}</p> })
+      entries.push({ id, content: <p className="text-muted-foreground">{t("已撤销限定")}</p> })
     }
     if (event.kind !== "call") continue
     const call = calls.find(c => c.id === event.callId)
-    if (!call || ["spawn_agent", "wait_agent", "request_user_input"].includes(call.name) && call.phase !== "failed") continue
+    if (!call || ["update_plan", "spawn_agent", "wait_agent", "request_user_input"].includes(call.name) && call.phase !== "failed") continue
     const name = Object.hasOwn(labels, call.name) ? t(labels[call.name as keyof typeof labels]) : call.name
     const result = call.name === "run_code" && call.output ? readResult(call.output, getSession()?.apiKey) : undefined
     if (result && result.exitCode !== null) ran = true
-    entries.push({ id, kind: "tool", label: "", content:
+    const title = `${name} · ${t(phases[call.phase])}`
+    const output = call.output && call.name !== "wait_agent" && <p className="text-muted-foreground max-h-44 overflow-auto whitespace-pre-wrap text-xs">
+      {call.name === "run_code" && (task.readOnly || call.phase === "completed") ? t("运行记录无效，无法显示。") : activity(visibleText(call.output))}
+    </p>
+    // 搜索原文很长，来源已另外列出，默认收起。失败时直接显示原因。
+    const folded = call.name === "web_run" && call.phase === "completed" && !!output
+    entries.push({ id, content:
       <div className="flex min-w-0 flex-col gap-1">
-        <span>{name} · {t(phases[call.phase])}</span>
+        {folded ? <details><summary className="cursor-pointer">{title}</summary>{output}</details> : <span>{title}</span>}
         {call.reusedFrom && <span className="text-xs">{t("已使用保存的结果")}</span>}
-        {result ? <Suspense><TerminalBlock result={result} /></Suspense> :
-          call.output && call.name !== "wait_agent" && <p className="text-muted-foreground max-h-44 overflow-auto whitespace-pre-wrap text-xs">
-            {call.name === "run_code" && (task.readOnly || call.phase === "completed") ? t("运行记录无效，无法显示。") : activity(call.output)}
-          </p>}
+        {result ? <Suspense><TerminalBlock result={result} /></Suspense> : !folded && output}
       </div>,
     })
   }
-  const status = phase === "completed" ? "complete" : phase === "failed" ? "error" : phase === "input" ? "requires-action"
-    : phase === "cancelled" ? "cancelled" : running ? "running" : "incomplete"
-  const label = taskLabel({ ...task, phase }, completed)
-  const duration = task.ended && task.ended - task.started >= 1000 ? t("用时 {seconds} 秒", { seconds: number(Math.max(0, Math.round((task.ended - task.started) / 100) / 10)) }) : undefined
-  return <RunActivity className="mb-2" status={status} statusLabel={label} open={open} onOpenChange={setOpen}
-    durationLabel={duration} entries={entries}
-    attention={<>
-      {task.ended && steps.length > completed && <p className="text-muted-foreground text-sm">{task.preset === "research"
-        ? countLabel(steps.length - completed, "还有 1 章未完成", "还有 {n} 章未完成")
-        : t("还有 {n} 步未完成", { n: steps.length - completed })}</p>}
-      <TaskRecovery task={task} />
-      {live && !task.ended && !!task.limits?.length && <div role="status" data-slot="task-limits"
-        className="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">
-        <span>{task.limits.includes("project") ? t("已按你的补充限定：只用本次附件，不再联网。") : t("已按你的补充限定：不再联网。")}</span>
-        {!task.finalRound && <button type="button" className="hover:bg-muted rounded-full border px-3 py-1.5"
-          onClick={() => live.interaction.lift()}>{t("撤销限定")}</button>}
-      </div>}
-      {live && task.question && <ApprovalCard key={task.question.id} taskId={task.id} question={task.question} />}
-      {live && <TaskControls task={task} />}
-    </>}>
+  if (sources.size) entries.push({ id: "sources", content: <Sources sources={sources} /> })
+  // 正文已经开始或任务已完成时，与普通回答显示一样。
+  const settled = phase === "completed" || !busy && (running || phase === "waiting")
+  const label = settled ? named(sources.size) : taskLabel(task, phase, completed, parts.some(p => p.type === "data" && p.name === "searching"))
+  const worked = !!steps.length || !!calls.length
+  // 没有步骤的问答出错时，错误栏已说明原因，不再重复写状态。
+  const shown = !!entries.length || !settled && !failed
+  return <div data-slot="run-activity" className="mb-2 flex min-w-0 flex-col gap-3 empty:hidden">
+    {shown && <Thinking active={busy} label={label} full={worked}
+      seconds={settled ? thoughtSeconds(task.started, task.answered) : undefined}>
+      {!!entries.length && <>
+        <ol className="flex min-w-0 flex-col gap-3 wrap-anywhere">
+          {entries.map(({ id, content }) => <li key={id}>{content}</li>)}
+        </ol>
+        {live && running && worked && <TaskControls task={task} />}
+      </>}
+    </Thinking>}
+    {shown && <span role="status" aria-atomic="true" className="sr-only">{label}</span>}
+    {task.ended && !running && steps.length > completed && <p className="text-muted-foreground text-sm">{task.preset === "research"
+      ? countLabel(steps.length - completed, "还有 1 章未完成", "还有 {n} 章未完成")
+      : t("还有 {n} 步未完成", { n: steps.length - completed })}</p>}
+    <TaskRecovery task={task} />
+    {live && !task.ended && !!task.limits?.length && <div role="status" data-slot="task-limits"
+      className="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">
+      <span>{task.limits.includes("project") ? t("已按你的补充限定：只用本次附件，不再联网。") : t("已按你的补充限定：不再联网。")}</span>
+      {!task.finalRound && <button type="button" className="hover:bg-muted rounded-full border px-3 py-1.5"
+        onClick={() => live.interaction.lift()}>{t("撤销限定")}</button>}
+    </div>}
+    {live && task.question && <ApprovalCard key={task.question.id} taskId={task.id} question={task.question} />}
+    {live && phase === "paused" && <TaskControls task={task} />}
     {attempted && task.readOnly ? <p className="text-muted-foreground text-xs">{t("导入的运行记录，未在本机执行。")}</p> :
       task.mode === "code" && (ran || !attempted && !!task.ended) && <p className="text-muted-foreground text-xs">
         {t(ran ? "已运行代码片段，未验证整个项目。" : "本次任务中，代码和测试均未运行。")}
       </p>}
     {!!task.artifacts?.length && <ArtifactCards files={task.artifacts} code={calls.some(c => c.name === "propose_change")} temporary={task.temporary} />}
-  </RunActivity>
+  </div>
 }

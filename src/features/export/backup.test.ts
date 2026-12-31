@@ -53,6 +53,22 @@ test("备份保留分支、标题、图片和文档，追加导入时重建会�
   expect((await source.list()).threads).toHaveLength(1)
 })
 
+test("备份往返保留思考内容和用时，用时格式不对时拒绝导入", async () => {
+  const timing = { startedAt: 1000, completedAt: 13000 }
+  const message = { ...answer, id: "a", content: [{ type: "reasoning", text: "先想", timing: { ...timing, extra: "不导出" } }, ...answer.content] }
+  const source = createChatStorage("thought-source")
+  const { remoteId } = await source.initialize("start")
+  await set(prefixFor("thought-source") + "messages:" + remoteId,
+    JSON.stringify({ ...conversation, messages: [conversation.messages[0], { parentId: "q", message }] }))
+  const backup = await exportConversations("thought-source")
+  expect(backup).not.toContain("不导出")
+  expect(await importConversations("thought-target", backup)).toBe(1)
+  const [{ remoteId: copied }] = (await createChatStorage("thought-target").list()).threads
+  const restored = JSON.parse((await get<string>(prefixFor("thought-target") + "messages:" + copied))!)
+  expect(restored.messages[1].message.content[0]).toEqual({ type: "reasoning", text: "先想", timing })
+  await expect(importConversations("thought-target", backup.replace("13000", '"13000"'))).rejects.toThrow("对话备份格式不正确。")
+})
+
 test("备份往返仅保留用户引用的原文和消息编号，剔除额外字段并脱敏", async () => {
   const quote = { text: "内容 sk-quoted-secret", messageId: "a", extra: "不导出" }
   const message = { ...user, id: "q2", metadata: { custom: { quote, extra: "不导出" } } }

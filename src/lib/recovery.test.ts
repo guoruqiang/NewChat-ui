@@ -516,6 +516,27 @@ test("等着接着做的任务只在十分钟内推迟定时检查", async () =>
   expect(canContinue("offered")).toBe(true)
 })
 
+test.each(["完整", "中断"])("离开期间的思考写进这一轮，已保存的更长时不被替换 %s", async last => {
+  await checkpoint({ events: [{ kind: "start", at: 1 }, { kind: "request", at: 2 }, { kind: "thought", at: 2, text: "上一轮" },
+    { kind: "call", at: 3, callId: "c" }, { kind: "request", at: 4 },
+    ...last === "中断" ? [{ kind: "thought" as const, at: 4, text: "先想到的，后来想到的" }] : [], { kind: "end", at: 5 }] })
+  backend.answer(call => {
+    call.res.writeHead(200, { "content-type": "text/event-stream" })
+    call.res.write(event({ type: "response.reasoning_summary_text.delta", delta: "先想到的" }))
+    if (last === "中断") return call.res.end()
+    call.res.write(event({ type: "response.reasoning_summary_text.delta", delta: "，后来想到的" }))
+    return call.res.end(event({ type: "response.output_text.delta", delta: "答复" }) + event({ type: "response.completed" }))
+  })
+  await leave(taskRequest())
+  start(session)
+  await finished()
+  const { state } = await task()
+  expect(state.events.flatMap(e => e.kind === "thought" || e.kind === "request" ? [e.text ?? "请求"] : []))
+    .toEqual(["请求", "上一轮", "请求", "先想到的，后来想到的"])
+  // 离开期间的实际用时无从得知，不显示。
+  expect(state.answered).toBeUndefined()
+})
+
 test("取不回时保留检查点和待核对的模型请求，显示原因", async () => {
   await checkpoint({}, [{ type: "text", text: "开头" }])
   backend.answer(call => call.res.writeHead(500, { "content-type": "application/json" }).end("{\"error\":{\"message\":\"渠道故障\"}}"))

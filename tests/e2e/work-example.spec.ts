@@ -95,7 +95,7 @@ for (const width of [1280, 390]) for (const color of ["light", "dark"] as const)
     }
     expect(main[1]).toContain("滴灌 120 与 125 元冲突")
     expect(main[1]).toContain("沟灌未列节水率")
-    await page.locator("[data-slot=run-activity]").getByRole("button", { name: /已完成 · 3\/3 步/ }).click()
+    await page.locator("[data-slot=run-activity]").getByRole("button", { name: /^思考过程/ }).click()
     await expect(page.getByText(done)).toBeVisible()
     await expect(page.locator("[data-role=assistant] [data-slot=artifact-card]")).toHaveCount(2)
     const side = page.getByRole("region", { name: "右侧栏" })

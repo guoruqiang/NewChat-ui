@@ -30,7 +30,7 @@ export type Agent = {
   sources: { url: string; title: string }[]; calls: Invocation[]; error?: string
 }
 export type TaskEvent = {
-  at: number; kind: "start" | "request" | "plan" | "call" | "result" | "note" | "end" | "supplement" | "answer" | "question" | "lift"
+  at: number; kind: "start" | "request" | "plan" | "call" | "result" | "note" | "end" | "supplement" | "answer" | "question" | "lift" | "thought"
   callId?: string; stepId?: string; text?: string; scope?: string
 }
 export type TaskInput = {
@@ -56,6 +56,8 @@ export type TaskState = {
   parentId: string; projectId?: string; files: string[]; model: string; effort?: string; protocol: "chat" | "responses"
   enabled: NonNullable<ChatRequest["enabledTools"]>; required: NonNullable<ChatRequest["requiredTools"]>
   started: number; ended?: number; phase: Phase; requests: number; outputBytes: number
+  /** 最后一段正文开始的时间，用来显示思考了多久。 */
+  answered?: number
   target?: ArtifactRef; artifacts?: ArtifactRef[]; restrictedFrom?: number; partial?: boolean
   temporary?: boolean; storageFailed?: boolean; readOnly?: boolean; resumedFrom?: string; scope?: string; uncertain?: string[]
   // limits 是 denied 中由补充内容识别出的部分，界面显示并可撤销。
@@ -63,7 +65,7 @@ export type TaskState = {
   steps: Step[]; calls: Invocation[]; events: TaskEvent[]; agents: Agent[]
 }
 
-// 只保留可公开的结果和绑定标识。密钥、协议回放、推理内容、原始参数和 AbortSignal 均留在执行栈。
+// 只保留可公开的结果、思考摘要和绑定标识。密钥、协议回放、加密推理、原始参数和 AbortSignal 均留在执行栈。
 export function initialState(input: TaskInput): TaskState {
   const { mode, request, project, messages, session, messageId, threadId } = input
   const started = Date.now()
@@ -117,6 +119,14 @@ export function partFor(call: Invocation): ThreadAssistantMessagePart {
     type: "tool-call", toolCallId: call.id, toolName: call.name, args, argsText: JSON.stringify(args),
     result: call.output, isError: call.ended !== undefined && call.phase !== "completed",
   }
+}
+
+/** 每轮的思考存成一条事件，排在该轮的工具调用之前。partial 表示没有取完，已保存的更长时不替换。 */
+export function saveThought(state: TaskState, text: string, partial = false) {
+  const asked = state.events.findLastIndex(e => e.kind === "request")
+  const saved = state.events.find((e, i) => i > asked && e.kind === "thought")
+  if (!saved) state.events.splice(asked + 1, 0, { kind: "thought", at: state.events[asked]?.at ?? state.started, text })
+  else if (!partial || text.length > (saved.text?.length ?? 0)) saved.text = text
 }
 
 export function finishState(state: TaskState, phase: Phase, detail?: string) {

@@ -1,7 +1,6 @@
 import { validImageOptions } from "@/lib/image-options"
 import { imageRefs } from "./image-refs"
 import { parseUsage, recordUsage } from "@/features/usage/store"
-import { showAccepted } from "@/lib/image-progress"
 import { onHistoryRemoval } from "@/lib/storage"
 import { report } from "@/features/attention/store"
 import { isPartialRevision, takeRevision } from "@/features/artifacts/grant"
@@ -74,7 +73,6 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       (choice === "research" || choice === "image") ? choice : undefined
     if (preset === "research" && !required.includes("web_search")) required.push("web_search")
     let draft: ReplyDraft | undefined
-    let accepted: (() => void) | undefined
     try {
       if (!model) throw new ApiError("model", "请先选择可用模型。")
       if (snapshot && snapshot.model !== model) throw new ApiError("model", "模型已切换，请确认后重试。")
@@ -169,7 +167,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       const target = preset === "image" && runConfig.custom?.imageTarget
       const imageTarget = recovery?.state.imageTarget ?? (target ? refs?.find(ref => ref.imageId === target)?.id : undefined)
       if (target && !imageTarget) throw new ApiError("server", "原图已不在当前对话分支，请重新选择。")
-      const reply = new ReplyContent(session?.apiKey)
+      const reply = new ReplyContent(session?.apiKey, undefined, Date.now())
       if (notice) reply.note(notice)
       // 对话里已有的摘要不重复保存。
       if (messages.some(m => m.metadata.custom.compact === compact)) compact = undefined
@@ -190,10 +188,7 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
         reply: threadId && unstable_parentId && unstable_assistantMessageId ? {
           parentId: unstable_parentId, messageId: unstable_assistantMessageId, custom,
           prepare: async () => reply.save(),
-          accepted: () => {
-            draft?.relax()
-            accepted ??= showAccepted(unstable_assistantMessageId)
-          },
+          accepted: () => draft?.relax(),
         } : undefined,
         searchId: unstable_threadId || messages[0]?.id,
         searchInput: enabled.web_search && !isolated ? recentText(messages, settings.contextCount) : undefined,
@@ -233,7 +228,6 @@ export function createModelAdapter(projectId?: () => unknown, getThreadId?: () =
       // 界面层捕获 ApiError，负责恢复草稿并提供相应操作。
       throw error
     } finally {
-      accepted?.()
       // 必须先于运行时写入最终结果完成，否则旧存档会覆盖完整回答。
       await draft?.close()
       if (threadId && (abortSignal.aborted || session !== getSession())) report(session.accountId, threadId)

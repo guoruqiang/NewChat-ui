@@ -54,7 +54,8 @@ for (const width of [1280, 390]) {
     await expect(page.locator(".chat-composer")).not.toContainText(/工作|额外消耗额度/)
     await ask(page, "逐步核实")
     await waitForSavedReply(page, "收到第2问")
-    await expect(page.locator("[data-slot=run-activity]")).toBeVisible()
+    // 渠道没有返回思考摘要，也没有调用工具，与普通回答显示一样。
+    await expect(page.locator("[data-slot=run-activity]")).toBeHidden()
     expect(bodies[1]).toContain("update_plan")
     expect(bodies[1]).toContain("只有用户明确要求时才分派子任务")
     await shot(page, "AW/work-" + width)
@@ -189,7 +190,7 @@ test("工作中排入轻度与高强度，按入队时的设置依次发送，�
   await page.goto(home)
   await effort(page, "中")
   await ask(page, "第一问")
-  await expect(button(page, "暂停任务")).toBeVisible()
+  await expect(page.locator("[data-slot=run-activity]").last()).toContainText("思考中")
   for (const level of ["轻度", "高"]) {
     await effort(page, level)
     await page.locator("[data-chat-input]").fill("发送" + level)

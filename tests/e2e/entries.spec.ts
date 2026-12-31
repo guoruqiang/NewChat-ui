@@ -197,6 +197,7 @@ test("任务进行中显示最后收到内容的时间，不请求模型", async
   await page.keyboard.press("Escape")
   await ask(page, "核对费用")
   await expect.poll(() => calls).toBe(2)
+  await page.locator("[data-slot=run-activity]").getByRole("button", { name: "思考中" }).click()
   await expect(button(page, "暂停任务")).toBeVisible()
   await expect(page.getByText(/前收到内容/)).toHaveCount(0)
   await page.clock.runFor(21_000)

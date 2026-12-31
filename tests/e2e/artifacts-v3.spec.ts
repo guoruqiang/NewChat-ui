@@ -628,7 +628,7 @@ test("已写入成果后取消任务不会自动打开，仍能在消息里手�
   await work(page)
   await ask(page, title)
   await expect.poll(() => n).toBe(2)
-  await button(page, "全部停止").click()
+  await button(page, "停止生成").click()
   hold.release()
   await expect(page.getByText("已取消", { exact: true }).first()).toBeVisible()
   await expect(panel(page)).toHaveCount(0)

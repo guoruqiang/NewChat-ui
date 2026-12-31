@@ -1,4 +1,4 @@
-import { stopCollecting, useAccepted, useCollecting, useReplyCollecting } from "@/lib/image-progress"
+import { stopCollecting, useCollecting } from "@/lib/image-progress"
 import { useFolder } from "@/features/workspace-folder/entry"
 import { PageContext } from "@/features/pages/context"
 import { useT } from "@/i18n"
@@ -483,28 +483,12 @@ const EditComposer: FC = () => {
   )
 }
 
-// 只在需要用户知道时显示一行说明，正文出现后自动消失。
-function ReplyStatus() {
-  const t = useT()
-  const id = useAuiState(s => s.message.id)
-  const collecting = useReplyCollecting(id)
-  const accepted = useAccepted(id)
-  const answered = useAuiState(s => s.message.parts.some(p => p.type === "text" && !!p.text.trim()))
-  const task = useAuiState(s => s.message.parts.some(p => p.type === "data" && p.name === "task"))
-  const running = useAuiState(s => s.message.status?.type === "running")
-  if (!running || !collecting && (!accepted || answered)) return null
-  return <p role="status" className="text-muted-foreground mt-1 text-sm">
-    {t(collecting ? "正在取回原回答。" : task ? "本轮已在后台生成。关闭网页后，回来会接着做。" : "已在后台生成，可以关闭网页。")}
-  </p>
-}
-
 const AssistantMessage: FC<{ memory: boolean }> = ({ memory }) => {
   // 压缩记录只有一行说明，没有可复制或重新生成的内容。
   const compact = useAuiState(s => s.message.metadata.custom.mode === "compact")
   return <MessagePrimitive.Root data-role="assistant" className="relative mx-auto flex w-full max-w-3xl flex-col">
     <div className="min-w-0 wrap-anywhere text-[#0d0d0d] dark:text-[#ececec]">
       <AssistantParts />
-      <ReplyStatus />
       <ChatError />
     </div>
     {!compact && <div className="-ml-2 flex items-center pt-1">

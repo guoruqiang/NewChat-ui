@@ -1,73 +1,54 @@
 import { activity } from "@/i18n/notices"
-import { countLabel, useT } from "@/i18n"
+import { useT } from "@/i18n"
 import { MessagePrimitive, TextMessagePartProvider, useAuiState } from "@assistant-ui/react"
 import { Suspense, useSyncExternalStore } from "react"
 import { lazyPart } from "@/lib/lazy"
 import { imagePreviews, previewNotice, subscribePreviews } from "@/lib/api/image-preview"
-import { sourceLink } from "@/lib/api/search"
+import { useReplyCollecting } from "@/lib/image-progress"
 import { getSession } from "@/lib/api/session"
 import { visibleText } from "./citations"
 import { MarkdownText } from "./deferred-markdown"
-import { ReasoningContent, ReasoningRoot, ReasoningText, ReasoningTrigger } from "./reasoning.aui"
+import { Sources, sourcesOf, Thinking, Thought, thoughtSeconds, useThoughtLabel } from "./thinking"
 
 const TaskActivity = lazyPart(() => import("./task-activity"))
 const GeneratedImage = lazyPart(() => import("./generated-image"))
 const legacySearch = "正在搜索："
 
 // 历史消息里的来源在正文后面。按用途读取，避免依赖来源和思考块是否相邻。
-function SearchAndReasoning() {
+function SearchAndReasoning({ waiting }: { waiting: boolean }) {
   const t = useT()
+  const named = useThoughtLabel()
   const parts = useAuiState(s => s.message.parts)
   const running = useAuiState(s => s.message.status?.type === "running")
-  const sources = new Map<string, string>()
+  const sources = sourcesOf(parts)
   const thoughts = []
   let progress = ""
-  let thinking = false
+  let thinking = waiting
+  let seconds: number | undefined
   for (const part of parts) {
-    if (part.type === "source" && part.sourceType === "url") {
-      const source = sourceLink(part.url, part.title, getSession()?.apiKey)
-      if (source && !sources.has(source.url)) sources.set(source.url, source.title)
-    } else if (part.type === "reasoning" && !part.unstable_redacted) {
-      const text = visibleText(part.text)
-      if (!text.trim()) continue
+    if (part.type === "reasoning" && !part.unstable_redacted) {
+      if (!visibleText(part.text).trim()) continue
       const active = running && part.status.type === "running"
       thinking ||= active
-      thoughts.push(
-        <TextMessagePartProvider key={thoughts.length} text={text} isRunning={active}>
-          <MarkdownText />
-        </TextMessagePartProvider>,
-      )
+      seconds = thoughtSeconds(part.timing?.startedAt, part.timing?.completedAt)
+      thoughts.push(<Thought key={thoughts.length} text={part.text} active={active} />)
     } else if (running && part.type === "data" && typeof part.data === "string") {
       if (part.name === "searching") progress = part.data
       else if (part.name === "activity" && part.data.startsWith(legacySearch)) progress = part.data.slice(legacySearch.length)
     }
   }
-  if (!progress && !sources.size && !thoughts.length) return null
-  const label = progress ? t("正在搜索") : thinking ? t("思考中") :
-    sources.size ? countLabel(sources.size, "已搜索 · 1 个来源", "已搜索 · {n} 个来源") : t("思考过程")
   const active = !!progress || thinking
-  return (
-    <ReasoningRoot variant="ghost" className="mb-2">
-      <ReasoningTrigger active={active} label={label}
-        className="gap-1 whitespace-nowrap text-[#5d5d5d] hover:text-[#0d0d0d] dark:text-[#afafaf] dark:hover:text-[#ececec]" />
-      <ReasoningContent aria-busy={active} className="text-[#5d5d5d] dark:text-[#afafaf]">
-        <ReasoningText className="my-1 max-h-[min(16rem,35dvh)] overscroll-contain border-l-2 py-0 ps-4">
-          {progress && <p role="status">{t("正在搜索：{query}", { query: progress })}</p>}
-          {thoughts}
-          {sources.size > 0 && (
-            <div role="group" aria-label={t("来源")} className="flex flex-wrap gap-2">
-              {Array.from(sources, ([url, title]) => (
-                <a key={url} href={url} target="_blank" rel="noopener noreferrer" title={url}
-                  className="bg-muted hover:bg-accent inline-flex max-w-full items-center gap-1 rounded-full px-3 py-1 text-xs">
-                  <span className="truncate">{title}</span> ↗
-                </a>
-              ))}
-            </div>
-          )}
-        </ReasoningText>
-      </ReasoningContent>
-    </ReasoningRoot>
-  )
+  if (!active && !sources.size && !thoughts.length) return null
+  return <div className="mb-2">
+    <Thinking active={active} seconds={active ? undefined : seconds}
+      label={progress ? t("正在搜索") : thinking ? t("思考中") : named(sources.size)}>
+      {(!!progress || !!thoughts.length || !!sources.size) && <>
+        {progress && <p role="status">{t("正在搜索：{query}", { query: progress })}</p>}
+        {thoughts}
+        <Sources sources={sources} />
+      </>}
+    </Thinking>
+  </div>
 }
 
 export function ImagePreviews() {
@@ -94,14 +75,18 @@ function Compacting() {
 export function AssistantParts() {
   const complete = useAuiState(s => s.message.status?.type === "complete")
   const t = useT()
+  // 工作任务的思考、搜索和步骤在同一处显示。
+  const task = useAuiState(s => s.message.parts.some(p => p.type === "data" && p.name === "task"))
+  const answered = useAuiState(s => s.message.parts.some(p => p.type === "text" && !!p.text.trim()))
+  const collecting = useReplyCollecting(useAuiState(s => s.message.id))
   return (
     <>
-      <SearchAndReasoning />
+      {!task && <SearchAndReasoning waiting={collecting && !answered} />}
       <MessagePrimitive.Parts>
         {({ part }) => {
           if (part.type === "text") {
             if (!part.text && part.status.type === "running") {
-              return <span className="animate-pulse motion-reduce:animate-none" aria-label={t("正在回复")}>●</span>
+              return !collecting && <span className="animate-pulse motion-reduce:animate-none" aria-label={t("正在回复")}>●</span>
             }
             const text = visibleText(part.text)
             return <div data-answer>

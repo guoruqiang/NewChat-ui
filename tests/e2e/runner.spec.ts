@@ -414,7 +414,7 @@ test.describe("执行授权", () => {
     const closed = (await created).waitForEvent("close", { timeout: 5000 })
     const activity = page.locator("[data-slot=run-activity]")
     await expect(activity).not.toContainText(/已运行代码片段|代码和测试均未运行/)
-    await button(page, "全部停止").click()
+    await button(page, "停止生成").click()
     await closed
     await expect(page.locator("iframe[src='/runner.html']")).toHaveCount(0)
     await expect(terminal(page)).toHaveCount(0)

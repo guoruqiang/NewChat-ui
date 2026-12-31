@@ -30,6 +30,8 @@ type Event = FailureFields & {
   arguments?: unknown
   output_index?: number
   item_id?: string
+  summary_index?: number
+  content_index?: number
   call_id?: string
   item?: Item
   response?: FailureFields & { output?: Item[]; usage?: unknown }
@@ -477,6 +479,13 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
   const maxRounds = task?.rounds ?? chatRounds
   const base = baseBody(options)
   const signal = options.signal
+  // 思考摘要按段返回，换段和换轮时空一行。
+  let thought: string | undefined
+  const think = (id: string, text: string) => {
+    const gap = thought !== undefined && thought !== id
+    thought = id
+    return { reasoning: gap ? "\n\n" + text : text }
+  }
   for (let round = 1; round <= maxRounds; round++) {
     signal.throwIfAborted()
     if (round === maxRounds && tools.tryingFallback) {
@@ -557,7 +566,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
           }
           if (type === "response.reasoning_summary_text.delta" || type === "response.reasoning_text.delta") {
             reasoning = true
-            yield { reasoning: event.delta }
+            yield think([round, event.item_id ?? event.output_index, event.summary_index ?? event.content_index].join(), event.delta)
           }
         }
         if (event.annotation) yield* searchRound.citations([event.annotation])
@@ -635,7 +644,7 @@ export async function* streamResponses(options: ChatRequest, post: Post, search?
     let answer = text
     for (const item of output) {
       if (item.type === "reasoning" && !reasoning) {
-        for (const part of item.summary ?? []) if (part.text) yield { reasoning: part.text }
+        for (const [index, part] of (item.summary ?? []).entries()) if (part.text) yield think([round, item.id, index].join(), part.text)
       }
       if (item.type !== "message") continue
       for (const part of messageParts(item)) {

@@ -80,7 +80,7 @@ for (const language of ["zh-CN", "en"]) for (const width of [1280, 390]) for (co
       await expect(button(page, t("返回聊天"))).toHaveCount(0)
       await ask(page, "核对方案费用")
       await expect.poll(() => main.length).toBe(2)
-      await expect(page.getByRole("group", { name: t("任务进度") })).toContainText("核对方案费用")
+      await expect(page.locator("[data-slot=run-activity]")).toContainText("核对方案费用")
       expect(main[0]).toContain("update_plan")
       await capture(page, "03-medium")
       medium.release()
@@ -102,7 +102,7 @@ for (const language of ["zh-CN", "en"]) for (const width of [1280, 390]) for (co
         const pause = button(page, t("暂停任务"))
         await pause.scrollIntoViewIfNeeded()
         await expect(pause).toBeInViewport()
-        await expect(button(page, t("全部停止"))).toBeInViewport()
+        await expect(button(page, t("停止生成"))).toBeInViewport()
       }
       await capture(page, "04-ultra")
       await button(activity, t("在右侧栏查看")).click()
@@ -324,7 +324,7 @@ for (const language of ["zh-CN", "en"]) for (const width of [1280, 390]) for (co
       const widget = '<button onclick="this.textContent=24">12 × 2</button>'
       await page.route(site.apiBase + "/v1/alpha/search", route => {
         searches++
-        return route.fulfill({ json: { output: "12 mm " + url, results: [{ title: "气象站", url }] } })
+        return route.fulfill({ json: { output: "\ue200cite\ue202turn0search0\ue201 12 mm " + url, results: [{ title: "气象站", url }] } })
       })
       await page.route(responses, route => {
         requests.push(route.request().postData()!)
@@ -340,7 +340,15 @@ for (const language of ["zh-CN", "en"]) for (const width of [1280, 390]) for (co
       await expect(button(page, t("取消深度研究"))).toHaveAttribute("aria-pressed", "true")
       await ask(page, "调研本月降雨")
       await waitForSavedReply(page, "交付降雨观测报告")
+      const toggle = page.locator("[data-slot=run-activity]").getByRole("button", { name: t("已搜索 · 1 个来源") })
+      await toggle.click()
       await expect(page.locator("[data-slot=run-activity]")).toContainText(t("已完成 {done}/1 章").replace("{done}", "1"))
+      const found = page.locator("[data-slot=run-activity] details").filter({ hasText: "12 mm" })
+      await expect(found.getByText("12 mm")).toBeHidden()
+      await found.locator("summary").click()
+      await expect(found.getByText("12 mm")).toBeVisible()
+      await expect(found).not.toContainText("turn0search0")
+      await toggle.click()
       expect(searches).toBe(1)
       expect(requests).toHaveLength(3)
       expect(requests[1]).toContain(url)

@@ -4,8 +4,10 @@ import { readTask } from "@/features/export/task-record"
 import { apiClient } from "@/lib/api/client"
 import { maxRounds } from "@/lib/api/tools"
 import { sse } from "@/test/chat"
-import { add, call, collectTask, deferred, mockTurns, taskInput, turn } from "@/test/tasks"
+import { add, call, collectTask, deferred, mockTurns, taskData, taskInput, turn } from "@/test/tasks"
 import { testConfig } from "@/test/site"
+import { interruptedContent } from "./checkpoint"
+import { runTask } from "./engine"
 import { limits } from "./state"
 
 const start = call("update_plan", "p1", { steps: [{ id: "A", title: "核对数字", status: "in_progress", resultCallId: "" }] })
@@ -71,19 +73,20 @@ for (const protocol of ["chat", "responses"] as const) {
     }
   })
 
-  test(protocol + " 缺少结束事件保留部分正文，隐藏推理与密钥", async () => {
+  test(protocol + " 缺少结束事件保留部分正文和思考，隐藏密钥", async () => {
     const input = await taskInput(protocol)
     const content = "片段 " + input.session.apiKey
     const events = protocol === "responses" ? [
-      { type: "response.reasoning_text.delta", delta: "私人推理" },
+      { type: "response.reasoning_text.delta", delta: "先想 " + input.session.apiKey },
       { type: "response.output_text.delta", delta: content },
-    ] : [{ choices: [{ delta: { content, reasoning_content: "私人推理" } }] }]
+    ] : [{ choices: [{ delta: { content, reasoning_content: "先想 " + input.session.apiKey } }] }]
     const requests = mockTurns(protocol, new Response(sse(events)))
     const result = await collectTask(input)
     expect(result.state.phase).toBe("interrupted")
     expect(result.state.uncertain).toEqual(["model"])
     expect(JSON.stringify(result.content)).toContain("片段")
-    expect(JSON.stringify(result.content)).not.toMatch(/私人推理|sk-task-fixture/)
+    expect(result.state.events.filter(e => e.kind === "thought").map(e => e.text)).toEqual(["先想 [已隐藏]"])
+    expect(JSON.stringify(result.content)).not.toContain("sk-task-fixture")
     expect(requests).toHaveLength(1)
   })
 
@@ -195,6 +198,47 @@ test.each(["low", "ultra"])("%s 研究预设保留分工规则，自带搜索完
   expect(requests[0]).toContain("web=true")
   expect(requests[0]).toContain("chart 代码块")
   expect(JSON.parse(requests[1]).tools.map((item: { name: string }) => item.name)).toContain("update_plan")
+})
+
+test("每轮的思考与工具调用按先后保存，分段隔开，隐藏密钥，不发给模型，备份后仍可查看", async () => {
+  const input = await taskInput()
+  const key = input.session.apiKey
+  const think = (delta: string, summary_index = 0) =>
+    ({ type: "response.reasoning_summary_text.delta", item_id: "r", output_index: 0, summary_index, delta })
+  const requests = mockTurns("responses",
+    new Response(sse([think("先计算，" + key.slice(0, 5)), think(key.slice(5)), think("再核对", 1),
+      { type: "response.completed", response: { output: [add] } }])),
+    new Response(sse([think("结果无误"), { type: "response.output_text.delta", delta: "结果 3" }, { type: "response.completed" }])))
+  let shown = ""
+  const { state, content } = await collectTask(input, update => { shown += JSON.stringify(update) })
+  expect(state.phase).toBe("completed")
+  expect(state.events.flatMap(e => e.kind === "thought" ? [e.text] : e.kind === "call" ? [e.callId] : []))
+    .toEqual(["先计算，[已隐藏]\n\n再核对", "a", "结果无误"])
+  expect(state.answered).toBeGreaterThanOrEqual(state.started)
+  expect(shown).not.toContain(key)
+  expect(requests[1]).not.toContain("再核对")
+  expect(content.at(-1)).toEqual({ type: "text", text: "结果 3" })
+  const saved = readTask(state)[0]
+  expect(saved).toMatchObject({ data: { answered: state.answered } })
+  expect(JSON.stringify(saved)).toContain("结果无误")
+})
+
+test("搜索中的标记只在生成时显示，不写进存档", async () => {
+  const input = await taskInput("responses", { builtinSearch: true })
+  mockTurns("responses", new Response(sse([
+    { type: "response.output_item.added", output_index: 0, item: { type: "web_search_call", id: "ws", status: "in_progress" } },
+    { type: "response.output_item.done", output_index: 0, item: { type: "web_search_call", id: "ws", status: "completed" } },
+    { type: "response.output_text.delta", delta: "已查到" }, { type: "response.completed" }])))
+  const seen: boolean[] = []
+  let saved: unknown[] = []
+  for await (const { content = [] } of runTask(input)) {
+    const searching = content.some(p => p.type === "data" && p.name === "searching")
+    seen.push(searching)
+    if (searching) saved = interruptedContent(content, taskData({ content }))
+  }
+  expect(seen).toContain(true)
+  expect(seen.at(-1)).toBe(false)
+  expect(JSON.stringify(saved)).not.toContain("searching")
 })
 
 test("不启用分工时由主任务分章检索，未写报告不显示成功。关闭图表后不附提示", async () => {
