@@ -1,7 +1,7 @@
 import { expect } from "@playwright/test"
 import { openComposerMenu, selectCategory } from "./controls"
 import { test, waitForSavedReply } from "./mock-api"
-import { ask, calculate, plan, responses, setup, shot, turn } from "./task-fixtures"
+import { ask, calculate, plan, responses, selectMode, setup, shot, turn } from "./task-fixtures"
 
 test.use({ features: { unified: false } })
 
@@ -43,6 +43,37 @@ for (const width of [1280, 390]) for (const color of ["light", "dark"] as const)
   })
 }
 
+
+test("答案完整但最后一步没更新时按完成显示，接口报错时仍提示没做完", async ({ page }) => {
+  let step = 0
+  await page.route(responses, route => {
+    const result = [[plan()], "核对完毕，费用总计 25 元。", [plan()]][step++]
+    return route.fulfill(result ? turn(result) : { status: 500, json: { error: { message: "上游出错" } } })
+  })
+  await setup(page)
+  await ask(page, "核对费用")
+  await waitForSavedReply(page, "核对完毕，费用总计 25 元。")
+  const unfinished = page.getByText(/未完成|失败|没有做完/)
+  const activity = page.locator("[data-slot=run-activity]")
+  await expect(activity.getByRole("button", { name: /^思考过程/ })).toBeVisible()
+  await expect(unfinished).toHaveCount(0)
+  await activity.getByRole("button", { name: /^思考过程/ }).click()
+  await expect(activity.getByText("核对方案费用")).toBeVisible()
+  await expect(activity.getByText(/已中断|已完成/)).toHaveCount(0)
+  await page.getByRole("button", { name: "任务提醒" }).click()
+  await expect(unfinished).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await page.reload()
+  await page.getByRole("button", { name: "核对费用", exact: true }).click()
+  await expect(page.getByText("核对完毕，费用总计 25 元。")).toBeVisible()
+  await expect(unfinished).toHaveCount(0)
+
+  await page.getByRole("button", { name: "新对话" }).click()
+  await selectMode(page)
+  await ask(page, "再核对一次")
+  await expect(page.getByText(/HTTP 500/).first()).toBeVisible()
+  await expect(unfinished.first()).toBeVisible()
+})
 
 test("新会话回归聊天，关闭工作模式后旧任务可读，继续发送只走原通道", async ({ page, api }) => {
   await setup(page)

@@ -81,10 +81,10 @@ export function parseSite(data: unknown, origin: string) {
     return value
   }
   const apiBase = apiRoot(text("apiBase") || "/", origin)
-  function flag(key: string) {
+  function flag(key: string, fallback = false) {
     const value = config[key]
     if (value !== undefined && typeof value !== "boolean") throw new Error(`${key} 应为布尔值。`)
-    return value === true
+    return value ?? fallback
   }
   const allowApiBaseEdit = flag("allowApiBaseEdit")
   const keyLogin = flag("keyLogin")
@@ -101,6 +101,7 @@ export function parseSite(data: unknown, origin: string) {
   } : null
   const consolePage = text("consoleUrl")
   const appPage = text("appUrl")
+  const termsPage = text("termsUrl")
   const visionModels = config.visionModels ?? []
   if (!Array.isArray(visionModels) || !visionModels.every((id) => typeof id === "string" && id.trim())) {
     throw new Error("支持图片的模型应为模型 ID 数组。")
@@ -132,6 +133,13 @@ export function parseSite(data: unknown, origin: string) {
     hasLoginRedirect: !!oauth || new URL(loginUrl).href !== new URL("/", origin).href,
     consoleUrl: consolePage && endpoint(consolePage, origin),
     appUrl: appPage && endpoint(appPage, origin),
+    // 部署方自己的用户协议。不填就显示自带的通用模板。
+    termsUrl: termsPage && endpoint(termsPage, origin),
+    sync: flag("sync", true),
+    // 允许浏览器直连用户填写的网盘地址，与模型接口地址无关。
+    syncCustom: flag("syncCustom", true),
+    // 由本站后端写入：它能转发哪些网盘。静态站点没有这一项。
+    syncServers: (config.syncServers ?? []) as { id: string; name: string }[],
     maxFileMB: positive("maxFileMB", 20),
     maxQuestionMB: positive("maxQuestionMB", 50),
     maxStorageMB: positive("maxStorageMB", 500),

@@ -171,6 +171,6 @@ test("预设静默授权也优先使用只有 GPT 模型的密钥", async () => 
     .mockResolvedValueOnce(Response.json({ data: [{ id: "gpt-6.3" }] }))
   respond()
   expect((await result)?.apiKey).toBe("sk-only-gpt")
-  expect(JSON.stringify([localStorage, sessionStorage])).not.toMatch(/sk-preset|sk-other|temporary/)
+  expect(JSON.stringify([localStorage, sessionStorage])).not.toMatch(/sk-preset|temporary/)
   expect(request).toHaveBeenCalledTimes(5)
 })

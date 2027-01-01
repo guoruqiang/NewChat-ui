@@ -8,6 +8,8 @@ import { quotedText } from "@/runtime/quoted-text"
 
 export const memoryChanges = new EventTarget()
 export const messageChanges = new EventTarget()
+/** 网盘同步写入了本机记录。detail 是内容变过或被删除的对话，已打开的页面据此刷新。 */
+export const syncWrites = new EventTarget()
 export const historyErrors = new EventTarget()
 /** 回答已生成，但没能写进本机。后端还留着，腾出空间后可以重试。 */
 export const unsaved = () => historyErrors.dispatchEvent(new CustomEvent("error", { detail: "unsaved" }))

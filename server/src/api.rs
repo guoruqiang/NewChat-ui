@@ -1,6 +1,6 @@
-//! `/backend/` 下的接口：任务、转发和健康检查。
+//! `/backend/` 下的接口：任务、转发、网盘和健康检查。
 use crate::{
-    App,
+    App, dav,
     error::{Code, Failure},
     jobs::Submit,
     upstream::forwarded,
@@ -30,6 +30,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/backend/health", get(health))
         .route("/backend/jobs/{id}", put(submit).get(read).delete(remove))
         .route("/backend/api/{*path}", any(forward))
+        .route("/backend/dav/{*path}", any(dav::forward))
         .route("/backend/{*path}", any(async || Failure::of(Code::NotFound)))
         // 大小由任务内核按内存和单次上限控制。
         .layer(DefaultBodyLimit::disable())

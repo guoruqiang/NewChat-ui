@@ -122,8 +122,21 @@ function pin(value: unknown) {
   return value
 }
 
+// 中断的原因随同步保留，让另一台设备也能看出回答没有写完。
+function ending(value: unknown) {
+  if (value === undefined) return
+  record(value)
+  const { type, reason } = value
+  if (type === "complete") return { type }
+  check(type === "incomplete" && typeof reason === "string")
+  const error = value.error as { code?: unknown; message?: unknown; statusCode?: unknown } | undefined
+  return { type, reason, error: typeof error?.code === "string" && typeof error.message === "string"
+    ? { code: error.code, message: error.message, statusCode: typeof error.statusCode === "number" ? error.statusCode : undefined } : undefined }
+}
+
 // 只重建本站支持的消息和附件，保留父子关系与当前分支。外部备份不能指定存储键或写入系统提示词。
-function conversation(value: unknown) {
+// 同步与备份使用同一套检查，只多保留回答的结束状态。
+export function conversation(value: unknown, sync = false) {
   record(value)
   const { title, status, headId } = value
   check(typeof title === "string" && (status === "regular" || status === "archived"))
@@ -158,6 +171,7 @@ function conversation(value: unknown) {
     return { parentId, message: {
       id, role, createdAt, content: messageContent(message.content, role), metadata,
       attachments: role === "user" ? attachments?.map(attachment) ?? [] : undefined,
+      ...sync && role === "assistant" && { status: ending(message.status) },
     } }
   })
   check(headId == null || typeof headId === "string" && ids.has(headId))
@@ -175,7 +189,7 @@ function conversation(value: unknown) {
     custom: mode || pinned || locked || image ? { mode, pinned, locked, image } : undefined }
 }
 
-function projectFields(value: unknown) {
+export function projectFields(value: unknown) {
   record(value)
   const { name, instructions } = value
   check(typeof name === "string" && name.trim() && typeof instructions === "string" && Array.isArray(value.files))
@@ -188,7 +202,7 @@ function projectFields(value: unknown) {
 }
 
 // 只有带已知扩展名的文件才保留扩展名，其他名称仍整段隐藏。
-function codeName(name: string) {
+export function codeName(name: string) {
   try { return !!fileKind(name) } catch { return false }
 }
 
@@ -316,7 +330,7 @@ async function restore(accountId: string, text: string) {
   const pages = parsePages(data.pages)
   check(data.conversations.length || projects.length || data.memories?.length || pages.length)
   const prefix = prefixFor(accountId)
-  const entries = data.conversations.map(conversation).map(({ title, status, messages, headId, projectIndex, artifacts, custom }) => {
+  const entries = data.conversations.map(entry => conversation(entry)).map(({ title, status, messages, headId, projectIndex, artifacts, custom }) => {
     const date = messages.at(-1)?.message.createdAt
     check(projectIndex === undefined || projects[projectIndex])
     const projectId = projectIndex === undefined ? undefined : projects[projectIndex].id

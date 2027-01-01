@@ -2,14 +2,11 @@ import { setLanguage, useLanguage, useT, type Language } from "@/i18n"
 import { Suspense, useRef, useState } from "react"
 import { lazyPart } from "@/lib/lazy"
 import {
-  ClockIcon, BrainIcon, ChartColumnIcon, BoxesIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CircleUserRoundIcon,
+  ClockIcon, BrainIcon, ChartColumnIcon, BoxesIcon, ChevronLeftIcon, ChevronRightIcon, CircleUserRoundIcon,
   DatabaseIcon, InfoIcon, MessageSquareIcon, SettingsIcon, XIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
 import { ProfileFields } from "@/features/account/account-details"
 import { QuotaSetting } from "@/features/account/balance"
 import HistoryConfirmation from "@/features/account/history-confirmation"
@@ -17,17 +14,21 @@ import type { useBalance } from "@/features/account/use-balance"
 import { AssistantPicker } from "@/features/assistants/assistant-picker"
 import { ApiKeyForm } from "@/features/auth/api-key-dialog"
 import { OAuthKeyPicker } from "@/features/auth/oauth-key-picker"
+import { site } from "@/config/site"
 import { siteFeature, useFeature, useMemoryMode, useSendWhileRunning } from "@/lib/chat-options"
 import { getSession } from "@/lib/api/session"
 import { setNotificationFailed, useNotificationFailed } from "@/features/attention/store"
 import type { Session } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { useChatHistory } from "@/runtime/use-chat-history"
+import { Choice } from "./choice"
+import { DataNotice } from "./data-notice"
 import { categories, type SettingsCategory, type SettingsRequest } from "./settings-context"
 import { setTheme, useThemePreference } from "./theme"
 
 const ModelManager = lazyPart(() => import("@/features/models/model-manager"))
 const DataSettings = lazyPart(() => import("./data-settings"))
+const SyncSettings = lazyPart(() => import("@/features/sync/settings"))
 const StorageRow = lazyPart(() => import("./library").then(m => ({ default: m.StorageRow })))
 const Memories = lazyPart(() => import("@/features/memory/settings"))
 const Schedules = lazyPart(() => import("@/features/schedule/settings"))
@@ -37,35 +38,6 @@ const AboutSettings = lazyPart(() => import("./about-settings"))
 const icons = {
   general: SettingsIcon, account: CircleUserRoundIcon, models: BoxesIcon, chat: MessageSquareIcon,
   personalization: BrainIcon, usage: ChartColumnIcon, schedule: ClockIcon, data: DatabaseIcon, about: InfoIcon,
-}
-
-function Choice({ label, value, choices, onChange }: {
-  label: string
-  value: string
-  choices: Record<string, string>
-  onChange(value: string): void
-}) {
-  const t = useT()
-  return (
-    <div className="flex items-center justify-between gap-2 py-4">
-      <span className="font-medium">{label}</span>
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          aria-label={t("{label}，{value}", { label, value: choices[value] })}
-          render={<Button variant="outline" size="lg" className="rounded-full px-4" />}
-        >
-          {choices[value]} <ChevronDownIcon />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="min-w-32 rounded-xl">
-          <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
-            {Object.entries(choices).map(([id, text]) => (
-              <DropdownMenuRadioItem closeOnClick key={id} value={id} className="min-h-9 px-3">{text}</DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
-  )
 }
 
 function NotificationSetting() {
@@ -323,6 +295,8 @@ export default function SettingsDialog({ session, request, balance, onClose }: S
               {!request.memory && memories}
               {category === "schedule" && <Schedules />}
               {category === "usage" && <Usage session={session} />}
+              {category === "data" && <DataNotice />}
+              {category === "data" && site.sync && <SyncSettings account={session.accountId} busy={working} />}
               {category === "data" && <StorageRow account={session.accountId} busy={working} onNavigate={onClose} />}
               {category === "data" && (
                 <DataSettings session={session} history={history} working={working} setWorking={setWorking}

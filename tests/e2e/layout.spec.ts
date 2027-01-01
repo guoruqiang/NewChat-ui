@@ -53,7 +53,7 @@ test("发布包可直接打开欢迎页，访客无需访问外站", async ({ pa
   await expect(page).toHaveURL(baseURL + "/")
 })
 
-test("站点名称可由配置修改，侧栏、标题和回答提示一起更新", async ({ page }) => {
+test("站点名称可由配置修改，侧栏和标题一起更新", async ({ page }) => {
   await page.route("**/config.json", route => route.fulfill({ json: { ...testConfig, siteName: "校园助手" } }))
   await page.goto(home)
   await expect(page).toHaveTitle("校园助手")
@@ -62,7 +62,7 @@ test("站点名称可由配置修改，侧栏、标题和回答提示一起更�
   await box.fill("你好")
   await box.press("Enter")
   await expect(page.getByText(reply)).toBeVisible()
-  await expect(page.getByText("校园助手 也可能会犯错。请核查重要信息。")).toBeVisible()
+  await expect(page.getByText("内容由 AI 生成，可能有误，请核查重要信息。")).toBeVisible()
 })
 
 test("访客可清空草稿，加号菜单走现有登录入口且不会直接发消息", async ({ page, api }) => {
@@ -1384,10 +1384,15 @@ for (const width of [1280, 390]) {
     const settings = await selectCategory(page, "账户")
     const trigger = settings.getByRole("button", { name: /切换 API 密钥/ })
     const remember = settings.getByRole("switch", { name: "在此设备记住全部密钥" })
-    await expect(remember).not.toBeChecked()
+    await expect(remember).toBeChecked()
     await expect(trigger).toContainText("bbb2")
     await expect(settings.getByRole("group", { name: "令牌额度" })).toContainText("2.00")
-    expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toMatch(/aaa1|ccc3|mock-access/)
+    const stored = () => page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))
+    expect(await stored()).not.toContain("mock-access")
+    expect(await stored()).toMatch(/aaa1.*ccc3/)
+    await remember.click()
+    await expect(remember).not.toBeChecked()
+    expect(await stored()).not.toMatch(/aaa1|ccc3/)
     await trigger.click()
     const option = (suffix: string) => page.getByRole("menuitemradio").filter({ hasText: suffix })
     await expect(option("bbb2")).toContainText("仅 GPT")

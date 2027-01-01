@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs"
-import { expect, test as base, type Page } from "@playwright/test"
+import { expect, test as base, type BrowserContext, type Page } from "@playwright/test"
 import { parseSite } from "../../src/config/site"
 import { startBackend } from "../../src/test/backend"
 import { testConfig } from "../../src/test/site"
@@ -13,7 +13,7 @@ export const embeddedChat = "https://chat.example.test"
 export const oauthBase = "https://auth.example.test/new"
 const nginx = readFileSync(new URL("../../deploy/nginx.conf", import.meta.url), "utf8")
 const policy = nginx.match(/add_header\s+Content-Security-Policy\s+"([^"]+)"\s+always;/)?.[1]
-  ?.replace("connect-src 'self';", `connect-src 'self' ${new URL(site.apiBase).origin} ${new URL(oauthBase).origin};`)
+  ?.replace("connect-src 'self' https:;", `connect-src 'self' ${new URL(site.apiBase).origin} ${new URL(oauthBase).origin} https:;`)
   .replace("frame-src 'self';", `frame-src 'self' ${new URL(oauthBase).origin};`)
   .replace("frame-ancestors 'self';", `frame-ancestors 'self' ${new URL(site.loginUrl).origin};`)
 const runner = nginx.split("location = /runner.html {")[1]
@@ -82,62 +82,74 @@ export interface MockApi {
 }
 
 // 两套测试共用同一条网络规则。新标签页也只放行本机预览，其余请求在浏览器内模拟。
-export const test = base.extend<{ api: MockApi; features: Record<string, boolean> }>({
-  features: [{}, { option: true }],
-  api: [async ({ context, baseURL, features }, use) => {
-    const api: MockApi = { reply, requests: [], chats: [] }
-    const errors: string[] = []
-    const outside: string[] = []
-    context.on("weberror", (error) => errors.push(error.error().message))
-    context.on("console", (message) => {
-      if (message.type() === "error" && /Content Security Policy/i.test(message.text())) {
-        // 只有沙箱探测用例显式接收这些指定地址的预期拦截，并逐项核对。其他 CSP 错误仍使测试失败。
-        if (api.widgetBlocks && /https:\/\/widget-probe\.example\.test\//.test(message.text())) {
-          api.widgetBlocks.push(message.text())
-          return
-        }
-        errors.push(message.text().replace(/data:[^'"]+/g, "data:…").replace(/sk-\S+/g, "［已隐藏］").slice(0, 320))
+export async function mockContext(context: BrowserContext, baseURL: string, features: Record<string, boolean> = {}, agreed = true) {
+  if (agreed) await context.addInitScript(() => {
+    try { localStorage.setItem("new-api-chat:terms", "1") } catch { /* 沙箱页面没有本机存储 */ }
+  })
+  const api: MockApi = { reply, requests: [], chats: [] }
+  const errors: string[] = []
+  const outside: string[] = []
+  context.on("weberror", (error) => errors.push(error.error().message))
+  context.on("console", (message) => {
+    if (message.type() === "error" && /Content Security Policy/i.test(message.text())) {
+      // 只有沙箱探测用例显式接收这些指定地址的预期拦截，并逐项核对。其他 CSP 错误仍使测试失败。
+      if (api.widgetBlocks && /https:\/\/widget-probe\.example\.test\//.test(message.text())) {
+        api.widgetBlocks.push(message.text())
+        return
       }
-    })
-    await context.route("**/*", async (route) => {
-      const req = route.request()
-      const url = new URL(req.url())
-      if (url.origin === baseURL || url.origin === embeddedChat) {
-        if (url.pathname === "/config.json") return route.fulfill({ json: { ...testConfig, features } })
-        api.requests.push(url.pathname)
-        if (url.origin === baseURL && req.resourceType() !== "document") return route.continue()
-        // 让本地预览与模拟的跨域内嵌页都执行待部署的 CSP。
-        const response = await route.fetch({ url: baseURL + url.pathname + url.search, maxRedirects: 0 })
-        const relay = url.pathname === "/widget.html" ? widgetPolicy : url.pathname === "/runner.html" ? runnerPolicy : undefined
-        return route.fulfill({
-          response,
-          headers: { ...response.headers(), ...relay
-            ? { "content-security-policy": relay, "x-dns-prefetch-control": "off" }
-            : { "content-security-policy": policy } },
-        })
+      errors.push(message.text().replace(/data:[^'"]+/g, "data:…").replace(/sk-\S+/g, "［已隐藏］").slice(0, 320))
+    }
+  })
+  await context.route("**/*", async (route) => {
+    const req = route.request()
+    const url = new URL(req.url())
+    if (url.origin === baseURL || url.origin === embeddedChat) {
+      if (url.pathname === "/config.json") return route.fulfill({ json: { ...testConfig, features } })
+      api.requests.push(url.pathname)
+      if (url.origin === baseURL && req.resourceType() !== "document") return route.continue()
+      // 让本地预览与模拟的跨域内嵌页都执行待部署的 CSP。
+      const response = await route.fetch({ url: baseURL + url.pathname + url.search, maxRedirects: 0 })
+      const relay = url.pathname === "/widget.html" ? widgetPolicy : url.pathname === "/runner.html" ? runnerPolicy : undefined
+      return route.fulfill({
+        response,
+        headers: { ...response.headers(), ...relay
+          ? { "content-security-policy": relay, "x-dns-prefetch-control": "off" }
+          : { "content-security-policy": policy! } },
+      })
+    }
+    if (url.href.startsWith(site.apiBase + "/") && !url.search) {
+      const path = url.href.slice(site.apiBase.length)
+      const headers = { "access-control-allow-origin": "*" }
+      if (path === "/v1/models") return route.fulfill({ json: { data: models }, headers })
+      if (path === "/api/usage/token/") return route.fulfill({ json: { data: {} }, headers })
+      if (path === "/v1/responses") {
+        api.chats.push(req.postData() ?? "")
+        const delta = { type: "response.output_text.delta", delta: api.reply }
+        const body = `data: ${JSON.stringify(delta)}\n\ndata: {"type":"response.completed"}\n\n`
+        return route.fulfill({ contentType: "text/event-stream", headers, body })
       }
-      if (url.href.startsWith(site.apiBase + "/") && !url.search) {
-        const path = url.href.slice(site.apiBase.length)
-        const headers = { "access-control-allow-origin": "*" }
-        if (path === "/v1/models") return route.fulfill({ json: { data: models }, headers })
-        if (path === "/api/usage/token/") return route.fulfill({ json: { data: {} }, headers })
-        if (path === "/v1/responses") {
-          api.chats.push(req.postData() ?? "")
-          const delta = { type: "response.output_text.delta", delta: api.reply }
-          const body = `data: ${JSON.stringify(delta)}\n\ndata: {"type":"response.completed"}\n\n`
-          return route.fulfill({ contentType: "text/event-stream", headers, body })
-        }
-      }
-      outside.push(url.origin)
-      return route.abort()
-    })
-    await context.route(site.loginUrl, (route) => route.fulfill({
-      contentType: "text/html; charset=utf-8",
-      body: `<a href="${baseURL}${home}">用测试账号登录</a>`,
-    }))
-    await use(api)
+    }
+    outside.push(url.origin)
+    return route.abort()
+  })
+  await context.route(site.loginUrl, (route) => route.fulfill({
+    contentType: "text/html; charset=utf-8",
+    body: `<a href="${baseURL}${home}">用测试账号登录</a>`,
+  }))
+  return { api, check() {
     expect(errors).toEqual([])
     expect(outside).toEqual([])
+  } }
+}
+
+export const test = base.extend<{ api: MockApi; features: Record<string, boolean>; agreed: boolean }>({
+  features: [{}, { option: true }],
+  // 默认已同意用户协议。只有检查协议的用例从头开始。
+  agreed: [true, { option: true }],
+  api: [async ({ context, baseURL, features, agreed }, use) => {
+    const { api, check } = await mockContext(context, baseURL!, features, agreed)
+    await use(api)
+    check()
   }, { auto: true }],
 })
 

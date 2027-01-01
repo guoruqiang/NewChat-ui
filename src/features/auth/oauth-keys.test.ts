@@ -79,7 +79,7 @@ test("优先纯 GPT，过滤非对话模型和重复密钥，登录后展开列�
     "其他系列 · 1 个模型", "含 GPT · 2 个模型", "仅 GPT · 2 个模型", "验证未通过", "验证未通过",
   ])
   expect(JSON.stringify(options)).not.toContain("sk-")
-  expect(JSON.stringify([localStorage, sessionStorage])).not.toMatch(/sk-other|sk-mixed|sk-disabled|temporary-test-access/)
+  expect(JSON.stringify([localStorage, sessionStorage])).not.toContain("temporary-test-access")
 })
 
 test("无纯 GPT 时选择混合，再回退其他模型，全部不可用时保留脱敏错误", async () => {
@@ -133,28 +133,34 @@ test("切换失败、空列表或取消后保留原登录和偏好", async () =>
   expect(JSON.stringify(localStorage)).toBe(saved)
 })
 
-test("默认刷新只保留当前密钥，选择保存全部后刷新可切换，关闭或退出清理", async () => {
+test("默认保存全部密钥，刷新后可切换。关闭后只留当前密钥，重新登录仍关闭，退出时全部清除", async () => {
   const first = await login()
-  const current = (await authStore.bootstrap(""))!
-  expect(current.accountId).toBe(first.accountId)
-  expect(oauthKeyOptions(current)?.items).toHaveLength(1)
-  const fresh = await login()
-  rememberOAuthKeys(fresh, true)
   const restored = (await authStore.bootstrap(""))!
-  expect(oauthKeyOptions(restored)?.items).toHaveLength(3)
-  expect(oauthKeyOptions(restored)?.remember).toBe(true)
+  expect(restored.accountId).toBe(first.accountId)
+  expect(oauthKeyOptions(restored)).toMatchObject({ remember: true, missing: false, items: { length: 3 } })
   await switchOAuthKey(restored, 0, signal)
   const next = authStore.getSession()!
   rememberOAuthKeys(next, false)
   expect(JSON.stringify(localStorage)).not.toMatch(/sk-gpt|sk-mixed/)
   rememberOAuthKeys(next, true)
+  expect(JSON.stringify(localStorage)).toMatch(/sk-mixed/)
+  rememberOAuthKeys(next, false)
   await authStore.signOut()
   expect(JSON.stringify([localStorage, sessionStorage])).not.toMatch(/sk-|temporary-test-access/)
+  const again = await login()
+  expect(oauthKeyOptions(again)?.remember).toBe(false)
+  expect(JSON.stringify(localStorage)).not.toContain(mixed)
+  // 刷新后其他密钥已经不在本机，打开开关只对下次登录生效。
+  const reloaded = (await authStore.bootstrap(""))!
+  expect(oauthKeyOptions(reloaded)).toMatchObject({ remember: false, missing: true, items: { length: 1 } })
+  rememberOAuthKeys(reloaded, true)
+  expect(oauthKeyOptions(reloaded)).toMatchObject({ remember: true, missing: true })
+  expect(oauthKeyOptions(await login())).toMatchObject({ remember: true, missing: false })
+  expect(oauthKeyOptions((await authStore.bootstrap(""))!)?.items).toHaveLength(3)
 })
 
 test.each(["过期", "手填", "更换客户端", "其他标签页换号"])("%s不沿用之前的多密钥列表", async change => {
   const current = await login()
-  rememberOAuthKeys(current, true)
   if (change === "过期") expireSession(current)
   if (change === "手填") await signInWithApiKey(pure, signal)
   if (change === "更换客户端") configureSite({ ...config, oauthClientId: "different" }, location.origin)
@@ -219,7 +225,6 @@ test("旧记录损坏时整个迁移回滚，修复后可重新登录", async ()
 
 test("切换期间其他标签页撤销持久保存，迟到的响应不能重新保存密钥", async () => {
   const current = await login()
-  rememberOAuthKeys(current, true)
   let finish: ((value: Response) => void) | undefined
   vi.stubGlobal("fetch", () => new Promise<Response>(resolve => { finish = resolve }))
   const pending = switchOAuthKey(current, 0, signal)

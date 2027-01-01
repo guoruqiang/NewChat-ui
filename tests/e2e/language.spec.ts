@@ -135,7 +135,7 @@ for (const width of [1280, 390]) {
       if (width === 390) await page.keyboard.press("Escape")
       await box.press("Enter")
       await expect(page.getByText(api.reply)).toBeVisible()
-      await expect(page.getByText("西农问答 can make mistakes. Check important info.")).toBeVisible()
+      await expect(page.getByText("AI-generated content may contain errors. Check important info.")).toBeVisible()
       expect(api.chats).toHaveLength(1)
       expect(api.chats[0]).toContain(assistants[0].systemPrompt)
       expect(api.chats[0]).toContain("中文草稿")

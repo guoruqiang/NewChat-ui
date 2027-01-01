@@ -6,7 +6,7 @@ import { SidePanelContext } from "@/components/layout/artifact-context"
 import { useAuiState } from "@assistant-ui/react"
 import { countLabel, translate, useT, type Phrase } from "@/i18n"
 import { activity } from "@/i18n/notices"
-import { clean, publicError, type Phase, type TaskState } from "@/runtime/tasks/state"
+import { clean, publicError, unfinished, type Phase, type TaskState } from "@/runtime/tasks/state"
 import { requestText } from "@/runtime/model-adapter"
 import { expireSession } from "@/features/auth/auth-store"
 import { ApiError } from "@/lib/types"
@@ -127,12 +127,16 @@ export default function TaskActivity({ data }: { data: unknown }) {
   const active = useAuiState(s => s.message.status?.type === "running")
   const parts = useAuiState(s => s.message.parts)
   const failed = useAuiState(s => s.message.status?.type === "incomplete" && s.message.status.reason === "error")
+  const complete = useAuiState(s => s.message.status?.type === "complete")
   const collecting = useReplyCollecting(useAuiState(s => s.message.id))
   const task = data as TaskState
-  const { steps, calls, events } = task
+  const { calls, events } = task
   const live = active && activeTask(task.id, getSession())
   // 取回时任务在后端继续，本机保存的状态仍是中断。
-  const phase = active && collecting ? "running" : !active && !task.ended ? "interrupted" : task.phase
+  // v0.5.1 及以前，答案完整但有步骤没更新时也记为失败。显示时按现在的规则处理，不改写记录。
+  const outdated = complete && task.phase === "failed" && !unfinished(task)
+  const phase = active && collecting ? "running" : !active && !task.ended ? "interrupted" : outdated ? "completed" : task.phase
+  const steps = outdated ? task.steps.map(s => s.phase === "completed" ? s : { ...s, phase: "interrupted" as const }) : task.steps
   const running = phase === "running"
   const answered = parts.some(p => p.type === "text" && !!p.text.trim()) && steps.every(s => s.phase === "completed")
   const busy = (running || phase === "waiting") && !answered
@@ -144,7 +148,7 @@ export default function TaskActivity({ data }: { data: unknown }) {
   let ran = false
   if (steps.length) entries.push({ id: "plan", content: task.preset === "research"
     ? <ResearchReport steps={steps} running={running} progress={chapters(completed, steps.length)} />
-    : <AgentPlan steps={steps} running={running} /> })
+    : <AgentPlan steps={steps} running={running} finished={phase === "completed"} /> })
   if (task.agents.length) entries.push({ id: "agents", content: <>
     <AgentStatus task={task} />
     <button type="button" className="text-muted-foreground mt-2 text-xs hover:underline"
@@ -205,7 +209,7 @@ export default function TaskActivity({ data }: { data: unknown }) {
       </>}
     </Thinking>}
     {shown && <span role="status" aria-atomic="true" className="sr-only">{label}</span>}
-    {task.ended && !running && steps.length > completed && <p className="text-muted-foreground text-sm">{task.preset === "research"
+    {task.ended && !running && phase !== "completed" && steps.length > completed && <p className="text-muted-foreground text-sm">{task.preset === "research"
       ? countLabel(steps.length - completed, "还有 1 章未完成", "还有 {n} 章未完成")
       : t("还有 {n} 步未完成", { n: steps.length - completed })}</p>}
     <TaskRecovery task={task} />

@@ -141,7 +141,7 @@ function ThreadContent({ signedIn, expired, temporary }: ThreadProps) {
           </ComposerPrimitive.TriggerPopoverRoot>
           {!empty && (
             <p className="text-center text-xs text-[#5d5d5d] dark:text-[#afafaf]">
-              {temporary ? t("临时消息不会写入本机历史。退出或刷新会清除这些消息。") : t("{site} 也可能会犯错。请核查重要信息。", { site: site.name })}
+              {temporary ? t("临时消息不会写入本机历史。退出或刷新会清除这些消息。") : t("内容由 AI 生成，可能有误，请核查重要信息。")}
             </p>
           )}
         </ThreadPrimitive.ViewportFooter>

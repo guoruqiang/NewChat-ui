@@ -58,8 +58,16 @@ for (const protocol of ["chat", "responses"] as const) {
     mockTurns(protocol, [start], [call("calculate", "a", { a: 1, b: 0, operation: "divide" })], [end], "无法确认")
     const { state } = await collectTask(input)
     expect(state.calls.map(c => c.phase)).toEqual(["completed", "failed", "failed"])
-    expect(state.steps[0].phase).toBe("failed")
-    expect(state.phase).toBe("failed")
+    expect(state.steps[0].phase).toBe("interrupted")
+  })
+
+  test(protocol + " 答案完整就算完成，漏记的步骤不冒充已完成。文件没写成功仍算失败", async () => {
+    const input = await taskInput(protocol)
+    mockTurns(protocol, [start], "答案已经给出", [start, call("write_file", "save", { name: "坏名字", content: "" })], "已保存")
+    const { state, error } = await collectTask(input)
+    expect(error).toBeUndefined()
+    expect(state).toMatchObject({ phase: "completed", steps: [{ phase: "interrupted" }] })
+    expect((await collectTask(input)).state.phase).toBe("failed")
   })
 
   test(protocol + " 整批预检阻止未授权工具和重复编号冲突", async () => {

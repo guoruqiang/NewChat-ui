@@ -487,16 +487,19 @@ test("渠道自己画的图随回答取回，普通聊天和工作任务都只�
   }
 })
 
-test("步骤没做完或模型要求调用工具时保持中断，不再要求核对模型请求", async () => {
-  for (const reply of [(call: Call) => say(call, ["先说结论"]), (call: Call) => callTool(call, "update_plan", {})]) {
-    await checkpoint({ steps: [{ id: "s", title: "核对", phase: "interrupted" }], uncertain: ["model", "wait_agent", "run_code"] })
+test("取回的答案完整就算完成。模型要求调用工具、达到任务上限时保持中断，不再要求核对模型请求", async () => {
+  const conclude = (call: Call) => say(call, ["先说结论"])
+  for (const [reply, finalRound, done] of [[conclude, false, true], [conclude, true, false],
+    [(call: Call) => callTool(call, "update_plan", {}), false, false]] as const) {
+    await checkpoint({ finalRound, steps: [{ id: "s", title: "核对", phase: "interrupted" }], uncertain: ["model", "wait_agent", "run_code"] })
     backend.answer(reply)
     await leave(taskRequest())
     start(session)
     await finished()
     const { message, state } = await task()
-    expect(message.status).toEqual({ type: "incomplete", reason: "other" })
-    expect(state).toMatchObject({ phase: "interrupted", uncertain: ["run_code"] })
+    expect(message.status).toEqual(done ? { type: "complete", reason: "stop" } : { type: "incomplete", reason: "other" })
+    if (done) expect(state).toMatchObject({ phase: "completed", steps: [{ phase: "interrupted" }] })
+    else expect(state).toMatchObject({ phase: "interrupted", uncertain: ["run_code"] })
     stops.pop()!()
   }
 })

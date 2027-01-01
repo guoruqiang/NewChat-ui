@@ -24,7 +24,7 @@ it("英文词条完整、非空，参数名和出现次数与中文一致", () =
 })
 
 it("后端给出的说明逐句有英文", () => {
-  const source = ["error", "jobs", "api"].map(name => readFileSync("server/src/" + name + ".rs", "utf8")).join("\n")
+  const source = ["error", "jobs", "api", "dav"].map(name => readFileSync("server/src/" + name + ".rs", "utf8")).join("\n")
   const messages = [...source.matchAll(/(?:\d{3}, "\w+", |Failure::new\(Code::\w+, )"([^"]+)"/g)].map(match => match[1])
   expect(messages.length).toBeGreaterThan(12)
   for (const sentence of messages.flatMap(text => text.split(/(?<=。)/))) expect(en, sentence).toHaveProperty([sentence])

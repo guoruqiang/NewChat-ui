@@ -17,6 +17,8 @@ export function useChatHistory(accountId: string) {
       // 先让运行时停用旧会话并处理排队的写入，再清理当前账号的残留记录。
       const state = aui.threads.getState()
       if (busy || state.isLoading || state.loadError) throw new Error("会话尚未就绪")
+      // 先停用同步。否则逐个删除会被当成用户删除，其他设备上的对话也会一起删掉。
+      await (await import("@/features/sync/config")).forgetConfig(accountId)
       for (const id of [...state.threadIds, ...state.archivedThreadIds]) {
         await aui.threads.item({ id }).delete()
       }

@@ -1,6 +1,7 @@
 //! NewChat 的轻后端：一个程序同时提供网页、替浏览器守住与 New API 的连接、短期暂存回答。
 pub mod api;
 pub mod config;
+pub mod dav;
 pub mod error;
 pub mod jobs;
 pub mod site;
@@ -15,6 +16,7 @@ pub struct App {
     pub jobs: Arc<jobs::Jobs>,
     pub upstream: Arc<upstream::Upstream>,
     pub site: site::Site,
+    pub dav: dav::Dav,
 }
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -26,8 +28,9 @@ impl App {
             tracing::warn!("数据目录不可写，回答暂存在系统临时目录，重建容器后不能取回。请检查 DATA_DIR 的权限");
         }
         let upstream = Arc::new(upstream::Upstream::new(config.upstream, limits.connect)?);
+        let dav = dav::Dav::new(config.dav, limits.connect)?;
         let jobs = jobs::Jobs::load(store, upstream.clone(), limits).await?;
-        Ok(Arc::new(App { jobs, upstream, site: site::Site::new(&config.web, config.settings, &config.policy) }))
+        Ok(Arc::new(App { jobs, upstream, site: site::Site::new(&config.web, config.settings, &config.policy), dav }))
     }
 }
 

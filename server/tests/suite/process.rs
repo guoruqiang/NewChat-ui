@@ -14,6 +14,7 @@ fn command(data: &Folder, port: u16, upstream: &str) -> Command {
     std::fs::write(data.0.join("config.json"), "{}").unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_newchat-server"));
     command.env_clear().env("CONFIG_FILE", data.0.join("config.json")).env("DATA_DIR", data.0.join("data")).env("PORT", port.to_string());
+    command.env("CHAT_SYNC_SERVERS", format!("测试网盘={upstream}/dav"));
     command.env("API_UPSTREAM", upstream).stdout(Stdio::piped()).stderr(Stdio::piped());
     command
 }
@@ -75,6 +76,10 @@ async fn 收到停止信号就退出_日志没有密钥和内容() {
     let url = format!("{}/backend/jobs/{}?kind=chat", process.1, Uuid::new_v4());
     http.put(&url).bearer_auth(KEY).body(plan).send().await.unwrap();
     http.get(&url).bearer_auth(KEY).send().await.unwrap().text().await.unwrap();
+    let drive = newchat_server::dav::Server::new("", upstream.clone() + "/dav").id;
+    let url = format!("{}/backend/dav/{drive}/NewChat-ui/objects/0a/0a1b", process.1);
+    let answer = http.put(&url).basic_auth("student", Some("app-password")).body("同步内容").send().await.unwrap();
+    assert_eq!(answer.status(), 200);
     let port = process.1.rsplit(':').next().unwrap().parse().unwrap();
     assert!(command(&data, port, &upstream).arg("health").status().unwrap().success());
     let started = std::time::Instant::now();
@@ -84,7 +89,7 @@ async fn 收到停止信号就退出_日志没有密钥和内容() {
     assert!(process.0.wait().unwrap().success());
     assert!(started.elapsed() < ms(1000), "{:?}", started.elapsed());
     assert!(log.contains("任务结束") && log.contains("result=\"done\""), "{log}");
-    for secret in [KEY, "回答内容", "提问内容", "127.0.0.1"] {
+    for secret in [KEY, "回答内容", "提问内容", "127.0.0.1", "同步内容", "app-password", "c3R1ZGVud", "objects"] {
         assert!(!log.contains(secret), "{log}");
     }
     assert!(!command(&data, port, &upstream).arg("health").status().unwrap().success());

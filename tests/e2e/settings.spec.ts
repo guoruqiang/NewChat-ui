@@ -83,7 +83,7 @@ for (const width of [1280, 390]) {
         await input.press("Enter")
         await expect(page.locator(".aui-md strong")).toHaveText("选题、材料和结论")
         if (dark) {
-          await expect(page.getByText("NewChat-ui 也可能会犯错。请核查重要信息。")).toHaveCSS("color", "rgb(175, 175, 175)")
+          await expect(page.getByText("内容由 AI 生成，可能有误，请核查重要信息。")).toHaveCSS("color", "rgb(175, 175, 175)")
           await screenshot(page, "dark-chat")
         }
         const dialog = await openSettings(page)
@@ -120,7 +120,16 @@ for (const width of [1280, 390]) {
           await screenshot(page, prefix + "settings-" + name)
         }
         expect(api.requests.some(url => /\/backup-/.test(url))).toBe(false)
-        await expect(dialog.getByText(/MIT 协议开源/)).toBeVisible()
+        for (const [name, text] of [["MIT 协议", "MIT License"], ["第三方许可", "AgentbaseAI Inc"]]) {
+          const href = await dialog.getByRole("link", { name }).getAttribute("href")
+          expect(await (await page.request.get(href ?? "")).text()).toContain(text)
+        }
+        await dialog.getByRole("button", { name: "用户协议" }).click()
+        const terms = page.getByRole("dialog", { name: "用户协议" })
+        await expect(terms).toContainText("软件按“现状”提供")
+        await fits(terms)
+        await screenshot(page, prefix + "terms")
+        await terms.getByRole("button", { name: "关闭" }).click()
         const licenses = await page.request.get(await dialog.getByRole("link", { name: "第三方许可" }).getAttribute("href") ?? "")
         expect(await licenses.text()).toMatch(/AgentbaseAI Inc[\s\S]*Apache License/)
         await fits(dialog.getByRole("region", { name: "关于" }))
@@ -295,7 +304,7 @@ test.describe("390 像素触屏", () => {
     await send.tap()
     await expect.poll(() => api.chats.length).toBe(2)
     await keyboard(844, 0)
-    await expect(page.getByText("NewChat-ui 也可能会犯错。请核查重要信息。")).toBeInViewport({ ratio: 1 })
+    await expect(page.getByText("内容由 AI 生成，可能有误，请核查重要信息。")).toBeInViewport({ ratio: 1 })
   })
 
   test("长模型名、项目、资料和操作菜单保持在屏幕内，项目能通过数据页管理", async ({ page }) => {

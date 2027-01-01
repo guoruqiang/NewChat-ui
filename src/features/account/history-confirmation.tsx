@@ -1,10 +1,11 @@
 import { useT } from "@/i18n"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Switch } from "@/components/ui/switch"
+import { readConfig } from "@/features/sync/config"
 import { useChatHistory } from "@/runtime/use-chat-history"
 
 export default function HistoryConfirmation({ action, accountId, onClose }: {
@@ -18,6 +19,8 @@ export default function HistoryConfirmation({ action, accountId, onClose }: {
   const [removeHistory, setRemoveHistory] = useState(!logout)
   const [processing, setProcessing] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [synced, setSynced] = useState(false)
+  useEffect(() => { void readConfig(accountId).then(config => setSynced(!!config), () => {}) }, [accountId])
 
   async function submit() {
     if (processing) return
@@ -52,6 +55,9 @@ export default function HistoryConfirmation({ action, accountId, onClose }: {
             {t("同时清空本机对话记录")}
             <Switch checked={removeHistory} onCheckedChange={setRemoveHistory} disabled={processing} />
           </label>
+        )}
+        {synced && removeHistory && (
+          <p className="text-muted-foreground text-sm">{t("会先停用本机的同步。网盘里的数据和其他设备上的记录保留。")}</p>
         )}
         {busy && removeHistory && (
           <p role="status" className="text-muted-foreground text-sm">{t("请等会话加载或生成结束后再清空。")}</p>

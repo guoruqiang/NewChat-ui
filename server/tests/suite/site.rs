@@ -77,7 +77,8 @@ async fn 公开配置说明后端是否可用_连上后自动启用() {
     let data = Folder::new();
     let server = Server::start(&data, quick()).await;
     let config = |server: &Server| server.http.get(format!("{}/config.json", server.url)).send();
-    assert_eq!(value(config(&server).await.unwrap()).await, json!({ "backend": true }));
+    let shown = value(config(&server).await.unwrap()).await;
+    assert_eq!((&shown["backend"], &shown["syncServers"][0]), (&json!(true), &json!({ "id": "jianguoyun", "name": "坚果云" })));
     let health = value(server.http.get(format!("{}/backend/health", server.url)).send().await.unwrap()).await;
     assert_eq!(health, json!({ "status": "ok", "version": env!("CARGO_PKG_VERSION"), "upstream": "ok" }));
 

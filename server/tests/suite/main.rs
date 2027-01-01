@@ -1,5 +1,6 @@
 //! 用真实的 HTTP 连接测试整个后端。上游是本机的模拟服务，按请求体里写好的步骤回答。
 mod config;
+mod dav;
 mod forward;
 mod jobs;
 mod process;
@@ -95,6 +96,7 @@ async fn answer(State(mock): State<Arc<Mock>>, method: Method, uri: Uri, headers
     let kind = plan["type"].as_str().unwrap_or(if plan["steps"].is_array() { "text/event-stream" } else { "application/json" });
     let mut response =
         Response::builder().status(plan["status"].as_u64().unwrap_or(200) as u16).header("content-type", kind).header("retry-after", "7");
+    response = response.header("www-authenticate", "Basic").header("etag", "\"e1\"");
     if let Some(to) = plan["location"].as_str() {
         response = response.header("location", to);
     }
@@ -133,6 +135,7 @@ pub async fn mock() -> (String, Arc<Mock>) {
 
 pub struct Server {
     pub url: String,
+    pub upstream: String,
     pub app: Arc<App>,
     pub mock: Arc<Mock>,
     pub http: Client,
@@ -158,7 +161,8 @@ impl Server {
             ("CONFIG_FILE", web.join("config.json").display().to_string()),
             ("WEB_DIR", web.display().to_string()),
             ("DATA_DIR", data.0.join("data").display().to_string()),
-            ("API_UPSTREAM", upstream),
+            ("API_UPSTREAM", upstream.clone()),
+            ("CHAT_SYNC_SERVERS", format!("测试网盘={upstream}/dav")),
         ]);
         let config = Config::load(&|name| env.get(name).cloned()).unwrap();
         let app = App::new(config, limits).await.unwrap();
@@ -170,7 +174,7 @@ impl Server {
             async move { serve(app, listener, stop.cancelled_owned()).await.unwrap() }
         });
         let http = Client::builder().no_proxy().build().unwrap();
-        Server { url, app, mock, http, stop, task }
+        Server { url, upstream, app, mock, http, stop, task }
     }
     /// 正常退出，返回用时。
     pub async fn stop(self) -> Duration {

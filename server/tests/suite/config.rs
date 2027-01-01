@@ -1,6 +1,34 @@
 use super::*;
 use newchat_server::config::{merge, parse_site, read_env};
 
+#[test]
+fn 网盘只给网页编号和名称_关闭后不转发也不放宽策略() {
+    let set = |env: &[(&str, &str)]| load(json!({ "apiBase": "https://api.test" }), env);
+    let config = set(&[("CHAT_SYNC_SERVERS", "单位网盘=https://pan.test/dav/, 内网=http://10.0.0.2:5244/dav")]).unwrap();
+    let names: Vec<_> = config.dav.iter().map(|server| (server.name.as_str(), server.base.as_str())).collect();
+    assert_eq!(names, [("坚果云", "https://dav.jianguoyun.com/dav"), ("单位网盘", "https://pan.test/dav"), ("内网", "http://10.0.0.2:5244/dav")]);
+    let shown = config.settings["syncServers"].to_string();
+    assert!(shown.contains("单位网盘") && shown.contains(&config.dav[1].id) && !shown.contains("pan.test") && !shown.contains("10.0.0.2"));
+    assert_eq!(config.policy.connect, "'self' https://api.test https:");
+    let again = set(&[("CHAT_SYNC_SERVERS", "改名=https://pan.test/dav")]).unwrap();
+    assert_eq!(again.dav[1].id, config.dav[1].id, "编号只随地址变化");
+
+    assert_eq!(set(&[("CHAT_SYNC_CUSTOM", "false")]).unwrap().policy.connect, "'self' https://api.test");
+    let off = set(&[("CHAT_SYNC", "false"), ("CHAT_SYNC_SERVERS", "a=https://pan.test")]).unwrap();
+    assert_eq!((off.dav.len(), &off.settings["syncServers"], off.policy.connect.as_str()), (0, &json!([]), "'self' https://api.test"));
+    for bad in [
+        "https://secret.test/dav",
+        "=https://secret.test",
+        "a=secret.test",
+        "a=ftp://secret.test",
+        "a=https://u:secret@b.test",
+        "a=https://b.test/?secret=1",
+    ] {
+        let error = set(&[("CHAT_SYNC_SERVERS", bad)]).err().unwrap_or_else(|| panic!("应当拒绝 {bad}"));
+        assert!(error.contains("CHAT_SYNC_SERVERS") && !error.contains("secret"), "{error}");
+    }
+}
+
 fn load(file: Value, env: &[(&str, &str)]) -> Result<Config, String> {
     let folder = Folder::new();
     let path = folder.0.join("config.json");
@@ -32,7 +60,7 @@ fn 示例里的每个变量都有用() {
     let example = include_str!("../../../.env.example");
     let known = include_str!("../../public-env.json");
     let names = example.lines().filter_map(|line| line.trim_start_matches(['#', ' ']).split_once('=')).map(|(name, _)| name);
-    let names: Vec<_> = names.filter(|name| name.starts_with("CHAT_") && *name != "CHAT_IMAGE_RELAY").collect();
+    let names: Vec<_> = names.filter(|name| name.starts_with("CHAT_") && !matches!(*name, "CHAT_IMAGE_RELAY" | "CHAT_SYNC_SERVERS")).collect();
     assert!(names.len() > 30);
     for name in names {
         assert!(known.contains(&format!("\"{name}\"")), "{name}");
@@ -112,7 +140,7 @@ fn 上游地址的来源() {
 fn 内容安全策略随地址变化() {
     let policy = |env: &[(&str, &str)]| load(json!({ "apiBase": "https://api.test/v" }), env).unwrap().policy;
     let plain = policy(&[]);
-    assert_eq!((plain.connect.as_str(), plain.frame.as_str(), plain.ancestors.as_str()), ("'self' https://api.test", "'self'", "'self'"));
+    assert_eq!((plain.connect.as_str(), plain.frame.as_str(), plain.ancestors.as_str()), ("'self' https://api.test https:", "'self'", "'self'"));
     let full = policy(&[
         ("CHAT_OAUTH_ENABLED", "true"),
         ("CHAT_OAUTH_CLIENT_ID", "chat"),
@@ -121,6 +149,6 @@ fn 内容安全策略随地址变化() {
         ("API_ORIGIN", "https://img.test/path"),
         ("CONSOLE_ORIGIN", "https://console.test"),
     ]);
-    assert_eq!(full.connect, "'self' https://api.test https://id.test https://img.test");
+    assert_eq!(full.connect, "'self' https://api.test https://id.test https://img.test https:");
     assert_eq!((full.frame.as_str(), full.ancestors.as_str()), ("'self' https://id.test", "'self' https://console.test"));
 }

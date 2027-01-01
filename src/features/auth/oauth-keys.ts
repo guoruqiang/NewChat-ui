@@ -12,6 +12,9 @@ export type KeyList = { entries: Entry[]; owner?: string; scope: string; remembe
 export const lists = new WeakMap<Session, KeyList>()
 const storageName = () => `new-api-chat:${site.apiBase}:oauthKeys`
 export const preference = (scope: string) => `new-api-chat:${scope}:preferredKey`
+// 默认在本机记住全部密钥。只记下用户关闭过，以后登录仍保持关闭。
+const choiceName = (scope: string) => `new-api-chat:${scope}:rememberKeys`
+export const keepsKeys = (scope: string) => localStorage.getItem(choiceName(scope)) !== "off"
 
 export async function fingerprint(...parts: string[]) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(parts)))
@@ -31,7 +34,7 @@ export function candidateFor(entry: Entry, list: KeyList, profile?: OAuthProfile
 
 export class HistoryMigrationError extends Error {}
 
-// 当前密钥沿用旧版存储位置。其余密钥默认只存在页面内存，选择偏好只存摘要。
+// 当前密钥沿用旧版存储位置。用户关闭后，其余密钥只存在页面内存。选择偏好只存摘要。
 function serialize(session: Session, list: KeyList) {
   return JSON.stringify({
     base: site.oauth?.base, client: site.oauth?.clientId, active: session.keyId,
@@ -99,7 +102,9 @@ export function oauthKeyOptions(session: Session) {
   const list = lists.get(session)
   if (!list || list.total < 2) return
   return {
-    remember: list.remember, shared: !!list.owner,
+    remember: keepsKeys(list.scope), shared: !!list.owner,
+    // 刷新前没有保存其他密钥，现在已经无法补存。
+    missing: list.entries.length < list.total,
     selected: list.entries.findIndex(entry => entry.id === session.keyId),
     items: list.entries.map(({ apiKey, summary }, index) => ({
       label: translate("密钥 {n}", { n: index + 1 }) + (apiKey.length > 10 ? " · ••••" + apiKey.slice(-4) : ""),
@@ -112,9 +117,11 @@ export function oauthKeyOptions(session: Session) {
 
 export function rememberOAuthKeys(session: Session, remember: boolean) {
   const list = lists.get(session)
-  if (!list || list.entries.length < 2 || !matchesLogin(session, list)) {
-    throw new Error("登录状态已变更")
+  if (!list || !matchesLogin(session, list)) throw new Error("登录状态已变更")
+  if (list.entries.length === list.total) {
+    localStorage.setItem(storageName(), serialize(session, { ...list, remember }))
+    list.remember = remember
   }
-  localStorage.setItem(storageName(), serialize(session, { ...list, remember }))
-  list.remember = remember
+  if (remember) localStorage.removeItem(choiceName(list.scope))
+  else localStorage.setItem(choiceName(list.scope), "off")
 }

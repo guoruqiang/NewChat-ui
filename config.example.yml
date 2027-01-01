@@ -32,6 +32,14 @@ loginLabel: ""
 siteName: "NewChat-ui"
 consoleUrl: ""
 appUrl: ""
+# Link to your own terms of use. Leave blank to show the bundled ones.
+termsUrl: ""
+
+# --- Sync to the user's own cloud drive --------------------------------------
+# Records stay in the browser and are encrypted before they are uploaded.
+sync: true
+# Let browsers connect directly to a WebDAV address entered by the user.
+syncCustom: true
 
 # --- Models ----------------------------------------------------------------
 # Use YAML lists for model IDs, e.g. ["model-a", "model-b"].
