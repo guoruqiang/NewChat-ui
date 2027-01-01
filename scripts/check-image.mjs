@@ -98,7 +98,8 @@ try {
   assert.equal(config.siteName, "升级检查")
   assert.equal("imageRelay" in config, false)
   const page = await fetch(site)
-  assert.equal(page.headers.get("content-security-policy"), policy)
+  // 0.5.2 起允许浏览器直接连接用户自己的网盘，connect-src 只多一个 https:。
+  assert.equal(page.headers.get("content-security-policy"), policy.replace(/connect-src [^;]*/, "$& https:"))
   const script = /src="(\/assets\/[^"]+\.js)"/.exec(await page.text())[1]
   const packed = await fetch(site + script, { headers: { "accept-encoding": "br" } })
   assert.equal(packed.headers.get("content-encoding"), "br")
