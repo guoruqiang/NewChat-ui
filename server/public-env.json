@@ -8,6 +8,7 @@
     "CHAT_OAUTH_CLIENT_ID": "oauthClientId",
     "CHAT_CONSOLE_URL": "consoleUrl",
     "CHAT_APP_URL": "appUrl",
+    "CHAT_TERMS_URL": "termsUrl",
     "CHAT_DEFAULT_MODEL": "defaultModel",
     "CHAT_QUOTA_DISPLAY_TYPE": "quotaDisplayType",
     "CHAT_SVG_MODEL": "svgModel",
@@ -28,7 +29,9 @@
     "CHAT_OAUTH_ENABLED": "oauthEnabled",
     "CHAT_OAUTH_ON_PRESET": "oauthOnPreset",
     "CHAT_KEY_LOGIN": "keyLogin",
-    "CHAT_ALLOW_API_BASE_EDIT": "allowApiBaseEdit"
+    "CHAT_ALLOW_API_BASE_EDIT": "allowApiBaseEdit",
+    "CHAT_SYNC": "sync",
+    "CHAT_SYNC_CUSTOM": "syncCustom"
   },
   "feature": {
     "CHAT_DICTATION": "dictation",

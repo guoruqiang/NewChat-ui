@@ -15,6 +15,7 @@ A web chat client for [New API](https://github.com/QuantumNous/new-api). Chats s
 - **Organize**: projects, library, pages, full-text search, pinning, memory, and temporary chats.
 - **Sign in**: OAuth, a New API chat preset, or an API key.
 - **Long chats**: near the model's limit, earlier messages are compacted automatically with OpenAI's own compaction. You can also type `/compact`. The original messages stay in place. This needs an OpenAI model on the Responses API.
+- **Sync across devices**: connect your own Jianguoyun, Nextcloud, OpenList, or other WebDAV drive. Everything is encrypted in the browser before upload, and this site stores none of it. Off by default.
 - **Close the page safely**: the backend finishes receiving the current turn. Come back within an hour and it is filled in, without sending the request again.
 - Works on mobile, in dark mode, in Simplified Chinese and English. Interrupted replies keep the text already received.
 
@@ -40,7 +41,7 @@ Requires Docker and Compose.
 
 Serve the site over HTTPS in production. See the [deployment guide](docs/DEPLOY.md) (Chinese) for the reverse proxy, OAuth, version pinning, and static hosting.
 
-To upgrade from v0.4.0 or v0.5.0, run step 3 again. Your existing `docker-compose.yml` and `.env` keep working. Add the data volume from the new Compose file so that replies still waiting to be collected survive when the container is recreated.
+To upgrade from an earlier version, run step 3 again. Your existing `docker-compose.yml` and `.env` keep working. Add the data volume from the new Compose file so that replies still waiting to be collected survive when the container is recreated.
 
 The site name defaults to NewChat-ui. Set `CHAT_SITE_NAME` to change it, then run `docker compose up -d` again.
 
@@ -66,7 +67,7 @@ Use `npm run typecheck` to check types, `npm run build` to build into `dist/`, a
 
 ## Data and privacy
 
-- API keys and conversations are stored in the user's browser. Export a backup in **Settings → Data** before changing devices.
+- API keys and conversations are stored in the user's browser, never in the cloud. Before changing devices, export a backup in **Settings → Data**, or sync through your own cloud drive. See the [setup steps](docs/DEPLOY.md#网盘同步) (Chinese).
 - With Docker, prompts, context and the API key pass through this site's backend to your New API instance. The backend does not store or log the key or the prompt. Replies are encrypted, deleted as soon as the browser has saved them, and kept for one hour at most. Temporary chats are forwarded without being stored.
 - Prompts and attachments are sent to your New API instance and its providers. Their retention policies apply.
 - Higher effort levels, subagents, deep research and Create image can make multiple calls. Create image allows up to 8 results and 12 image requests per question, with up to 3 requests at once. Vision models also receive thumbnails, which may incur input charges.

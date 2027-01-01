@@ -31,6 +31,7 @@ import { histories, ScheduleContext, threadLock, useScheduleRunner } from "@/fea
 import { ChatState } from "./chat-state"
 import { createSpeechAdapters } from "./speech"
 import { useCollected } from "./use-collected"
+import { useSynced } from "./use-synced"
 import "@/styles/chat.css"
 
 const SettingsDialog = lazyPart(() => import("@/components/layout/settings-dialog"))
@@ -58,6 +59,7 @@ function useTaskQueue(model: ChatModelAdapter, adapters: LocalRuntimeOptions["ad
   }), [aui, memory, model, suggestion, temporary])
   const runtime = useLocalRuntime(adapter, { adapters: { ...adapters, suggestion }, unstable_enableMessageQueue: enabled })
   const thread = runtime.thread
+  useSynced(thread, temporary)
   const history = useRuntimeAdapters()?.history
   useCollected(thread, temporary)
   useEffect(() => {

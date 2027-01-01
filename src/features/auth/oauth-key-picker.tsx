@@ -96,8 +96,9 @@ export function OAuthKeyPicker({ session, busy }: { session: Session; busy: bool
         <Switch checked={options.remember} onCheckedChange={remember} disabled={saving} />
       </label>
       <p className="text-muted-foreground text-xs">
-        {options.remember ? t("本浏览器将保存全部授权密钥，退出登录时移除。")
-          : t("刷新后只保留当前密钥。请仅在私人设备上开启。")}
+        {!options.remember ? t("刷新后只保留当前密钥。请仅在私人设备上开启。")
+          : options.missing ? t("重新登录后，本浏览器将保存全部授权密钥。")
+          : t("本浏览器保存全部授权密钥，退出登录时删除。使用公用设备时请关闭。")}
       </p>
       {error && <p role="alert" className="text-destructive text-sm wrap-anywhere">{notice(error)}</p>}
     </div>

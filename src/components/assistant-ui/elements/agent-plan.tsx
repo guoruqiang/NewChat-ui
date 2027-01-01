@@ -13,22 +13,24 @@ export function stepProgress(done: number, total: number) {
 }
 
 // 计划可以修订，完成数量来自有结果的步骤，不能用当前索引推断前面全部成功。
-export function AgentPlan({ steps, running }: { steps: Step[]; running: boolean }) {
+// 任务已完成时，模型没有更新的步骤只列名称，不显示进度，也不冒充已完成。
+export function AgentPlan({ steps, running, finished = false }: { steps: Step[]; running: boolean; finished?: boolean }) {
   const t = useT()
   const done = steps.filter(s => s.phase === "completed").length
   const label = stepProgress(done, steps.length)
+  const partial = finished && done < steps.length
   return (
     <div data-slot="agent-plan" className="flex w-full max-w-sm flex-col gap-3">
       <div className="flex items-center justify-between">
         <span className="text-[13.5px] font-medium">{t("任务计划")}</span>
-        <span className={mono + " text-muted-foreground tabular-nums"}>{label}</span>
+        {!partial && <span className={mono + " text-muted-foreground tabular-nums"}>{label}</span>}
       </div>
-      <div role="progressbar" aria-label={t("任务计划")} aria-valuemin={0} aria-valuemax={steps.length}
+      {!partial && <div role="progressbar" aria-label={t("任务计划")} aria-valuemin={0} aria-valuemax={steps.length}
         aria-valuenow={done} aria-valuetext={label}
         className="bg-foreground/[0.06] inset-ring-border h-[3px] w-full overflow-hidden rounded-full inset-ring forced-colors:outline">
         <span aria-hidden className="bg-foreground/80 block h-full rounded-full transition-[width] duration-500 motion-reduce:transition-none"
           style={{ width: done / steps.length * 100 + "%" }} />
-      </div>
+      </div>}
       <ul className="flex flex-col gap-2.5">
         {steps.map(step => (
           <li key={step.id} className="flex items-center gap-2.5 text-[13.5px]">
@@ -38,7 +40,8 @@ export function AgentPlan({ steps, running }: { steps: Step[]; running: boolean 
                 : <span aria-hidden className="bg-foreground/15 inset-ring-border size-1.5 rounded-full inset-ring" />}
             </span>
             <span className="min-w-0 flex-1">{step.title}</span>
-            <span className="text-muted-foreground text-xs">{t(phases[step.phase])}</span>
+            {(!finished || step.phase === "completed" || step.phase === "failed") &&
+              <span className="text-muted-foreground text-xs">{t(phases[step.phase])}</span>}
           </li>
         ))}
       </ul>

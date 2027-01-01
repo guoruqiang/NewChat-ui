@@ -2,8 +2,8 @@ import type { ThreadAssistantMessagePart } from "@assistant-ui/react"
 import { loadArtifact } from "@/features/artifacts/store"
 import { versionOf } from "@/features/artifacts/types"
 import { ApiError } from "@/lib/types"
-import { citedReport, updatePlan } from "./plan"
-import type { Phase, TaskState } from "./state"
+import { citedReport } from "./plan"
+import { unfinished, type Phase, type TaskState } from "./state"
 
 /** 模型给出最终答复后核对任务是否真的做完。在线结束和取回后合并共用。缺少必需的成果时抛出原因。 */
 export async function checkResult(state: TaskState, answer: string, parts: readonly ThreadAssistantMessagePart[]): Promise<Phase> {
@@ -20,7 +20,5 @@ export async function checkResult(state: TaskState, answer: string, parts: reado
   }
   if (state.partial && !state.artifacts?.length) throw new ApiError("server", "本次修改未生成新版本。")
   if (!answer.trim() && !parts.some(part => part.type === "image")) throw new ApiError("server", "模型未返回可显示的内容，请重试。")
-  return state.steps.some(s => s.phase !== "completed") ||
-    state.preset === "research" && state.calls.findLast(c => c.name === updatePlan.name)?.phase === "failed" ||
-    state.calls.findLast(c => c.name === "write_file" || c.name === "propose_change")?.phase === "failed" ? "failed" : "completed"
+  return unfinished(state) ? "failed" : "completed"
 }

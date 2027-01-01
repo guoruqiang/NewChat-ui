@@ -1,5 +1,6 @@
 //! 读取公开配置。检查规则与 src/config/site.ts 一致，由 tests/config-cases.json 共同约束。
 //! 报错只写变量名或字段名，不写值。
+use crate::dav::Server;
 use reqwest::Url;
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, path::PathBuf};
@@ -16,6 +17,8 @@ pub struct Config {
     pub policy: Policy,
     /// 后端访问 New API 的地址，末尾不带斜杠。
     pub upstream: Option<String>,
+    /// 允许转发的网盘。
+    pub dav: Vec<Server>,
     pub web: PathBuf,
     pub data: PathBuf,
     pub port: u16,
@@ -34,6 +37,9 @@ pub struct Site {
     pub login_url: String,
     pub oauth_base: Option<String>,
     pub oauth_on_preset: bool,
+    pub sync: bool,
+    /// 允许浏览器直连用户填写的网盘。
+    pub sync_custom: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -74,8 +80,12 @@ impl Config {
         for name in ["imageRelay", "backend"] {
             settings.remove(name);
         }
+        let dav = if site.sync { servers(&filled)? } else { vec![] };
+        // 网页只知道编号和名称，地址留在后端。
+        settings.insert("syncServers".into(), dav.iter().map(|server| json!({ "id": server.id, "name": server.name })).collect());
+        let drives = (site.sync && site.sync_custom).then(|| "https:".to_owned());
         let policy = Policy {
-            connect: sources(&[Some(origin(&site.api_base)), site.oauth_base.as_deref().map(origin), extra(&filled, "API_ORIGIN")?]),
+            connect: sources(&[Some(origin(&site.api_base)), site.oauth_base.as_deref().map(origin), extra(&filled, "API_ORIGIN")?, drives]),
             frame: sources(&[site.oauth_base.as_deref().filter(|_| site.oauth_on_preset).map(origin)]),
             ancestors: sources(&[extra(&filled, "CONSOLE_ORIGIN")?]),
         };
@@ -83,6 +93,7 @@ impl Config {
             settings,
             policy,
             upstream,
+            dav,
             web: filled("WEB_DIR").unwrap_or_else(|| "web".into()).into(),
             data: filled("DATA_DIR").unwrap_or_else(|| "/data".into()).into(),
             port: port(env)?,
@@ -220,11 +231,12 @@ pub fn parse_site(config: &Settings, base: &str) -> Result<Site> {
         Some(Some(n)) if n > 0.0 => Err(format!("{key} 应为正整数。")),
         _ => Err(format!("{key} 应为正数。")),
     };
-    let flag = |key: &str| match config.get(key) {
-        None => Ok(false),
+    let switch = |key: &str, fallback: bool| match config.get(key) {
+        None => Ok(fallback),
         Some(Value::Bool(value)) => Ok(*value),
         _ => Err(format!("{key} 应为布尔值。")),
     };
+    let flag = |key: &str| switch(key, false);
     let models = |key: &str, message: &str| match get(key) {
         None => Ok(()),
         Some(Value::Array(ids)) if ids.iter().all(|id| id.as_str().is_some_and(|id| !id.trim().is_empty())) => Ok(()),
@@ -259,7 +271,7 @@ pub fn parse_site(config: &Settings, base: &str) -> Result<Site> {
     for key in ["siteName", "loginLabel", "defaultModel", "svgModel", "imageModel"] {
         text(key)?;
     }
-    for key in ["consoleUrl", "appUrl"] {
+    for key in ["consoleUrl", "appUrl", "termsUrl"] {
         let page = text(key)?;
         if !page.is_empty() {
             endpoint(&page, base)?;
@@ -283,7 +295,8 @@ pub fn parse_site(config: &Settings, base: &str) -> Result<Site> {
         _ => return Err("features 应为对象。".into()),
     }
     let oauth_on_preset = flag("oauthOnPreset")? && enabled;
-    Ok(Site { api_base, login_url, oauth_base, oauth_on_preset })
+    let (sync, sync_custom) = (switch("sync", true)?, switch("syncCustom", true)?);
+    Ok(Site { api_base, login_url, oauth_base, oauth_on_preset, sync, sync_custom })
 }
 
 type Filled<'a> = &'a dyn Fn(&str) -> Option<String>;
@@ -300,6 +313,19 @@ fn address(filled: Filled, name: &str) -> Result<Option<String>> {
     let url = plain(&value).filter(|url| url.query().is_none() && url.fragment().is_none());
     let url = url.ok_or_else(|| format!("{name} must be an HTTP(S) address."))?;
     Ok(Some(url.as_str().trim_end_matches('/').to_owned()))
+}
+
+/// 坚果云不允许网页直接连接，固定由后端转发。其他网盘由部署方写成「名称=地址」，用逗号分开。
+fn servers(filled: Filled) -> Result<Vec<Server>> {
+    let mut out = vec![Server { id: "jianguoyun".into(), name: "坚果云".into(), base: "https://dav.jianguoyun.com/dav".into() }];
+    for item in filled("CHAT_SYNC_SERVERS").unwrap_or_default().split(',').map(str::trim).filter(|item| !item.is_empty()) {
+        let server = item.split_once('=').and_then(|(name, url)| {
+            let url = plain(url.trim()).filter(|url| url.query().is_none() && url.fragment().is_none())?;
+            (!name.trim().is_empty()).then(|| Server::new(name.trim(), url.as_str().trim_end_matches('/').to_owned()))
+        });
+        out.push(server.ok_or("CHAT_SYNC_SERVERS 应为「名称=地址」，多个用逗号分开。")?);
+    }
+    Ok(out)
 }
 
 fn extra(filled: Filled, name: &str) -> Result<Option<String>> {

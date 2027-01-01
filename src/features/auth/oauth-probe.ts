@@ -3,7 +3,7 @@ import { site } from "@/config/site"
 import { verifyApiKey } from "@/lib/api/http"
 import { anySignal } from "@/lib/compat"
 import { ApiError, type OAuthProfile, type Session } from "@/lib/types"
-import { candidateFor, entriesFor, fingerprint, HistoryMigrationError, lists, matchesLogin, preference, type Entry, type KeyList } from "./oauth-keys"
+import { candidateFor, entriesFor, fingerprint, HistoryMigrationError, keepsKeys, lists, matchesLogin, preference, type Entry, type KeyList } from "./oauth-keys"
 
 // 只在授权登录、切换密钥和展开密钥列表时使用，按需加载，不进首屏。
 // 只检查模型接口，不对候选密钥发起对话或查询余额。模型列表由登录后的目录直接复用。
@@ -34,7 +34,7 @@ export async function chooseOAuthKey(
   // 无用户资料时只在相同的授权密钥集合里记住偏好，不合并不同密钥的历史。
   const scope = owner ?? await fingerprint("keys", ...identity, ...entries.map(item => item.id).sort())
   check()
-  const list: KeyList = { entries, owner, scope, remember: false, total: entries.length }
+  const list: KeyList = { entries, owner, scope, remember: keepsKeys(scope), total: entries.length }
   const saved = localStorage.getItem(preference(scope))
   const preferred = entries.find(item => item.id === saved)
   let best: { session: Session; rank: number } | undefined

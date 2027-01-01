@@ -14,6 +14,7 @@ import { useBeginThreadSwitch } from "@/components/assistant-ui/elements/thread-
 import { forgetThread, onNotification, setNotificationFailed, startAttention, useInbox, viewThread } from "@/features/attention/store"
 import { redactCredentials } from "@/runtime/tasks/redact"
 import { userText } from "./chat-errors"
+import { useSyncedList } from "./use-synced"
 
 export function ChatState({ thread, onExpired, account, temporary, viewingPage, onNavigate }: {
   thread: ThreadRuntime; onExpired: (draft: string) => void; account: string; temporary: boolean; viewingPage?: boolean; onNavigate(): void
@@ -112,6 +113,7 @@ export function ChatState({ thread, onExpired, account, temporary, viewingPage, 
   const session = useSyncExternalStore(authStore.subscribe, authStore.getSession)
   const [loaded, setLoaded] = useState(false)
   if (!loading && !loaded) setLoaded(true)
+  useSyncedList(account, loaded)
   useEffect(() => {
     if (!loaded || !session || !navigator.locks || !viaBackend(session)) return
     let stop: (() => void) | undefined

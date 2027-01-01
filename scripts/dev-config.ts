@@ -49,12 +49,19 @@ export const devConfig: Plugin = {
     const { overrides, apiKey } = readDevConfig(root)
     const config = readPublicConfig(path.join(publicDir, "config.json"), overrides)
     parseSite(config, "http://localhost")
-    const body = JSON.stringify({ ...config, backend: !!process.env.DEV_BACKEND })
+    const backend = process.env.DEV_BACKEND
+    // 可以转发的网盘由后端决定。后端还在编译时先不显示，刷新页面即可。
+    const servers = async () => {
+      if (!backend) return
+      const config = await fetch(backend + "/config.json").then(r => r.json(), () => undefined) as { syncServers?: unknown } | undefined
+      return config?.syncServers
+    }
 
     server.middlewares.use((req, res, next) => {
       const pathname = req.url?.split("?")[0]
       if (pathname === "/config.json") {
-        res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(body)
+        void servers().then(syncServers => res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" })
+          .end(JSON.stringify({ ...config, backend: !!backend, syncServers })))
       } else if (apiKey && pathname === "/dev-login") {
         const protocol = server.config.server.https ? "https" : "http"
         const local = URL.parse(`${protocol}://${req.headers.host}`)

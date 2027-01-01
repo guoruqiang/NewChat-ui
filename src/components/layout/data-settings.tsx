@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { originalCredential, otherCredential } from "@/features/export/file-options"
 import { downloadFile } from "@/features/export/use-export-markdown"
 import { usePages } from "@/features/pages/store"
+import { syncNow } from "@/features/sync/scheduler"
 import { useMemories } from "@/lib/chat-options"
 import { memoryLimit } from "@/lib/memories"
 import { getSession } from "@/lib/api/session"
@@ -48,6 +49,7 @@ export default function DataSettings({ session, history, working, setWorking, on
         if (getSession() !== session) return
         setMessage(countLabel(count, "已导入 1 条对话，原有记录已保留。", "已导入 {n} 条对话，原有记录已保留。"))
         await history.reload().catch(() => setError("已导入，请刷新页面查看。"))
+        syncNow()
       } else {
         const text = await exportConversations(session.accountId)
         if (getSession() === session) downloadFile(text, "json")

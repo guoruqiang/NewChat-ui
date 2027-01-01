@@ -21,7 +21,9 @@ function number(value: unknown) {
   return value
 }
 
-export function importArtifacts(value: unknown, threadId: string, messages: Message[]) {
+/** 导入备份时重新编号。同步要在两台设备上保持同一个编号。 */
+export function importArtifacts(value: unknown, threadId: string, messages: Message[], keep = false) {
+  const renamed = (id: string) => keep ? id : crypto.randomUUID()
   const files = new Map<string, Artifact>()
   const names = new Set<string>()
   const groups = new Map<string, string>()
@@ -39,7 +41,7 @@ export function importArtifacts(value: unknown, threadId: string, messages: Mess
       check(typeof messageId === "string" && messages.some(m => m.message.id === messageId && m.message.role === "assistant"))
       check(Array.isArray(versions) && versions.length)
       names.add(key)
-      const file: Artifact = { id: crypto.randomUUID(), kind: fileKind(name), threadId, messageId, name, version: versions.length, size: 0, versions: [] }
+      const file: Artifact = { id: renamed(id), kind: fileKind(name), threadId, messageId, name, version: versions.length, size: 0, versions: [] }
       for (const v of versions) {
         check(record(v))
         const { version, text, by, created } = v
@@ -59,7 +61,7 @@ export function importArtifacts(value: unknown, threadId: string, messages: Mess
         check(typeof source === "string" && /^F[1-9]\d*$/.test(source) && base === 1 && typeof revision === "number" &&
           Number.isSafeInteger(revision) && revision >= 0 && (decision === "pending" || decision === "kept" || decision === "discarded"))
         check(typeof content === "string" || content === undefined && decision === "pending")
-        if (!groups.has(group)) groups.set(group, crypto.randomUUID())
+        if (!groups.has(group)) groups.set(group, renamed(group))
         file.group = groups.get(group)
         file.review = { source, content, base, decision, revision }
         if (content) file.size += validateText(content)

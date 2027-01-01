@@ -88,6 +88,14 @@ docker compose up -d
 1. **加上数据卷。** 照新的 [docker-compose.yml](../docker-compose.yml) 补两处 `new-chat-data`。没有数据卷也能用，只是重建容器时，还没取回的回答会丢失。
 2. **调整反向代理。** 见下文。不调整也能聊天，但带图片的提问可能被代理以 413 拒绝。
 
+### 从 v0.5.1 升级
+
+同样只需重新拉取镜像并启动，`docker-compose.yml` 和 `.env` 不用改。升级后有这些变化：
+
+- 用户下次打开网页时会看到一次[用户协议](#用户协议)，点「同意并继续」后不再出现。
+- 「设置 → 数据」新增[网盘同步](#网盘同步)，默认关闭，由用户自己设置。不想提供时在 `.env` 加上 `CHAT_SYNC=false`。
+- 为了让浏览器直接连接用户自己的网盘，网页的 `connect-src` 放宽到任意 HTTPS 地址。设置 `CHAT_SYNC=false` 或 `CHAT_SYNC_CUSTOM=false` 后恢复成原来的范围。
+
 ### 后端
 
 后端只收和存。它不解析回答，不执行工具，不保存提问和密钥。
@@ -97,7 +105,8 @@ docker compose up -d
 | 普通对话、工作任务、生图和改图 | 收完整个响应并加密暂存。浏览器存好后立即删除，生成结束后最长保留 1 小时 |
 | 临时聊天的对话、模型列表、用量、搜索、记忆和摘要 | 只转发，不保存，关页即断开 |
 | 临时聊天里的生图 | 加密暂存到取走为止 |
-| OAuth、用户自填的其他接口地址 | 不经过后端，由浏览器直接访问 |
+| 坚果云和 `CHAT_SYNC_SERVERS` 里的网盘 | 只转发，不保存。内容已在浏览器中加密，网盘账号和应用密码不落盘、不记日志 |
+| OAuth、用户自填的其他接口地址、其他网盘 | 不经过后端，由浏览器直接访问 |
 
 加密用的密钥由用户的 API 密钥推导，不落盘。拿到数据文件也读不出内容，换一个密钥也取不到别人的回答。日志只有任务编号、接口路径、状态、大小和耗时。提问和附件仍会到达 New API 及其上游，它们的留存规则以服务方为准。
 
@@ -129,7 +138,7 @@ location /backend/ {
 }
 ```
 
-`http2 on;` 写在 `server` 里，需要 Nginx 1.25.1 或更高版本，旧版写成 `listen 443 ssl http2;`。允许 GET、POST、PUT 和 DELETE，保留 `X-Job-State` 响应头，不要缓存 `/backend/`，也不要记录请求头和正文。一次读取最长等 25 秒，常见的 60 秒代理超时不用改。
+`http2 on;` 写在 `server` 里，需要 Nginx 1.25.1 或更高版本，旧版写成 `listen 443 ssl http2;`。允许 GET、POST、PUT 和 DELETE，网盘同步还要用到 MKCOL 和 PROPFIND。保留 `X-Job-State` 响应头，不要缓存 `/backend/`，也不要记录请求头和正文。一次读取最长等 25 秒，常见的 60 秒代理超时不用改。
 
 取回还需要用户浏览器支持本机存储和 Web Locks，并使用原来的密钥。重新打开页面时，如果还有回答没取完，会自动回到那个对话。已锁定或归档的对话需要自己打开。
 
@@ -262,6 +271,76 @@ location /backend/ {
 - **模型过滤**在「设置 → 模型」中调整。GPT 最低版本默认为 6.0，旧版保存的默认值 5.6 会自动升级为 6.0，可选列表中的其他版本或「不限」。关闭「隐藏审核和预留模型」可显示 `codex-auto-review`、`gpt-reserve` 及其变体。规则也适用于已缓存和重新获取的模型，修改后立即生效，不影响逐个添加、移除和编辑的结果。
 - 在**设置 → 数据**中可以把当前对话导出为 Markdown，或把当前账号的项目和对话导出为 JSON。备份含项目指令、分支、思考摘要、处理后的图片和提取的文档正文，请妥善保管。导入本站 JSON 备份会追加项目和对话，重复导入会产生副本。请先核对并保存导入的项目，再使用其中的指令和文件。清空本机对话记录需再次确认。确认后会删除当前账号在此浏览器中的全部对话、页面、定时检查、项目、附件、记忆和用量记录，保留模型和偏好。
 
+### 网盘同步
+
+对话、文件和项目只保存在用户的浏览器里，云端不存储。需要在多台设备间同步的用户，可以在「设置 → 数据 → 同步」接上自己的网盘。同步默认关闭，不设置就不会发出任何同步请求。
+
+**会同步**　对话和全部分支、标题、置顶、归档、图片、处理后的附件、成果、项目、页面和记忆。原始文件默认不同步，用户可以打开。
+**不会同步**　API 密钥、登录信息、网盘账号、同步密码、临时聊天、PIN、用量、定时检查和界面偏好。
+
+内容先在浏览器中压缩并加密，再上传到网盘的 `NewChat-ui` 文件夹。加密用的主密钥由用户自己设的同步密码保护，同步密码不保存在任何地方。忘记后无法找回，网盘里的数据也打不开，本机记录不受影响。这时可以在网盘里删掉 `NewChat-ui` 文件夹，再重新设置。
+
+同步的时机是打开网页、切回网页、回答保存 30 秒后，以及点「立即同步」。两台设备在同一个对话里各问了一句时，两句都保留，显示为两个版本。一个网盘只放一份同步数据，两个账号接上同一个网盘时，它们的记录会合在一起。
+
+| 变量 | 默认 | 含义 |
+|---|---|---|
+| `CHAT_SYNC` | `true` | 是否提供同步 |
+| `CHAT_SYNC_CUSTOM` | `true` | 允许浏览器直接连接用户填写的网盘地址。打开后 `connect-src` 放宽到任意 HTTPS 地址 |
+| `CHAT_SYNC_SERVERS` | 空 | 允许经本站转发的其他网盘，写成 `名称=地址`，多个用逗号隔开。只在网盘不能设置跨域时需要，例如单位网盘 |
+
+没有后端的静态站点在 `config.json` 里设置 `sync` 和 `syncCustom`，不能转发，所以没有坚果云这一项。
+
+下面是各网盘的设置步骤，用户照着做即可。
+
+#### 坚果云
+
+1. 登录坚果云网页版，打开「账户信息 → 安全选项 → 第三方应用管理」，添加应用并生成密码。
+2. 在本站选「坚果云」，网盘账号填坚果云的登录邮箱，应用密码填刚才生成的密码。
+
+坚果云不允许网页直接连接，数据经本站转发，只转发加密后的内容，不保存。官方说明免费版每 30 分钟最多 600 次请求，单个文件不超过 500 MB。第三方资料称免费版每月上传 1 GB、下载 3 GB，以坚果云的说明为准。
+
+#### Nextcloud
+
+1. 管理员安装 [WebAppPassword](https://github.com/digital-blueprint/webapppassword) 插件，在它的设置里把本站地址加入允许的来源，例如 `https://chat.example.com`。Nextcloud 自身不能设置跨域。
+2. 用户在 Nextcloud 的「设置 → 安全」里新建应用密码。
+3. 在本站选「Nextcloud」，地址填 `https://网盘域名/remote.php/dav/files/用户名/`，再填账号和应用密码。
+
+#### OpenList
+
+1. 管理员在 OpenList 的 `config.json` 里把 `cors` 改成下面这样，再重启。默认的 `"*"` 按浏览器标准不包含 `Authorization`，要逐个列出。
+
+   ```json
+   "cors": {
+     "allow_origins": ["https://chat.example.com"],
+     "allow_methods": ["GET", "PUT", "DELETE", "MKCOL", "PROPFIND", "OPTIONS"],
+     "allow_headers": ["Authorization", "Content-Type", "Depth"]
+   }
+   ```
+
+2. 给用户打开「WebDAV 读取」和「WebDAV 管理」，以及创建目录、上传和删除的权限。
+3. 把所用存储的「WebDAV 策略」设为「本地代理」。用 302 重定向时，下载会转到别的网站，网页读不到内容。
+4. 在本站选「OpenList」，地址填 `https://域名/dav/`，可以在后面加上要存放的目录，再填账号和密码。
+
+#### 其他 WebDAV
+
+要求网盘使用 HTTPS，支持 GET、PUT、DELETE、MKCOL 和 PROPFIND，并允许本站跨域。请求头要允许 `Authorization`、`Content-Type` 和 `Depth`，预检请求不能要求登录。Nginx 可以这样加：
+
+```nginx
+add_header Access-Control-Allow-Origin "https://chat.example.com" always;
+add_header Access-Control-Allow-Methods "GET, PUT, DELETE, MKCOL, PROPFIND, OPTIONS" always;
+add_header Access-Control-Allow-Headers "Authorization, Content-Type, Depth" always;
+add_header Access-Control-Expose-Headers "ETag, Retry-After" always;
+if ($request_method = OPTIONS) { return 204; }
+```
+
+网盘不方便设置跨域时，部署方可以把它加进 `CHAT_SYNC_SERVERS`，改由本站转发。
+
+### 用户协议
+
+随项目提供一份通用模板，只说明数据保存、同步、AI 内容、合法使用和免责等边界。用户首次使用时确认一次，在「设置 → 关于」里随时可以查看。
+
+有自己的协议时，用 `CHAT_TERMS_URL` 填写链接，页面会改为打开这个链接。更换链接后，用户会再确认一次。
+
 ### 可选的 OAuth 授权登录
 
 仅适用于提供以下授权服务器接口的 New API。Docker Compose 使用以下公开变量。本机开发见[本机开发](#本机开发)，静态部署使用上表中的配置字段。
@@ -330,7 +409,7 @@ CHAT_OAUTH_CLIENT_ID=your-public-client-id
 1. 将 `dist/` 的全部内容发布到站点根目录，包括 `index.html`、`config.json`、`widget.html`、`runner.html`、`assets/` 和 `pyodide/`。保留 PDF 工作线程、字符映射和公式字体的文件名与目录结构。
 2. 使用 HTTPS。若聊天页和 New API 同源，请确保服务器将接口请求交给已有的 New API 服务，避免这些请求落到静态页面的 SPA 回退规则。跨域时，由 New API 允许聊天页的源、`GET`、`POST`、预检请求，以及 `Authorization`、`Content-Type`、`session-id` 和 `x-codex-beta-features` 请求头，后两个用于压缩长对话。
 3. 使用 [Nginx 模板](../deploy/nginx.conf) 时，将 `<CHAT_HOST>`、`<CERTIFICATE>`、`<PRIVATE_KEY>` 和 `<WEB_ROOT>` 分别换成站点主机名、证书链路径、私钥路径和发布目录。将模板放在 `http` 块中。若已有站点配置，可合入对应的响应头和静态资源规则。
-4. 模板的 CSP 默认只允许同源接口和同源嵌入。跨域时，在 `connect-src 'self'` 后加上聊天 API 的源，启用 OAuth 时还要加上授权服务器的源。开启预设授权时，在 `frame-src 'self'` 后加上授权服务器的源。控制台需要嵌入聊天页时，在主页面、`/widget.html` 和 `/runner.html` 三处 `frame-ancestors 'self'` 后都加上控制台的源。只填写协议、主机和必要的端口。保留 `worker-src 'self'` 供 PDF 解析使用。两个沙箱入口的策略见下文，不能套用主页面的响应头。
+4. 模板的 CSP 只允许同源嵌入。`connect-src` 里的 `https:` 供用户直接连接自己的网盘，同时也放行了跨域的聊天 API 和授权服务器。不提供[网盘同步](#网盘同步)时，在 `config.json` 里关闭 `syncCustom` 并去掉这个 `https:`，改为逐个加上聊天 API 和授权服务器的源。开启预设授权时，在 `frame-src 'self'` 后加上授权服务器的源。控制台需要嵌入聊天页时，在主页面、`/widget.html` 和 `/runner.html` 三处 `frame-ancestors 'self'` 后都加上控制台的源。只填写协议、主机和必要的端口。保留 `worker-src 'self'` 供 PDF 解析使用。两个沙箱入口的策略见下文，不能套用主页面的响应头。
 5. 检查配置并重载 Nginx。后续发布请保留上一版文件，回退时一并恢复静态资源、站点配置和控制台预设。
 
 ```sh
@@ -352,6 +431,7 @@ sudo nginx -t && sudo nginx -s reload
 | 后端 | `/backend/health` 的 `upstream` 为 `ok`。浏览器的聊天请求都发往 `/backend/`，没有直接访问 New API。生成到一半时关掉网页，稍后重开，回答完整且只有一份，New API 只记一次用量 |
 | 图片 | 测试生成、合成、选区编辑、SVG 和 GIF、关闭预览、关页后取回和停止，再核对用量和代理日志策略 |
 | 语音 | 默认没有语音入口。启用后在支持的浏览器上检查听写草稿和朗读停止，语音模式始终不可用 |
+| 同步 | 在两个浏览器里接上同一个网盘，各发一条消息后互相能看到。网盘的 `NewChat-ui` 文件夹里只有无法阅读的文件。停用后本机记录还在 |
 | 记录 | 重载后可以打开历史。手动换密钥或 API 地址后记录隔离。同一已验证 OAuth 账号切换密钥仍可阅读旧记录，恢复任务需用原密钥。退出时可清除本机记录 |
 | 界面 | 在桌面和手机测试主题、侧栏、输入法和附件预览。启用嵌入时，再从控制台内检查一次 |
 | 工作与编程 | 两种协议分别检查工具兼容性、分工、暂停与停止、真实渠道额度变化、断流后确认恢复，以及只接受一个文件的下载结果 |

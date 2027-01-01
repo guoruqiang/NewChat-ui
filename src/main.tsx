@@ -10,9 +10,10 @@ import { configureSite, site } from "./config/site"
 import { authStore, completeOAuth, isAuthorizingPreset, redirectToOAuth } from "./features/auth/auth-store"
 import { handlePresetFrame, takeOAuthCallback } from "./features/auth/oauth"
 import { parseHash } from "./features/auth/parse-hash"
+import { TermsGate } from "./features/terms/gate"
 
 const root = createRoot(document.getElementById("root")!)
-const app = <StrictMode><Crash><App /></Crash></StrictMode>
+const app = <StrictMode><Crash><TermsGate><App /></TermsGate></Crash></StrictMode>
 const authorizing = () => <p role="status" className="grid min-h-dvh place-items-center">{translate("正在完成授权登录…")}</p>
 function start(hash: string, autoLogin = false) {
   const login = authStore.bootstrap(hash)

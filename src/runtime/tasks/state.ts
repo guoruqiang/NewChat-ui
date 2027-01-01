@@ -129,6 +129,14 @@ export function saveThought(state: TaskState, text: string, partial = false) {
   else if (!partial || text.length > (saved.text?.length ?? 0)) saved.text = text
 }
 
+/** 模型已给出完整答复时，是否还有没做完的部分。步骤由模型自己汇报，常常漏记最后一步，普通任务不据此判断。 */
+export function unfinished({ calls, steps, preset, finalRound }: TaskState) {
+  const failed = (...names: string[]) => calls.findLast(c => names.includes(c.name))?.phase === "failed"
+  const research = preset === "research"
+  return failed("write_file", "propose_change") || research && failed("update_plan") ||
+    (research || !!finalRound) && steps.some(s => s.phase !== "completed")
+}
+
 export function finishState(state: TaskState, phase: Phase, detail?: string) {
   const ended = Date.now()
   state.phase = phase
